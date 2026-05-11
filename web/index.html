@@ -649,8 +649,8 @@
 
     /* ── CTA / WAITLIST ───────────────────────────── */
     .cta-section {
-      background: linear-gradient(135deg, var(--brand) 0%, var(--brand-dark) 100%);
-      color: #fff;
+      background: #fff;
+      color: #000;
       padding: 90px 28px;
       position: relative;
       overflow: hidden;
@@ -662,7 +662,7 @@
       right: -200px;
       width: 600px;
       height: 600px;
-      background: radial-gradient(circle, rgba(37,99,235,0.4) 0%, transparent 70%);
+      background: radial-gradient(circle, rgba(37,99,235,0.08) 0%, transparent 70%);
       pointer-events: none;
     }
     .cta-inner {
@@ -681,7 +681,7 @@
     }
     .cta-section p {
       font-size: 18px;
-      opacity: 0.85;
+      color: #000;
       margin: 0 0 36px;
       line-height: 1.55;
     }
@@ -738,14 +738,18 @@
     /* ── FOOTER ───────────────────────────────────── */
     footer {
       padding: 40px 28px;
-      background: #fff;
-      border-top: 1px solid var(--line);
+      background: linear-gradient(135deg, var(--brand) 0%, var(--brand-dark) 100%);
+      border-top: 1px solid rgba(255,255,255,0.14);
       text-align: center;
     }
-    footer .brand { display: inline-block; margin-bottom: 8px; }
+    footer .brand {
+      display: inline-block;
+      margin-bottom: 8px;
+      color: #fff;
+    }
     footer p {
       font-size: 13px;
-      color: var(--muted);
+      color: rgba(255,255,255,0.72);
       margin: 4px 0;
     }
   </style>
@@ -1014,16 +1018,20 @@
       <p>
         We're onboarding a small group of service businesses for our first cohort. Free during pilot. Real ROI.
       </p>
-      <form class="form" id="waitlist-form" action="https://formspree.io/f/mqenbyeb" method="POST">
-        <input type="email" name="email" placeholder="you@yourbusiness.com" required />
-        <input type="text" name="business" placeholder="Type of business (e.g., plumbing, auto repair, med spa)" />
-        <button type="submit">Join waitlist</button>
-      </form>
+      <iframe data-tally-src="https://tally.so/embed/LZ5jM2?alignLeft=1&hideTitle=1&transparentBackground=1&dynamicHeight=1"
+              loading="lazy"
+              width="100%"
+              height="280"
+              frameborder="0"
+              marginheight="0"
+              marginwidth="0"
+              title="Avansa Waitlist"></iframe>
+      <script>var d=document,w="https://tally.so/widgets/embed.js",v=function(){"undefined"!=typeof Tally?Tally.loadEmbeds():d.querySelectorAll("iframe[data-tally-src]:not([src])").forEach((function(e){e.src=e.dataset.tallySrc}))};if("undefined"!=typeof Tally)v();else if(d.querySelector('script[src="'+w+'"]')==null){var s=d.createElement("script");s.src=w,s.onload=v,s.onerror=v,d.body.appendChild(s)}</script>
       <div class="form-success hidden" id="form-success">
         <strong>You're on the list.</strong> We'll reach out to you.
       </div>
       <div class="form-note">
-        We'll only email about Avansa pilot openings. Unsubscribe anytime.
+        We'll only notify about Avansa pilot openings. Unsubscribe anytime.
       </div>
     </div>
   </section>
