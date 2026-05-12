@@ -763,14 +763,9 @@
 
   <!-- ──────────────────────────────────────────────
        VAPI WEB SDK INTEGRATION (Track 1)
-       Replace the three assistant IDs and the public
-       key below with values from the Vapi dashboard.
        ────────────────────────────────────────────── -->
   <script type="module">
-    // === PLACEHOLDER ENV VARS — REPLACE TOMORROW ===
-    // From Vapi dashboard → API Keys → Public Key
-    const VAPI_PUBLIC_KEY = window.NEXT_PUBLIC_VAPI_PUBLIC_KEY || 'REPLACE_WITH_VAPI_PUBLIC_KEY';
-    // From Vapi dashboard → Assistants → (each assistant) → copy the Assistant ID
+    const VAPI_PUBLIC_KEY = window.NEXT_PUBLIC_VAPI_PUBLIC_KEY || 'f84d6c15-0f65-48c2-8010-919fb352a362';
     const VAPI_ASSISTANTS = {
       hvac:   window.NEXT_PUBLIC_VAPI_ASSISTANT_HVAC   || 'd1d59387-7e05-40d4-b948-efb97e803f11',
       medspa: window.NEXT_PUBLIC_VAPI_ASSISTANT_MEDSPA || '8c9a91dd-9e11-4375-8ce2-bcd42604a3da',
