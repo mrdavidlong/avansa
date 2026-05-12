@@ -104,7 +104,7 @@ api/
 | `make migrate`     | `alembic upgrade head`                    |
 | `make revision m="msg"` | New autogen migration                |
 | `make downgrade`   | `alembic downgrade -1`                    |
-| `make seed`        | Insert Mike's HVAC sample data            |
+| `make seed`        | Seed Mike's HVAC, Glow Med Spa, admin user (idempotent) |
 | `make reset-db`    | Drop, re-migrate, re-seed (destructive)   |
 | `make lint`        | `ruff check .`                            |
 | `make format`      | `ruff format .`                           |
@@ -144,6 +144,10 @@ the `pgcrypto` and `vector` extensions and an IVFFlat index on
 `20260512_0002_provider_excl.py` adds a Postgres `EXCLUDE` constraint
 preventing same-provider overlap on `bookings` (excluding cancelled rows),
 backed by the `btree_gist` extension.
+
+`20260512_0003_platform_admin.py` adds `platform_admin BOOLEAN NOT NULL DEFAULT FALSE`
+to `users`, enabling the Avansa staff role and business impersonation via
+`X-Avansa-Acting-Business-Id`.
 
 Note: `alembic_version.version_num` is VARCHAR(32) by default, so new
 revision IDs must fit in 32 chars unless that column is widened first.
