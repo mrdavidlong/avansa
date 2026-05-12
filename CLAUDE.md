@@ -14,8 +14,8 @@ Building toward an a16z application on May 17.
 
 ## Read these first in docs/
 
-- `PRD_v3.md` — product spec, V1 scope, IA, success metrics
-- `ARCHITECTURE_v3.md` — stack, data model, integration plan, agent runtime
+- `PRD.md` — product spec, V1 scope, IA, success metrics
+- `ARCHITECTURE.md` — stack, data model, integration plan, agent runtime
 - `README.md` — repo layout and quickstart
 
 ## Stack at a glance

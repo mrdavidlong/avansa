@@ -5,8 +5,10 @@ hermetic. Tests that need pgvector or PG-specific behavior should be marked
 ``@pytest.mark.pg`` and run against a real Postgres in CI.
 
 Note: SQLite doesn't support JSONB, gen_random_uuid(), or pgvector. We patch
-around that by using JSON instead of JSONB in tests via a metadata reflection
-hook, and we generate UUIDs in Python.
+around that in a `before_create` event listener:
+  - JSONB → JSON (transparent to the ORM)
+  - Vector → Text (embedding tests are skipped in this suite; the column exists
+    but stores nothing useful — that's intentional)
 """
 
 from __future__ import annotations
@@ -19,33 +21,39 @@ import pytest_asyncio
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.types import JSON
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.types import JSON, Text, Uuid as NativeUuid
 
 from app.models import Base
 
+try:
+    from pgvector.sqlalchemy import Vector as _Vector
+except ImportError:
+    _Vector = None  # type: ignore[assignment,misc]
 
-# Make JSONB columns store as JSON when running on SQLite.
+
+# Swap PG-only column types to SQLite-compatible equivalents before CREATE TABLE.
+# PG_UUID  → NativeUuid(native_uuid=False)  stores as string; round-trips to uuid.UUID
+# JSONB    → JSON                            transparent to the ORM
+# Vector   → Text                            embedding tests are @pytest.mark.pg only
 @event.listens_for(Base.metadata, "before_create")
-def _swap_jsonb_for_json(target, connection, **kw):  # noqa: ANN001
-    if connection.dialect.name == "sqlite":
-        for table in target.tables.values():
-            for col in table.columns:
-                if isinstance(col.type, JSONB):
-                    col.type = JSON()
+def _sqlite_compat(target, connection, **kw):  # noqa: ANN001
+    if connection.dialect.name != "sqlite":
+        return
+    for table in target.tables.values():
+        for col in table.columns:
+            if isinstance(col.type, PG_UUID):
+                col.type = NativeUuid(native_uuid=False)
+            elif isinstance(col.type, JSONB):
+                col.type = JSON()
+            elif _Vector is not None and isinstance(col.type, _Vector):
+                col.type = Text()
 
 
 @pytest_asyncio.fixture
 async def engine():
     eng = create_async_engine("sqlite+aiosqlite:///:memory:", future=True)
     async with eng.begin() as conn:
-        # Drop pgvector column so SQLite doesn't choke on Vector(1536).
-        # Tests that need embeddings should run against real PG.
-        from app.models import KnowledgeChunk  # noqa: PLC0415
-
-        if "embedding" in KnowledgeChunk.__table__.columns:
-            KnowledgeChunk.__table__.columns.remove(
-                KnowledgeChunk.__table__.columns["embedding"]
-            )
         await conn.run_sync(Base.metadata.create_all)
     try:
         yield eng

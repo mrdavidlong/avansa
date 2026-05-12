@@ -1,6 +1,6 @@
-# Avansa Architecture v3
+# Avansa Architecture
 
-**Companion to PRD_v3.md.** Date: 2026-05-10.
+**Companion to PRD.md.** Date: 2026-05-10.
 
 ---
 

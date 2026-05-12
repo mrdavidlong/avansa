@@ -70,7 +70,7 @@ CI runs all of these; locally is faster.
 
 ## When you change pricing or scope
 
-Update **PRD_v3.md** first. The repo follows PRD, not the other way around.
+Update **PRD.md** first. The repo follows PRD, not the other way around.
 If PRD doesn't match reality, fix the PRD.
 
 ## Style

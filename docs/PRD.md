@@ -75,6 +75,21 @@ Owner opens booking → edits in Avansa → syncs to Google Calendar → notifie
 ### 8.5 Follow-up
 For qualified-but-unbooked leads: configurable sequence (24h, 72h, 1 week). Stops on book, decline, or unsubscribe.
 
+### 8.6 Phone integration via call forwarding (V1 default)
+Most service businesses don't want to switch phone numbers. Avansa accommodates this with conditional call forwarding:
+
+Avansa provisions a Vapi phone number for the business (the "AI line")
+The owner configures their existing business line — mobile, landline, or VoIP/PBX — to forward calls to the AI line after N rings (typically 4–5) or when busy/unavailable
+When the owner picks up, the customer talks to a human. When they don't, the call rolls over to Avansa and is handled by the AI
+
+Setup pattern by line type:
+
+Mobile: carrier-specific codes for conditional forward (e.g. AT&T **61*<number>#, T-Mobile **61*<number>**<rings>#); Avansa provides a per-carrier setup guide during onboarding
+Landline: carrier's no-answer / busy forwarding feature (usually a star code, e.g. *71 / *73)
+VoIP / PBX (RingCentral, OpenPhone, Dialpad): add the Avansa line as a no-answer forwarding target in the PBX admin
+
+Port-in (full number takeover) deferred to V1.1.
+
 ## 9. V1 scope decisions (what we are and are not building first)
 
 **In V1:**
@@ -132,7 +147,7 @@ The product touches real customer bookings. A single wrong booking can end a pil
 
 ## 12. Data objects (high level)
 
-Customer, Lead, Conversation, Message, Booking, FollowUp, ServiceCatalogItem, Provider, ProviderAvailability, Agent, KnowledgeSource, KnowledgeChunk, ToolLog. Full schema in `ARCHITECTURE_v3.md`.
+Customer, Lead, Conversation, Message, Booking, FollowUp, ServiceCatalogItem, Provider, ProviderAvailability, Agent, KnowledgeSource, KnowledgeChunk, ToolLog. Full schema in `ARCHITECTURE.md`.
 
 ## 13. Success metrics
 
@@ -180,7 +195,6 @@ ROI framing on every pricing page: "One recovered $400 service call pays for Ava
 1. Vertical depth vs. breadth on landing page: stay "home services" or say "service businesses"? (Currently: messaging says "service businesses," initial pilots are home services. Acceptable.)
 2. Pricing surface: list publicly or "contact us"? (Recommendation: list publicly — service business owners hate hidden pricing.)
 3. Approval mode default: stay on for full pilot, or flip after 14 days? (Recommendation: stay on for full 30-day pilot, then offer to flip.)
-4. Phone number ownership: Vapi-provisioned number vs. port existing business number. (Recommendation: V1 only Vapi-provisioned number; port-in is V1.1.)
 
 ---
 

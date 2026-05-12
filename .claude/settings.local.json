@@ -18,7 +18,16 @@
       "Bash(curl -s -o /dev/null -w \"%{http_code} /healthz\\\\n\" http://127.0.0.1:8765/healthz)",
       "Bash(curl -s -o /dev/null -w \"%{http_code} /api/v1/leads\\\\n\" http://127.0.0.1:8765/api/v1/leads)",
       "Bash(curl -s -o /dev/null -w \"%{http_code} /nope\\\\n\" http://127.0.0.1:8765/nope)",
-      "Bash(pkill -f \"uvicorn app.main:app --host 127.0.0.1 --port 8765\")"
+      "Bash(pkill -f \"uvicorn app.main:app --host 127.0.0.1 --port 8765\")",
+      "Bash(brew services *)",
+      "Bash(brew list *)",
+      "Bash(/opt/homebrew/opt/postgresql@18/bin/psql -h localhost -p 5432 -d postgres -c \"SELECT version\\(\\);\")",
+      "Bash(/opt/homebrew/opt/postgresql@18/bin/psql -h localhost -p 5432 -d postgres -l)",
+      "Bash(/opt/homebrew/opt/postgresql@18/bin/psql -h localhost -p 5432 -d avansa_dev -c \"\\\\dt\")",
+      "Bash(/opt/homebrew/opt/postgresql@18/bin/psql -h localhost -p 5432 -d avansa_dev -c \"SELECT extname FROM pg_extension;\")",
+      "Bash(/opt/homebrew/opt/postgresql@18/bin/psql *)",
+      "Bash(uv sync *)",
+      "Bash(env *)"
     ]
   }
 }

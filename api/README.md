@@ -180,4 +180,4 @@ and `LOG_TO_FILE=true` are both set.
 
 Bookings endpoints have `TODO: call GoogleCalendarAdapter` comments — that's
 the next backend work after the dashboard wiring is up. The adapter pattern is
-described in ARCHITECTURE_v3 §5.
+described in `docs/ARCHITECTURE.md` §5.
