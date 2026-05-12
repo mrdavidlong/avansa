@@ -63,3 +63,6 @@ ignore = ["E501"]  # line length handled by formatter
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "pg: requires a real Postgres (set TEST_DATABASE_URL); skipped on SQLite",
+]
