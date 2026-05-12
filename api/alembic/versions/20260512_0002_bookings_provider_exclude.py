@@ -14,9 +14,12 @@ The constraint:
 Needs the `btree_gist` extension for the `=` operator on a UUID column
 inside a GiST EXCLUDE.
 
-Revision ID: 20260512_0002_bookings_provider_exclude
+Revision ID: 20260512_0002_provider_excl
 Revises: 20260511_0001_initial
 Create Date: 2026-05-12
+
+The revision slug is shortened to fit alembic_version.version_num VARCHAR(32);
+keep new revision IDs ≤32 chars unless the column is widened first.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from typing import Sequence, Union
 
 from alembic import op
 
-revision: str = "20260512_0002_bookings_provider_exclude"
+revision: str = "20260512_0002_provider_excl"
 down_revision: Union[str, None] = "20260511_0001_initial"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

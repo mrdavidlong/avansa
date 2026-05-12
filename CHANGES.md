@@ -68,6 +68,14 @@ Decisions made under ambiguity during implementation of the
   pass `instructions=None`. Model was the outlier; aligning to the
   migration is the conservative fix.
 
+## Migration revision slug length
+
+- **Alembic revision shortened to `20260512_0002_provider_excl`.** The
+  `alembic_version.version_num` column is VARCHAR(32) (alembic default),
+  and the original slug `20260512_0002_bookings_provider_exclude` (39
+  chars) failed to write on upgrade. New revision IDs must fit in 32
+  chars unless the column is widened first.
+
 ## Wiring
 
 - **`businesses.settings_json.booking_adapter` is read per request.**
