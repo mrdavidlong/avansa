@@ -169,3 +169,107 @@ async def test_reschedule_booking(client):
     body = resp.json()
     assert body["status"] == "rescheduled"
     assert body["start_time"].startswith(new_start.isoformat()[:19])
+
+
+async def test_reschedule_to_conflicting_slot_returns_409(client):
+    """Rescheduling into another booking's window should yield 409."""
+    c, service_id, provider_id = client
+    start = _next_monday_10am_pt()
+
+    booking_a = (
+        await c.post(
+            "/api/v1/bookings",
+            json={
+                "service_id": str(service_id),
+                "provider_id": str(provider_id),
+                "start_time": start.isoformat(),
+                "end_time": (start + timedelta(hours=1)).isoformat(),
+            },
+        )
+    ).json()
+
+    booking_b_start = start + timedelta(hours=3)
+    booking_b = (
+        await c.post(
+            "/api/v1/bookings",
+            json={
+                "service_id": str(service_id),
+                "provider_id": str(provider_id),
+                "start_time": booking_b_start.isoformat(),
+                "end_time": (booking_b_start + timedelta(hours=1)).isoformat(),
+            },
+        )
+    ).json()
+
+    # Reschedule B onto A's slot — should conflict
+    resp = await c.post(
+        f"/api/v1/bookings/{booking_b['id']}/reschedule",
+        json={
+            "start_time": start.isoformat(),
+            "end_time": (start + timedelta(hours=1)).isoformat(),
+        },
+    )
+    assert resp.status_code == 409
+
+
+async def test_list_bookings(client):
+    """GET /bookings returns the created booking and filters by business."""
+    c, service_id, provider_id = client
+    start = _next_monday_10am_pt()
+    await c.post(
+        "/api/v1/bookings",
+        json={
+            "service_id": str(service_id),
+            "provider_id": str(provider_id),
+            "start_time": start.isoformat(),
+            "end_time": (start + timedelta(hours=1)).isoformat(),
+        },
+    )
+    resp = await c.get("/api/v1/bookings")
+    assert resp.status_code == 200
+    bookings = resp.json()
+    assert len(bookings) == 1
+    assert bookings[0]["status"] == "scheduled"
+
+
+async def test_get_single_booking(client):
+    """GET /bookings/{id} returns the booking; wrong ID returns 404."""
+    c, service_id, provider_id = client
+    start = _next_monday_10am_pt()
+    created = (
+        await c.post(
+            "/api/v1/bookings",
+            json={
+                "service_id": str(service_id),
+                "provider_id": str(provider_id),
+                "start_time": start.isoformat(),
+                "end_time": (start + timedelta(hours=1)).isoformat(),
+            },
+        )
+    ).json()
+
+    resp = await c.get(f"/api/v1/bookings/{created['id']}")
+    assert resp.status_code == 200
+    assert resp.json()["id"] == created["id"]
+
+    missing = await c.get(f"/api/v1/bookings/{uuid.uuid4()}")
+    assert missing.status_code == 404
+
+
+async def test_availability_filtered_by_provider(client):
+    """provider_id query param restricts slots to that provider only."""
+    c, service_id, provider_id = client
+    mon = _next_monday_10am_pt() - timedelta(hours=2)  # Monday 8am PT
+    resp = await c.get(
+        "/api/v1/availability",
+        params={
+            "service_id": str(service_id),
+            "date_from": mon.isoformat(),
+            "date_to": (mon + timedelta(days=1)).isoformat(),
+            "provider_id": str(provider_id),
+        },
+    )
+    assert resp.status_code == 200
+    slots = resp.json()
+    assert len(slots) > 0
+    assert all(s["provider_id"] == str(provider_id) for s in slots)
