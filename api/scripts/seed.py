@@ -288,20 +288,29 @@ async def seed(session: AsyncSession) -> None:
     tomorrow_10am = (datetime.now(timezone.utc) + timedelta(days=1)).replace(
         hour=17, minute=0, second=0, microsecond=0  # 10a PT == 17:00 UTC (PDT)
     )
-    session.add(
-        Booking(
-            business_id=BUSINESS_ID,
-            lead_id=lead_b.id,
-            customer_id=CUSTOMER_B_ID,
-            service_id=SERVICE_AC_REPAIR_ID,
-            provider_id=PROVIDER_MIKE_ID,
-            start_time=tomorrow_10am,
-            end_time=tomorrow_10am + timedelta(minutes=90),
-            status="scheduled",
-            external_system="google_calendar",
-            sync_status="pending",
+    existing_booking = (
+        await session.execute(
+            select(Booking).where(
+                Booking.provider_id == PROVIDER_MIKE_ID,
+                Booking.start_time == tomorrow_10am,
+            )
         )
-    )
+    ).scalar_one_or_none()
+    if existing_booking is None:
+        session.add(
+            Booking(
+                business_id=BUSINESS_ID,
+                lead_id=lead_b.id,
+                customer_id=CUSTOMER_B_ID,
+                service_id=SERVICE_AC_REPAIR_ID,
+                provider_id=PROVIDER_MIKE_ID,
+                start_time=tomorrow_10am,
+                end_time=tomorrow_10am + timedelta(minutes=90),
+                status="scheduled",
+                external_system="google_calendar",
+                sync_status="pending",
+            )
+        )
 
     # ── Knowledge sources ──────────────────────────────────────────────────
     session.add(
