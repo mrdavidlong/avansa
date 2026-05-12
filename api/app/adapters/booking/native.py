@@ -111,6 +111,9 @@ class NativeCalendarAdapter(BookingAdapter):
             .scalars()
             .all()
         )
+        # Inflate each existing booking by the travel buffer on BOTH sides
+        # — keeps the overlap test below symmetric regardless of which side
+        # a candidate slot falls on.
         busy: dict[UUID, list[tuple[datetime, datetime]]] = {}
         for b in bookings:
             if b.provider_id is None:
