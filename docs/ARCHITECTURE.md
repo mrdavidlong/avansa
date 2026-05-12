@@ -65,7 +65,16 @@ All tables have `business_id` FK and indexed for tenant isolation.
 
 ## 4. Booking integration adapter
 
-One Python ABC interface, multiple implementations. V1 implements **only Google Calendar**. Do not over-engineer the abstraction layer until adapter #2 exists.
+One Python ABC interface, multiple implementations. 
+
+V1 implements two adapters from day one:
+
+NativeCalendarAdapter (default): availability and overlap-prevention enforced against provider_availability + bookings tables. No external dependency. This is the right default for owner-operators who don't use a calendar app today.
+GoogleCalendarAdapter: two-way sync for businesses with an existing Google Calendar setup. Opt-in via Settings.
+
+Per-business choice stored as businesses.settings_json.booking_adapter. V1.5: HousecallPro. V2: Boulevard, Mindbody.
+
+Do not over-engineer the abstraction layer until adapter #2 exists.
 
 ```python
 class BookingAdapter(ABC):
@@ -102,7 +111,7 @@ LangGraph state machine with these nodes:
 3. **Qualification** — score lead, decide if booking-ready
 4. **Availability check** — call `BookingAdapter.get_availability()`
 5. **Booking draft** — propose slots to customer; on customer confirmation, draft booking
-6. **Owner approval** — send owner SMS approval request (V1 default)
+6. **Owner notification** — enqueue an SMS to the owner with booking details. This is informational, not blocking — the booking is already committed before this step runs.
 7. **Finalize** — on approval, call `BookingAdapter.create_booking()`
 8. **Followup schedule** — enqueue Inngest jobs for confirmation, reminder, post-service follow-up
 
@@ -177,6 +186,7 @@ V1 phone number: Vapi-provisioned. V1.5: port owner's existing business number.
 - Don't store raw call audio long-term; transcripts only after 7 days
 - No HIPAA scope in V1 — refuse to onboard healthcare verticals until compliance mode is built
 - For legal verticals (V2): add conflict-check fields and disclaimers
+- Observability. Agent runs are traced to LangSmith (LANGCHAIN_PROJECT=avansa-{env}). Every tool call also writes to tool_logs as a durable audit trail. Platform admins (Avansa staff) can view any business's data through the admin business-switcher; all admin views are logged with actor_type=platform_admin for accountability.
 
 ## 12. Cost estimates (per active business, monthly)
 

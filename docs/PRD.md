@@ -126,7 +126,7 @@ The product touches real customer bookings. A single wrong booking can end a pil
 
 - **Confidence-based escalation.** When RAG retrieval confidence is low, or intake fields are ambiguous, the agent asks a clarifying question instead of guessing.
 - **Conservative booking rules.** Don't book if: required intake fields are missing, requested service is not in catalog, or proposed slot has any calendar overlap.
-- **Owner-approval mode (default ON for first 14 days).** Avansa drafts the booking, sends owner an SMS "approve to confirm" link. Owner one-taps. After 14 days of clean record, owner can flip to auto-book.
+- **Auto-book by default, owner-notified. Avansa auto-books when intake is complete and a valid slot is available. The owner receives an SMS notification within 30 seconds of every booking with full details. An optional owner-approval mode is available in Settings for pilots that want explicit control during onboarding (V1.1: SMS-reply-to-cancel undo within 10 minutes).
 - **Full audit trail.** Every tool call, every booking decision, every external sync logged. Owner can replay any conversation.
 - **Human takeover.** One-click hand-off; conversation continues with owner typing live; agent stops.
 
@@ -142,7 +142,7 @@ Customer, Lead, Conversation, Message, Booking, FollowUp, ServiceCatalogItem, Pr
 | Missed-call recovery rate | > 30% of missed calls book or schedule callback |
 | Booking conversion (qualified lead → booked) | > 40% |
 | Sync error rate | < 1% |
-| Owner-approval rate (auto-book confidence proxy) | > 90% of drafted bookings approved |
+| Auto-book accuracy (bookings not cancelled within 24h of creation) | > > 95% |
 | Recovered revenue surfaced to owner weekly | $1,000+ in pilot week 4 |
 
 ## 14. Risks and mitigations
