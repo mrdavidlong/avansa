@@ -1,0 +1,83 @@
+"""Lead endpoints."""
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth import AuthUser, get_current_user
+from app.core.database import get_db
+from app.models import Lead
+from app.schemas import LeadCreate, LeadRead, LeadUpdate
+
+router = APIRouter()
+
+
+@router.get("", response_model=list[LeadRead])
+async def list_leads(
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    stage: str | None = None,
+    limit: int = 100,
+) -> list[Lead]:
+    stmt = (
+        select(Lead)
+        .where(Lead.business_id == user.business_id)
+        .order_by(Lead.created_at.desc())
+        .limit(limit)
+    )
+    if stage:
+        stmt = stmt.where(Lead.stage == stage)
+    result = await db.execute(stmt)
+    return list(result.scalars().all())
+
+
+@router.post("", response_model=LeadRead, status_code=status.HTTP_201_CREATED)
+async def create_lead(
+    payload: LeadCreate,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Lead:
+    lead = Lead(
+        business_id=user.business_id,
+        customer_id=payload.customer_id,
+        service_id=payload.service_id,
+        stage=payload.stage,
+        source=payload.source,
+        intake_json=payload.intake_json,
+        score=payload.score,
+    )
+    db.add(lead)
+    await db.flush()
+    await db.refresh(lead)
+    return lead
+
+
+@router.get("/{lead_id}", response_model=LeadRead)
+async def get_lead(
+    lead_id: UUID,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Lead:
+    lead = await db.get(Lead, lead_id)
+    if lead is None or lead.business_id != user.business_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
+    return lead
+
+
+@router.patch("/{lead_id}", response_model=LeadRead)
+async def update_lead(
+    lead_id: UUID,
+    payload: LeadUpdate,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Lead:
+    lead = await db.get(Lead, lead_id)
+    if lead is None or lead.business_id != user.business_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(lead, field, value)
+    await db.flush()
+    await db.refresh(lead)
+    return lead

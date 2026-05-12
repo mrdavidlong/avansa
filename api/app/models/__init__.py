@@ -1,0 +1,323 @@
+"""All ORM entity models.
+
+Tables match ARCHITECTURE_v3.md §3. Tenant isolation: every business-scoped
+table has a `business_id` FK with an index.
+
+We keep all entities in one module for now because:
+- Solo dev — fewer files = faster to navigate
+- Alembic autogenerate sees everything via a single import
+- Splitting is cheap to do later when files get noisy
+"""
+
+from datetime import datetime, time
+from typing import Any
+from uuid import UUID
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    Time,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.models.base import Base, TimestampMixin, UUIDPKMixin
+
+
+# ── Business & user ─────────────────────────────────────────────
+
+
+class Business(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "businesses"
+
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="America/Los_Angeles")
+    vertical: Mapped[str] = mapped_column(String(64), nullable=False)  # e.g. "home_services"
+    business_phone: Mapped[str | None] = mapped_column(String(32))
+    plan: Mapped[str] = mapped_column(String(32), nullable=False, default="pilot")
+    settings_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+
+class User(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "users"
+    __table_args__ = (UniqueConstraint("business_id", "email", name="uq_users_business_email"),)
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="staff")  # owner | staff
+    auth_provider_id: Mapped[str | None] = mapped_column(String(255))  # supabase user id
+
+
+# ── Customers ───────────────────────────────────────────────────
+
+
+class Customer(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "customers"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str | None] = mapped_column(String(255))
+    phone: Mapped[str | None] = mapped_column(String(32), index=True)
+    email: Mapped[str | None] = mapped_column(String(255))
+    address: Mapped[str | None] = mapped_column(Text)
+    preferences_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    external_ids_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+
+# ── Conversations & messages ────────────────────────────────────
+
+
+class Conversation(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "conversations"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    customer_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("customers.id", ondelete="SET NULL")
+    )
+    lead_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL")
+    )
+    channel: Mapped[str] = mapped_column(String(16), nullable=False)  # chat | phone | sms
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="open")
+    external_thread_id: Mapped[str | None] = mapped_column(String(255), index=True)
+
+    messages: Mapped[list["Message"]] = relationship(
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        order_by="Message.created_at",
+    )
+
+
+class Message(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "messages"
+
+    conversation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    direction: Mapped[str] = mapped_column(String(8), nullable=False)  # in | out
+    sender_type: Mapped[str] = mapped_column(String(16), nullable=False)  # customer | ai | owner
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    tool_calls_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+    conversation: Mapped[Conversation] = relationship(back_populates="messages")
+
+
+# ── Leads ───────────────────────────────────────────────────────
+
+
+class Lead(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "leads"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    customer_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("customers.id", ondelete="SET NULL")
+    )
+    stage: Mapped[str] = mapped_column(String(32), nullable=False, default="new")
+    service_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("service_catalog_items.id", ondelete="SET NULL")
+    )
+    source: Mapped[str | None] = mapped_column(String(64))  # web_chat, phone, sms, etc.
+    intake_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    score: Mapped[int | None] = mapped_column(Integer)
+
+
+# ── Service catalog & providers ─────────────────────────────────
+
+
+class ServiceCatalogItem(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "service_catalog_items"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    duration_min: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    price_range_min: Mapped[float | None] = mapped_column(Numeric(10, 2))
+    price_range_max: Mapped[float | None] = mapped_column(Numeric(10, 2))
+    intake_schema_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    resources_required_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+
+
+class Provider(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "providers"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    calendar_external_id: Mapped[str | None] = mapped_column(String(255))  # Google Calendar id
+    skills_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    home_base_address: Mapped[str | None] = mapped_column(Text)
+
+
+class ProviderAvailability(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "provider_availability"
+
+    provider_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("providers.id", ondelete="CASCADE"), index=True
+    )
+    weekday: Mapped[int] = mapped_column(Integer, nullable=False)  # 0=Mon, 6=Sun
+    start_time: Mapped[time] = mapped_column(Time, nullable=False)
+    end_time: Mapped[time] = mapped_column(Time, nullable=False)
+    exceptions_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+
+# ── Bookings ────────────────────────────────────────────────────
+
+
+class Booking(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "bookings"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    lead_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL")
+    )
+    customer_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("customers.id", ondelete="SET NULL")
+    )
+    service_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("service_catalog_items.id", ondelete="SET NULL")
+    )
+    provider_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("providers.id", ondelete="SET NULL")
+    )
+    start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    end_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="scheduled")
+    # scheduled | completed | cancelled | rescheduled | no_show
+    external_system: Mapped[str | None] = mapped_column(String(64))  # google_calendar, etc.
+    external_booking_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    sync_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    # pending | synced | error
+    owner_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# ── Follow-ups ──────────────────────────────────────────────────
+
+
+class Followup(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "followups"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    lead_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL")
+    )
+    booking_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("bookings.id", ondelete="SET NULL")
+    )
+    trigger_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    # missed_call_recovery | quote_followup | appointment_reminder | review_request
+    channel: Mapped[str] = mapped_column(String(16), nullable=False)  # sms | email | phone
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    # pending | approved | sent | dismissed | failed
+    message_template_id: Mapped[str | None] = mapped_column(String(128))
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# ── Agents ──────────────────────────────────────────────────────
+
+
+class Agent(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "agents"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    type: Mapped[str] = mapped_column(String(32), nullable=False)
+    # concierge | qualification | booking | followup
+    instructions: Mapped[str] = mapped_column(Text, nullable=False)
+    use_knowledge: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    tone: Mapped[str] = mapped_column(String(64), nullable=False, default="friendly_concise")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+# ── Knowledge ───────────────────────────────────────────────────
+
+
+class KnowledgeSource(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "knowledge_sources"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    source_type: Mapped[str] = mapped_column(String(32), nullable=False)  # pdf | url | text
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    # pending | indexed | failed
+    source_uri: Mapped[str | None] = mapped_column(Text)
+
+    chunks: Mapped[list["KnowledgeChunk"]] = relationship(
+        back_populates="source", cascade="all, delete-orphan"
+    )
+
+
+class KnowledgeChunk(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "knowledge_chunks"
+
+    source_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("knowledge_sources.id", ondelete="CASCADE"), index=True
+    )
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    # 1536 matches OpenAI text-embedding-3-small. If we change embedder, change here + migrate.
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(1536))
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+    source: Mapped[KnowledgeSource] = relationship(back_populates="chunks")
+
+
+# ── Tool logs ───────────────────────────────────────────────────
+
+
+class ToolLog(Base, UUIDPKMixin, TimestampMixin):
+    __tablename__ = "tool_logs"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    tool_name: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    input_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    output_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+# Re-export everything for Alembic autogenerate and seed.py imports.
+__all__ = [
+    "Agent",
+    "Booking",
+    "Business",
+    "Conversation",
+    "Customer",
+    "Followup",
+    "KnowledgeChunk",
+    "KnowledgeSource",
+    "Lead",
+    "Message",
+    "Provider",
+    "ProviderAvailability",
+    "ServiceCatalogItem",
+    "ToolLog",
+    "User",
+]

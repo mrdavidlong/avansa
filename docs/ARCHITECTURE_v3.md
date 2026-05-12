@@ -1,0 +1,206 @@
+# Avansa Architecture v3
+
+**Companion to PRD_v3.md.** Date: 2026-05-10.
+
+---
+
+## 1. Stack
+
+| Layer | Choice | Rationale |
+|---|---|---|
+| Frontend | Next.js 14 (App Router) + Tailwind + shadcn/ui | David has Next.js experience; ships fast; deploys to Vercel |
+| Backend | Python 3.12 + FastAPI | David's strongest stack; great for AI orchestration |
+| Database | Postgres (Supabase for dev, can move to AWS RDS later) | Standard; pgvector extension for RAG embeddings |
+| ORM | SQLAlchemy 2.0 | Async, mature, David has experience |
+| Queue | Inngest (preferred) or Trigger.dev | Durable jobs for follow-ups, sync retries, missed-call recovery; works with Vercel |
+| Voice | Vapi (David has account) | Best abstraction over Twilio + LLM + TTS/STT for V1 |
+| SMS | Twilio | Industry standard for SMS in US; Vapi has Twilio integration |
+| LLM | Anthropic Claude (Sonnet for orchestration, Haiku for cheap tasks) + OpenAI fallback | Provider abstraction layer thin; swap models per task |
+| RAG | pgvector + LangChain document loaders + custom retrieval | Avoids vendor lock; David has LangChain experience |
+| Auth | Supabase Auth (dev) or Clerk (prod) | Owner/staff login only in V1; no complex multi-tenant in V1 |
+| Hosting | Vercel for Next.js, Fly.io or Railway for FastAPI | Simple, cheap, deploys fast |
+| Package manager | uv (Python) + pnpm (Node) | Fast; David has uv experience |
+| Repo | Single repo `avansa` (monorepo): `web/`, `api/`, `agents/`, `shared/` | Easier solo dev; split later if needed |
+
+## 2. System diagram (logical)
+
+```
+[Customer]
+  ↓ (web chat, phone call, SMS)
+[Channels Layer: Vapi / Twilio / Web widget]
+  ↓
+[Workflow Engine: Inngest jobs]
+  ↓
+[Agent Runtime: LangGraph orchestration over Claude + tools]
+  ↓
+[Business Objects: Postgres tables for Customer, Lead, Conversation, Booking, FollowUp]
+  ↓
+[Integration Adapters: Google Calendar (V1), Housecall Pro (V1.5), Boulevard (V2)]
+
+[Knowledge: KnowledgeSource → chunked → pgvector → retrieved by Agent Runtime]
+[Observability: ToolLog, ActivityLog, error dashboard]
+```
+
+## 3. Data model (Postgres tables)
+
+| Table | Key fields |
+|---|---|
+| `businesses` | id, name, timezone, vertical, business_phone, plan, settings_json |
+| `users` | id, business_id, email, role (owner/staff), auth_provider_id |
+| `customers` | id, business_id, name, phone, email, address, preferences_json, external_ids_json |
+| `conversations` | id, business_id, customer_id, lead_id, channel (chat/phone/sms), status, external_thread_id |
+| `messages` | id, conversation_id, direction (in/out), sender_type (customer/ai/owner), body, timestamp, tool_calls_json |
+| `leads` | id, business_id, customer_id, stage, service_id, source, intake_json, score, created_at |
+| `service_catalog_items` | id, business_id, name, duration_min, price_range_min, price_range_max, intake_schema_json, resources_required_json |
+| `providers` | id, business_id, name, calendar_external_id, skills_json, home_base_address |
+| `provider_availability` | id, provider_id, weekday, start_time, end_time, exceptions_json |
+| `bookings` | id, business_id, lead_id, customer_id, service_id, provider_id, start_time, end_time, status, external_system, external_booking_id, sync_status, owner_approved_at |
+| `followups` | id, business_id, lead_id, booking_id, trigger_type, channel, due_at, status, message_template_id |
+| `agents` | id, business_id, type (concierge/qualification/booking/followup), instructions, use_knowledge, tone |
+| `knowledge_sources` | id, business_id, source_type (pdf/url/text), name, status (indexed/pending/failed), source_uri |
+| `knowledge_chunks` | id, source_id, content, embedding (vector), metadata_json |
+| `tool_logs` | id, business_id, tool_name, input_json, output_json, error, created_at |
+
+All tables have `business_id` FK and indexed for tenant isolation.
+
+## 4. Booking integration adapter
+
+One Python ABC interface, multiple implementations. V1 implements **only Google Calendar**. Do not over-engineer the abstraction layer until adapter #2 exists.
+
+```python
+class BookingAdapter(ABC):
+    def get_availability(self, request: AvailabilityRequest) -> list[Slot]: ...
+    def create_booking(self, payload: BookingPayload) -> BookingResult: ...
+    def reschedule_booking(self, id: str, payload: ReschedulePayload) -> BookingResult: ...
+    def cancel_booking(self, id: str, reason: str) -> CancelResult: ...
+    def get_booking(self, id: str) -> ExternalBooking: ...
+    def sync_customer(self, customer: Customer) -> SyncResult: ...
+    def handle_webhook(self, event: dict) -> WebhookResult: ...
+```
+
+V1: `GoogleCalendarAdapter`. V1.5: `HousecallProAdapter`. V2: `BoulevardAdapter`, `MindbodyAdapter`.
+
+## 5. Scheduling logic (V1)
+
+Deterministic, no optimization. Inputs:
+- Service duration
+- Desired date range
+- Provider's Google Calendar busy blocks (via Calendar API freebusy query)
+- Service area (for home services: fixed 30-min travel buffer added to each booking)
+- Business hours from `businesses.settings_json`
+
+A slot is bookable if: no calendar overlap, fits within business hours, respects travel buffer from prior booking.
+
+V1.5: real travel time via Google Maps Distance Matrix API.
+
+## 6. Agent runtime
+
+LangGraph state machine with these nodes:
+
+1. **Intake** — collect service type, customer info, urgency, address (for home services)
+2. **Knowledge lookup** — RAG retrieval for FAQs, pricing, policies, service descriptions
+3. **Qualification** — score lead, decide if booking-ready
+4. **Availability check** — call `BookingAdapter.get_availability()`
+5. **Booking draft** — propose slots to customer; on customer confirmation, draft booking
+6. **Owner approval** — send owner SMS approval request (V1 default)
+7. **Finalize** — on approval, call `BookingAdapter.create_booking()`
+8. **Followup schedule** — enqueue Inngest jobs for confirmation, reminder, post-service follow-up
+
+Tool definitions:
+- `search_knowledge(query)` → RAG
+- `create_lead(intake_json)` → DB
+- `get_availability(service_id, date_range)` → adapter
+- `propose_booking(slot)` → message to customer
+- `request_owner_approval(booking_draft)` → SMS to owner
+- `create_booking(approved_payload)` → adapter
+- `send_message(channel, body)` → channel layer
+- `handoff_to_human(reason)` → assign conversation to owner
+
+Every tool call writes to `tool_logs`.
+
+## 7. RAG and knowledge
+
+- One shared knowledge base per business under Settings
+- Document types: PDF, URL (scraped), plain text paste, FAQ list
+- Chunk size: 500 tokens, 50 token overlap
+- Embeddings: OpenAI `text-embedding-3-small` or Anthropic equivalent
+- Retrieval: top-5 chunks by cosine similarity, re-ranked by Claude before answer generation
+- **Critical rule:** structured business data (hours, availability, provider skills, service durations) does NOT come from RAG. It comes from tables. RAG is for FAQs, pricing guides, policies, service descriptions, cancellation rules.
+- Low retrieval confidence → agent asks clarifying question rather than guessing.
+
+## 8. Voice and telephony (Vapi)
+
+V1 modes:
+
+| Mode | Trigger | Implementation |
+|---|---|---|
+| AI-first | Always answer with Vapi | Phone rings → Vapi answers → conducts call → calls Avansa webhook for tool calls |
+| Human-first with fallback | Ring owner N seconds, then Vapi | Twilio dial-flow rings owner; on no-answer transfers to Vapi |
+| Missed-call recovery | Owner declined or didn't pick up | Vapi/Twilio webhook fires "missed call" event → Avansa queues SMS recovery job |
+| Human takeover mid-call | Conversation flag set | Vapi transfers call to owner; conversation thread continues |
+
+V1 phone number: Vapi-provisioned. V1.5: port owner's existing business number.
+
+## 9. API surface (FastAPI)
+
+| Group | Endpoints |
+|---|---|
+| Auth | `POST /auth/login`, `GET /auth/me` |
+| Business | `GET /business`, `PATCH /business`, `GET /business/settings` |
+| Inbox | `GET /conversations`, `GET /conversations/{id}`, `POST /conversations/{id}/messages` |
+| Leads | `GET /leads`, `POST /leads`, `PATCH /leads/{id}` |
+| Bookings | `GET /bookings`, `POST /bookings`, `PATCH /bookings/{id}`, `POST /bookings/{id}/cancel`, `POST /bookings/{id}/reschedule` |
+| Followups | `GET /followups`, `POST /followups/{id}/send`, `PATCH /followups/{id}` |
+| Knowledge | `POST /knowledge-sources`, `GET /knowledge-sources`, `POST /knowledge-sources/{id}/reindex` |
+| Integrations | `POST /integrations/google-calendar/connect`, `POST /webhooks/{provider}` |
+| Voice | `POST /voice/webhook` (Vapi), `POST /voice/tool-call` (Vapi tool calls) |
+| Agent | `POST /agents/{id}/chat` (web chat widget endpoint) |
+
+## 10. Engineering milestones (May 10 → May 17)
+
+| Day | Milestone | Exit criteria |
+|---|---|---|
+| Sun May 10 | Repo + landing on production | `avansa.ai` live on Vercel from GitHub repo; Tally form integrated |
+| Mon May 11 | Vapi voice demo on landing page | Click-to-call demos for 3 verticals (HVAC, med spa, law office) working from `avansa.ai` |
+| Tue May 12 | Backend skeleton + DB | FastAPI bootstrapped, Postgres schema migrated, seed data; auth working |
+| Wed May 13 | Chat widget + agent runtime | Embeddable chat widget, agent answers from RAG, creates leads |
+| Thu May 14 | Booking flow + Google Calendar | Lead → availability check → booking → Google Calendar sync |
+| Fri May 15 | Missed-call recovery + Vapi inbound | Real phone number, missed call → SMS, SMS conversation books appointment |
+| Sat May 16 | Owner dashboard + polish | All 7 IA tabs functional, owner can review/edit/cancel |
+| Sun May 17 | a16z application + demo recording | Updated app submitted, 5-minute Loom of full flow, customer conversation notes |
+
+## 11. Security and privacy
+
+- Tenant isolation by `business_id` on every table and every query (enforce via row-level policies in Supabase or middleware in FastAPI)
+- Encrypted secrets for integrations (Vapi key, Twilio key, Google OAuth tokens) — use Vercel env vars + Supabase secrets
+- Log every tool call and every external mutation
+- Don't store raw call audio long-term; transcripts only after 7 days
+- No HIPAA scope in V1 — refuse to onboard healthcare verticals until compliance mode is built
+- For legal verticals (V2): add conflict-check fields and disclaimers
+
+## 12. Cost estimates (per active business, monthly)
+
+| Item | Cost |
+|---|---|
+| Vapi calls (50 calls/mo avg, 3 min each) | $15–30 |
+| Twilio SMS (200 messages/mo) | $2 |
+| Claude API (orchestration + intake) | $5–10 |
+| Embedding + pgvector | $0.50 |
+| Hosting share (Vercel + Fly.io + Postgres) | $5 |
+| **Total cost per business** | **~$30–50** |
+| **Price at Starter tier** | **$199** |
+| **Margin** | **~75%** |
+
+## 13. What we are explicitly NOT building in V1 (architectural restraint)
+
+- Generic agent builder UI
+- Workflow designer with drag-drop
+- Multi-tenant admin console
+- Real-time collaboration features
+- Custom field engine (CRM-style)
+- Marketing automation (campaigns, drip sequences beyond simple follow-ups)
+- Website builder
+- Payment processing
+- Per-user permissions on knowledge base
+
+All of these are GoHighLevel features. We are not GoHighLevel.

@@ -757,7 +757,7 @@
   <footer>
     <div class="brand">Avansa</div>
     <p>AI front office for service businesses</p>
-    <p>info@avansa.ai</p>
+    <p>Email us: info@avansa.ai</p>
     <p>© 2026 Avansa. Built in Seattle.</p>
   </footer>
 
@@ -878,9 +878,11 @@
           vapiInstance = new Vapi(VAPI_PUBLIC_KEY);
 
           vapiInstance.on('call-start', () => {
-            btn.classList.remove('loading');
-            btn.classList.add('in-call');
-            setBtnLabel(btn, 'End call');
+            if (activeBtn) {
+              activeBtn.classList.remove('loading');
+              activeBtn.classList.add('in-call');
+              setBtnLabel(activeBtn, 'End call');
+            }
             setStatus('In call — speak naturally. Click "End call" to stop.');
             startTimer();
             // Hard-cap safety in case the assistant's maxDurationSeconds isn't enforced

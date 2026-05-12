@@ -1,0 +1,189 @@
+# Avansa PRD v3
+
+**AI front office for service businesses.** Date: 2026-05-10.
+
+---
+
+## 1. One-line product
+
+Avansa is the AI front office that answers, qualifies, books, and follows up — so service businesses stop losing revenue to missed calls and slow replies.
+
+## 2. Positioning
+
+**Customer-facing:** *"The AI receptionist that books, not just answers. Set up in an hour. Works with your existing calendar."*
+
+**Investor-facing:** *"We're starting with the high-ROI AI receptionist wedge in home services, then expanding into a horizontal AI front-office platform for every appointment-driven service business."*
+
+## 3. The wedge: home services
+
+V1 sells into home services (HVAC, plumbing, electrical, cleaning, landscaping, pest control). Why:
+
+- David has direct domain experience from Porch.com lead platform
+- High ticket value ($300–1200 per booking) means strong ROI math
+- Buyers are operators, not enterprises — short sales cycles, low procurement friction
+- After-hours and on-job missed calls are universal, painful, quantifiable
+
+Architecture is **vertical-flexible**: the same product extends to med spa, massage, salon, dental, chiropractic, legal intake by changing service catalog templates and intake schemas. No code rewrite.
+
+## 4. Why now
+
+- Voice AI quality crossed the "indistinguishable from a great receptionist" line in 2024
+- LLM cost per call dropped 10x in 18 months — receptionist pricing is now SMB-viable
+- Service businesses have post-COVID labor shortages and rising customer expectations for instant response
+- Incumbents (ServiceTitan, GoHighLevel, Boulevard, NexHealth) are adding AI features, validating the category and creating an opening for a focused, vertical-first player
+
+## 5. Target users
+
+| Persona | Pain | What Avansa does |
+|---|---|---|
+| Owner-operator (1–10 employees) | Can't answer every call while running the business | Answers 24/7, books, reports recovered revenue weekly |
+| Front-desk / spouse-doing-front-desk | Manual intake, scheduling, callbacks, reminders | Pre-qualifies, books valid slots, drafts replies, handles follow-ups |
+| Multi-location SMB | Inconsistent lead handling across locations | Standardizes scripts, knowledge, and booking rules |
+
+## 6. V1 promise
+
+Answer → qualify → book → follow up → sync. Live in an hour. Visible recovered revenue in week one.
+
+## 7. Information architecture
+
+| Area | Purpose | V1 contents |
+|---|---|---|
+| Home | Public marketing + waitlist + demo | Hero, problem, how-it-works, stats, founder, voice demos, waitlist |
+| Overview | Daily operating dashboard | Recovered leads, today's bookings, needs attention, recent activity |
+| Inbox | Unified conversation workbench | Chat / phone summary / SMS / missed calls; human takeover; quick reply |
+| Leads | Pipeline of opportunities | List, stage, intake, customer history, suggested booking |
+| Bookings | Appointment operations | List, edit, reschedule, cancel, reassign, sync state, setup |
+| Follow-ups | Outreach queue | Due / overdue / scheduled / sent; missed-call recovery; quote follow-up |
+| Settings | Business setup | Service catalog, calendar integration, knowledge sources, channels |
+
+**Cut from earlier drafts:** "Agents" as a top-level nav. It's a setup-time concern, not a daily workflow. Moved into Settings.
+
+## 8. V1 core workflows
+
+### 8.1 Web chat → booked appointment
+Customer opens chat → Avansa asks intake questions using shared knowledge → creates lead → checks calendar → books valid slot → sends confirmation → logs everything.
+
+### 8.2 Missed call recovery
+Call rings the business and goes unanswered → Avansa detects missed call → sends SMS within 60 seconds: "Hi, this is [Business]. We missed your call. What service do you need?" → conducts SMS conversation → books or schedules callback.
+
+### 8.3 AI-answered phone call (after-hours or fallback)
+Phone rings → Vapi assistant answers → conducts intake → books → texts customer a confirmation → owner sees full transcript and booking in dashboard next morning.
+
+### 8.4 Owner edit / cancel / reschedule
+Owner opens booking → edits in Avansa → syncs to Google Calendar → notifies customer → timeline event logged.
+
+### 8.5 Follow-up
+For qualified-but-unbooked leads: configurable sequence (24h, 72h, 1 week). Stops on book, decline, or unsubscribe.
+
+## 9. V1 scope decisions (what we are and are not building first)
+
+**In V1:**
+- Web chat widget (embeddable)
+- AI phone answering via Vapi
+- Missed-call recovery via SMS (Twilio)
+- Google Calendar integration (one calendar per business in V1)
+- Shared business knowledge base with RAG
+- Lead + booking + follow-up operational data
+- Owner dashboard with all 7 IA areas above
+- Weekly recovered-revenue email report
+
+**Explicitly not V1:**
+- Multi-provider scheduling (one calendar/resource per business)
+- Multi-location management
+- Vertical-specific compliance (HIPAA, conflict checks)
+- Generic agent builder / marketplace
+- CRM replacement features (campaigns, pipelines, custom fields)
+- Email channel (chat + phone + SMS is enough)
+- Lead scoring
+- Per-document agent permissions (one shared knowledge base, simple on/off toggle)
+
+## 10. V1 requirements (P0 = must ship, P1 = nice-to-have)
+
+| Area | Requirement | Priority |
+|---|---|---|
+| Inbox | Unified conversation list across chat/SMS/phone-summaries/missed-calls | P0 |
+| Inbox | Human takeover with one click | P0 |
+| Inbox | Owner quick-reply | P0 |
+| Lead | Create / update lead from any conversation | P0 |
+| Lead | Stages: New → Qualified → Booked → Closed Won → Closed Lost | P0 |
+| Booking | List bookings with sync state | P0 |
+| Booking | Create from lead | P0 |
+| Booking | Edit, reschedule, cancel, reassign | P0 |
+| Booking | Two-way sync with Google Calendar | P0 |
+| Follow-up | Due / overdue / scheduled queue | P0 |
+| Follow-up | Missed-call recovery template + qualified-lead follow-up template | P0 |
+| Knowledge | Shared business knowledge base with RAG | P0 |
+| Knowledge | Upload PDF / paste text / paste URL → indexed | P0 |
+| Settings | Service catalog with duration + intake questions | P0 |
+| Settings | Trust / fallback policy (when AI is unsure: ask clarifying Q, hand off, or refuse) | P0 |
+| Reporting | Weekly recovered-revenue email | P0 |
+| Reporting | Daily KPIs on Overview tab | P1 |
+| Settings | Team / resource availability | P1 |
+
+## 11. Trust and fallback (this is the V1 feature most prior drafts under-specified)
+
+The product touches real customer bookings. A single wrong booking can end a pilot. So:
+
+- **Confidence-based escalation.** When RAG retrieval confidence is low, or intake fields are ambiguous, the agent asks a clarifying question instead of guessing.
+- **Conservative booking rules.** Don't book if: required intake fields are missing, requested service is not in catalog, or proposed slot has any calendar overlap.
+- **Owner-approval mode (default ON for first 14 days).** Avansa drafts the booking, sends owner an SMS "approve to confirm" link. Owner one-taps. After 14 days of clean record, owner can flip to auto-book.
+- **Full audit trail.** Every tool call, every booking decision, every external sync logged. Owner can replay any conversation.
+- **Human takeover.** One-click hand-off; conversation continues with owner typing live; agent stops.
+
+## 12. Data objects (high level)
+
+Customer, Lead, Conversation, Message, Booking, FollowUp, ServiceCatalogItem, Provider, ProviderAvailability, Agent, KnowledgeSource, KnowledgeChunk, ToolLog. Full schema in `ARCHITECTURE_v3.md`.
+
+## 13. Success metrics
+
+| Metric | Target by end of pilot (Week 4) |
+|---|---|
+| First-response time (chat/SMS) | < 10 seconds median |
+| Missed-call recovery rate | > 30% of missed calls book or schedule callback |
+| Booking conversion (qualified lead → booked) | > 40% |
+| Sync error rate | < 1% |
+| Owner-approval rate (auto-book confidence proxy) | > 90% of drafted bookings approved |
+| Recovered revenue surfaced to owner weekly | $1,000+ in pilot week 4 |
+
+## 14. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| GoHighLevel / Yelp / Avoca have AI receptionist features | Differentiate on integration depth, vertical setup speed, and owner-facing ROI reporting. Compete on the gap incumbents create: SMB owners who won't migrate platforms. |
+| One wrong booking ends a pilot | Owner-approval mode default; conservative booking rules; confidence thresholds |
+| Vertical compliance (HIPAA, legal) | Start outside regulated verticals; add compliance mode later |
+| Voice AI quality on edge accents / phone noise | Vapi has good defaults; fall back to human or SMS on transcription confidence < threshold |
+| SMB churn | Weekly recovered-revenue report makes value visible; in-product cancellation friction is intentional |
+
+## 15. Pricing (V1 hypothesis)
+
+| Tier | Price | What's included |
+|---|---|---|
+| Pilot | $0 for 30 days | Full product, white-glove setup, weekly check-in |
+| Starter | $199/mo | Chat + Google Calendar + missed-call SMS recovery, single location |
+| Standard | $399/mo | Above + AI phone answering (Vapi), priority support |
+| Pro | $799/mo | Above + custom intake flows, multi-location, integrations with vertical systems (Housecall Pro / ServiceTitan when built) |
+
+ROI framing on every pricing page: "One recovered $400 service call pays for Avansa for the month."
+
+## 16. GTM (first 30 days post-launch)
+
+- Cold-call 100 home service businesses in greater Seattle (David's geography)
+- Target 10 pilot signups
+- Convert 3–5 to paid by Day 60
+- LinkedIn outreach to home service operators in HVAC / plumbing / electrical
+- Apply for Service Provider directories (Angi, Yelp listings) to scrape lead patterns
+- One detailed case study from first pilot, used as social proof for next cohort
+
+## 17. Open questions (defer until customer conversations land)
+
+1. Vertical depth vs. breadth on landing page: stay "home services" or say "service businesses"? (Currently: messaging says "service businesses," initial pilots are home services. Acceptable.)
+2. Pricing surface: list publicly or "contact us"? (Recommendation: list publicly — service business owners hate hidden pricing.)
+3. Approval mode default: stay on for full pilot, or flip after 14 days? (Recommendation: stay on for full 30-day pilot, then offer to flip.)
+4. Phone number ownership: Vapi-provisioned number vs. port existing business number. (Recommendation: V1 only Vapi-provisioned number; port-in is V1.1.)
+
+---
+
+## 18. Non-goals — restated for clarity
+
+Avansa is **not** a CRM. Not a website builder. Not an SEO product. Not a payment processor. Not a marketing automation platform. Not GoHighLevel. We will say "no" to scope creep from these adjacencies until the front-office wedge is dominant.

@@ -1,0 +1,273 @@
+"""Pydantic v2 request/response schemas.
+
+Schemas are intentionally simpler than the ORM — they expose only what the
+API needs to round-trip. Add nested schemas as the API surface grows.
+"""
+
+from datetime import datetime, time
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+
+# ── Base ─────────────────────────────────────────────────────────
+
+
+class ORMSchema(BaseModel):
+    """Read-side schema that loads cleanly from a SQLAlchemy ORM row."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ── Business / user ──────────────────────────────────────────────
+
+
+class BusinessRead(ORMSchema):
+    id: UUID
+    name: str
+    timezone: str
+    vertical: str
+    business_phone: str | None
+    plan: str
+    settings_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class BusinessUpdate(BaseModel):
+    name: str | None = None
+    timezone: str | None = None
+    business_phone: str | None = None
+    settings_json: dict[str, Any] | None = None
+
+
+class UserRead(ORMSchema):
+    id: UUID
+    business_id: UUID
+    email: EmailStr
+    role: Literal["owner", "staff"]
+    created_at: datetime
+
+
+# ── Customer ─────────────────────────────────────────────────────
+
+
+class CustomerBase(BaseModel):
+    name: str | None = None
+    phone: str | None = None
+    email: EmailStr | None = None
+    address: str | None = None
+
+
+class CustomerCreate(CustomerBase):
+    pass
+
+
+class CustomerRead(ORMSchema, CustomerBase):
+    id: UUID
+    business_id: UUID
+    preferences_json: dict[str, Any]
+    created_at: datetime
+
+
+# ── Conversation / message ───────────────────────────────────────
+
+
+class MessageRead(ORMSchema):
+    id: UUID
+    conversation_id: UUID
+    direction: Literal["in", "out"]
+    sender_type: Literal["customer", "ai", "owner"]
+    body: str
+    tool_calls_json: dict[str, Any] | None
+    created_at: datetime
+
+
+class MessageCreate(BaseModel):
+    direction: Literal["in", "out"]
+    sender_type: Literal["customer", "ai", "owner"]
+    body: str
+    tool_calls_json: dict[str, Any] | None = None
+
+
+class ConversationRead(ORMSchema):
+    id: UUID
+    business_id: UUID
+    customer_id: UUID | None
+    lead_id: UUID | None
+    channel: Literal["chat", "phone", "sms"]
+    status: str
+    external_thread_id: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationWithMessages(ConversationRead):
+    messages: list[MessageRead] = Field(default_factory=list)
+
+
+# ── Lead ─────────────────────────────────────────────────────────
+
+
+class LeadBase(BaseModel):
+    stage: Literal["new", "qualified", "booked", "closed_won", "closed_lost"] = "new"
+    source: str | None = None
+    intake_json: dict[str, Any] = Field(default_factory=dict)
+    score: int | None = None
+
+
+class LeadCreate(LeadBase):
+    customer_id: UUID | None = None
+    service_id: UUID | None = None
+
+
+class LeadRead(ORMSchema, LeadBase):
+    id: UUID
+    business_id: UUID
+    customer_id: UUID | None
+    service_id: UUID | None
+    created_at: datetime
+
+
+class LeadUpdate(BaseModel):
+    stage: Literal["new", "qualified", "booked", "closed_won", "closed_lost"] | None = None
+    score: int | None = None
+    intake_json: dict[str, Any] | None = None
+
+
+# ── Service catalog & providers ─────────────────────────────────
+
+
+class ServiceCatalogItemRead(ORMSchema):
+    id: UUID
+    business_id: UUID
+    name: str
+    duration_min: int
+    price_range_min: float | None
+    price_range_max: float | None
+    intake_schema_json: dict[str, Any]
+
+
+class ProviderRead(ORMSchema):
+    id: UUID
+    business_id: UUID
+    name: str
+    calendar_external_id: str | None
+    skills_json: dict[str, Any]
+    home_base_address: str | None
+
+
+class ProviderAvailabilityRead(ORMSchema):
+    id: UUID
+    provider_id: UUID
+    weekday: int
+    start_time: time
+    end_time: time
+
+
+# ── Booking ──────────────────────────────────────────────────────
+
+
+class BookingBase(BaseModel):
+    start_time: datetime
+    end_time: datetime
+    status: Literal["scheduled", "completed", "cancelled", "rescheduled", "no_show"] = "scheduled"
+
+
+class BookingCreate(BookingBase):
+    lead_id: UUID | None = None
+    customer_id: UUID | None = None
+    service_id: UUID | None = None
+    provider_id: UUID | None = None
+
+
+class BookingRead(ORMSchema, BookingBase):
+    id: UUID
+    business_id: UUID
+    lead_id: UUID | None
+    customer_id: UUID | None
+    service_id: UUID | None
+    provider_id: UUID | None
+    external_system: str | None
+    external_booking_id: str | None
+    sync_status: str
+    owner_approved_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class BookingReschedule(BaseModel):
+    start_time: datetime
+    end_time: datetime
+    reason: str | None = None
+
+
+# ── Follow-up ────────────────────────────────────────────────────
+
+
+class FollowupRead(ORMSchema):
+    id: UUID
+    business_id: UUID
+    lead_id: UUID | None
+    booking_id: UUID | None
+    trigger_type: str
+    channel: Literal["sms", "email", "phone"]
+    due_at: datetime
+    status: Literal["scheduled", "sent", "completed", "cancelled"]
+
+
+# ── Knowledge ────────────────────────────────────────────────────
+
+
+class KnowledgeSourceCreate(BaseModel):
+    source_type: Literal["pdf", "url", "text"]
+    name: str
+    source_uri: str | None = None
+    content: str | None = None  # for "text" type
+
+
+class KnowledgeSourceRead(ORMSchema):
+    id: UUID
+    business_id: UUID
+    source_type: Literal["pdf", "url", "text"]
+    name: str
+    status: Literal["pending", "indexed", "failed"]
+    source_uri: str | None
+    created_at: datetime
+
+
+# ── Generic ──────────────────────────────────────────────────────
+
+
+class Health(BaseModel):
+    status: Literal["ok", "degraded"] = "ok"
+    db: Literal["ok", "error"] = "ok"
+    env: str
+    version: str
+
+
+__all__ = [
+    "BookingCreate",
+    "BookingRead",
+    "BookingReschedule",
+    "BusinessRead",
+    "BusinessUpdate",
+    "ConversationRead",
+    "ConversationWithMessages",
+    "CustomerCreate",
+    "CustomerRead",
+    "FollowupRead",
+    "Health",
+    "KnowledgeSourceCreate",
+    "KnowledgeSourceRead",
+    "LeadCreate",
+    "LeadRead",
+    "LeadUpdate",
+    "MessageCreate",
+    "MessageRead",
+    "ProviderAvailabilityRead",
+    "ProviderRead",
+    "ServiceCatalogItemRead",
+    "UserRead",
+]
