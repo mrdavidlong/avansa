@@ -11,7 +11,9 @@ Healthcheck at GET /healthz. Versioned API mounted at /api/v1.
 from __future__ import annotations
 
 import logging
+import logging.config
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import structlog
 from fastapi import FastAPI
@@ -24,21 +26,75 @@ from app.schemas import Health
 settings = get_settings()
 
 # ── Logging setup ───────────────────────────────────────────────────────────
-logging.basicConfig(
-    format="%(message)s",
-    level=logging.DEBUG if settings.debug else logging.INFO,
+# structlog → stdlib logging → handlers (stdout always; rotating file if enabled).
+# Shared pre-chain runs on every event (structlog + foreign stdlib records);
+# each handler's ProcessorFormatter picks the final renderer.
+_shared_processors: list[structlog.types.Processor] = [
+    structlog.contextvars.merge_contextvars,
+    structlog.stdlib.add_log_level,
+    structlog.stdlib.add_logger_name,
+    structlog.processors.TimeStamper(fmt="iso"),
+    structlog.processors.StackInfoRenderer(),
+    structlog.processors.format_exc_info,
+]
+
+_console_renderer: structlog.types.Processor = (
+    structlog.dev.ConsoleRenderer(colors=True)
+    if settings.env == "dev"
+    else structlog.processors.JSONRenderer()
 )
+
+_handlers: dict[str, dict] = {
+    "stdout": {"class": "logging.StreamHandler", "formatter": "console"},
+}
+if settings.log_to_file:
+    Path("logs").mkdir(parents=True, exist_ok=True)
+    _handlers["file"] = {
+        "class": "logging.handlers.TimedRotatingFileHandler",
+        "filename": "logs/avansa.log",
+        "when": "midnight",
+        "backupCount": settings.log_retention_days,
+        "encoding": "utf-8",
+        "formatter": "json",
+    }
+
+logging.config.dictConfig(
+    {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": {
+            "console": {
+                "()": structlog.stdlib.ProcessorFormatter,
+                "processor": _console_renderer,
+                "foreign_pre_chain": _shared_processors,
+            },
+            "json": {
+                "()": structlog.stdlib.ProcessorFormatter,
+                "processor": structlog.processors.JSONRenderer(),
+                "foreign_pre_chain": _shared_processors,
+            },
+        },
+        "handlers": _handlers,
+        "root": {"level": settings.log_level, "handlers": list(_handlers.keys())},
+        "loggers": {
+            "uvicorn": {"level": settings.log_level, "handlers": [], "propagate": True},
+            "uvicorn.error": {"level": settings.log_level, "handlers": [], "propagate": True},
+            "uvicorn.access": {"level": settings.log_level, "handlers": [], "propagate": True},
+            "sqlalchemy.engine": {"level": "WARNING", "handlers": [], "propagate": True},
+        },
+    }
+)
+
 structlog.configure(
-    processors=[
-        structlog.contextvars.merge_contextvars,
-        structlog.processors.add_log_level,
-        structlog.processors.TimeStamper(fmt="iso"),
-        structlog.processors.JSONRenderer()
-        if settings.env != "dev"
-        else structlog.dev.ConsoleRenderer(),
-    ],
+    processors=[*_shared_processors, structlog.stdlib.ProcessorFormatter.wrap_for_formatter],
+    logger_factory=structlog.stdlib.LoggerFactory(),
+    wrapper_class=structlog.stdlib.BoundLogger,
+    cache_logger_on_first_use=True,
 )
 log = structlog.get_logger()
+
+if settings.log_to_file and settings.env == "prod":
+    log.warning("logging.file_enabled_in_prod", note="prefer stdout aggregation")
 
 
 @asynccontextmanager

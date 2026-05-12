@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     app_name: str = "Avansa API"
     api_v1_prefix: str = "/api/v1"
 
+    # ── Logging ──────────────────────────────────────────
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    log_to_file: bool = False
+    log_retention_days: int = 30
+
     # CORS — comma-separated list of allowed origins
     cors_origins: str = "http://localhost:3000,http://localhost:3001,https://avansa.ai"
 

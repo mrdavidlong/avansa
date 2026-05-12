@@ -29,6 +29,24 @@ make dev
 # → http://localhost:8000/healthz
 ```
 
+## Environment files
+
+Each service owns its own env file:
+
+| Path                    | Read by             | Notes                                   |
+| ----------------------- | ------------------- | --------------------------------------- |
+| `/.env.example`         | nobody (template)   | committed; source of truth for var names |
+| `api/.env`              | pydantic-settings   | backend secrets — **not** committed     |
+| `web/app/.env.local`    | Next.js             | frontend `NEXT_PUBLIC_*` vars — optional, only needed when overriding defaults |
+
+Do **not** put env files at the repo root. Backend secrets (`ANTHROPIC_API_KEY`,
+`DATABASE_URL`, `VAPI_API_KEY`) must not sit next to frontend env, where
+something prefixed `NEXT_PUBLIC_` would get bundled into the browser.
+
+`pydantic-settings` reads `.env` relative to the process CWD. `make dev`
+runs from `api/`, so the file must be at `api/.env`. Shell-exported env vars
+always take precedence over the file.
+
 ## Project layout
 
 ```
@@ -104,6 +122,59 @@ Tests run against in-memory SQLite via `aiosqlite` (see `tests/conftest.py`),
 which is fast but means JSONB columns are transparently swapped to JSON and the
 pgvector `embedding` column is dropped. For tests that need real Postgres
 features, mark them `@pytest.mark.pg` and run against a real DB in CI.
+
+## Logging
+
+structlog wires through stdlib logging. Two sinks:
+
+- **stdout** — always on. `ConsoleRenderer` (colored) when `ENV=dev`, JSON
+  otherwise. Production deploys (Fly / Railway) aggregate stdout — leave it
+  alone there.
+- **`api/logs/avansa.log`** — optional, JSON, rotated nightly. Toggled by
+  `LOG_TO_FILE`. The file is git-ignored.
+
+Rotation is a stdlib `TimedRotatingFileHandler` (`when="midnight"`,
+`backupCount=LOG_RETENTION_DAYS`). The active file is always `avansa.log`;
+yesterday's becomes `avansa.log.2026-05-11`, etc. Files older than
+`LOG_RETENTION_DAYS` are deleted automatically.
+
+### Env vars
+
+| Var                  | Default | When to change                                          |
+| -------------------- | ------- | ------------------------------------------------------- |
+| `LOG_TO_FILE`        | `false` | Set `true` in local dev `.env` for a tailable file. Keep `false` in prod — Fly/Railway aggregate stdout, and writing files from multi-worker processes races on rotation. |
+| `LOG_LEVEL`          | `INFO`  | `DEBUG` while diagnosing a specific issue locally. `WARNING` if a noisy environment overwhelms aggregation cost. Never set to `ERROR`/`CRITICAL` — you lose request traces. |
+| `LOG_RETENTION_DAYS` | `30`    | Lower (7–14) if disk is tight in dev; ignored in prod since `LOG_TO_FILE=false`. |
+
+### Where logs live
+
+- **Local dev**: `api/logs/avansa.log` (CWD-relative — the Makefile runs
+  uvicorn from `api/`). Tail with `tail -f api/logs/avansa.log | jq .`.
+- **Prod (Fly)**: `fly logs -a <app>` — streams from stdout.
+- **Prod (Railway)**: project dashboard → Logs tab.
+
+### What each level means in practice
+
+The level filter is applied at the root logger, so anything below the
+threshold is dropped before formatting.
+
+| Level      | When emitted (this codebase)                                                |
+| ---------- | --------------------------------------------------------------------------- |
+| `DEBUG`    | Per-request SQL (when `sqlalchemy.engine` is unlocked from its `WARNING` floor), per-step LangGraph node entry/exit, parsed webhook payloads. Verbose — useful in a single dev tab, painful in prod. |
+| `INFO`     | App lifecycle (`avansa.startup`, `avansa.shutdown`), inbound API requests (uvicorn access log), lead/booking creation, Vapi call lifecycle events, agent decisions worth auditing. **Default.** |
+| `WARNING`  | Recoverable oddities: a fallback was used (owner-approval skipped a borderline booking), a vendor API retried and succeeded, deprecated route hit, suspicious-but-not-rejected webhook signature. |
+| `ERROR`    | A request failed but the process is fine: 5xx returned to client, DB query exception, Vapi webhook signature mismatch, Anthropic/Twilio call failed after retries. |
+| `CRITICAL` | The service can't keep doing its job: DB pool exhausted, migrations on the wrong revision at boot, secret manifestly missing in prod. Rare. |
+
+The structured audit of agent **tool calls and decisions** lives in the
+`tool_logs` Postgres table — that's a separate concern from these
+operational logs. LangSmith covers LangGraph traces.
+
+### Multi-worker caveat
+
+`make run` uses `--workers 2`. Don't combine that with `LOG_TO_FILE=true` —
+the two workers race on the midnight rename. Startup will warn if `ENV=prod`
+and `LOG_TO_FILE=true` are both set.
 
 ## TODOs visible in the code
 
