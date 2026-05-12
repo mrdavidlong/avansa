@@ -66,3 +66,10 @@ pythonpath = ["."]
 markers = [
     "pg: requires a real Postgres (set TEST_DATABASE_URL); skipped on SQLite",
 ]
+
+[dependency-groups]
+dev = [
+    "aiosqlite>=0.22.1",
+    "httpx>=0.28.1",
+    "pytest-asyncio>=1.3.0",
+]
