@@ -47,7 +47,33 @@ class UserRead(ORMSchema):
     business_id: UUID
     email: EmailStr
     role: Literal["owner", "staff"]
+    platform_admin: bool = False
     created_at: datetime
+
+
+class MeRead(BaseModel):
+    """What the frontend gets from GET /api/v1/me.
+
+    ``home_business_id`` is the user's own membership; ``acting_business_id``
+    is the business the request is currently scoped to (differs from home only
+    when a platform admin sets the X-Avansa-Acting-Business-Id header).
+    """
+
+    id: UUID
+    email: EmailStr
+    role: Literal["owner", "staff"]
+    platform_admin: bool
+    home_business_id: UUID
+    acting_business_id: UUID
+
+
+class PaginatedBusinesses(BaseModel):
+    """Admin paginated list of businesses."""
+
+    items: list[BusinessRead]
+    total: int
+    limit: int
+    offset: int
 
 
 # ── Customer ─────────────────────────────────────────────────────
@@ -273,8 +299,10 @@ __all__ = [
     "LeadCreate",
     "LeadRead",
     "LeadUpdate",
+    "MeRead",
     "MessageCreate",
     "MessageRead",
+    "PaginatedBusinesses",
     "ProviderAvailabilityRead",
     "ProviderRead",
     "ServiceCatalogItemRead",
