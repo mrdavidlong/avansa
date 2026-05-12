@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.models import ToolLog
+from app.models import Business, ToolLog
 
 ACTING_BUSINESS_HEADER = "X-Avansa-Acting-Business-Id"
 
@@ -155,6 +155,12 @@ async def get_current_user(
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"{ACTING_BUSINESS_HEADER} requires platform_admin",
+            )
+
+        if await db.get(Business, target) is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Business {target} not found",
             )
 
         if target != user.business_id:

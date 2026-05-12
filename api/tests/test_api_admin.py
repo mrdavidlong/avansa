@@ -193,6 +193,16 @@ async def test_admin_with_own_business_id_does_not_log(
     assert logs == []
 
 
+async def test_admin_acting_as_nonexistent_business_returns_404(
+    client: AsyncClient, seed_two_businesses
+) -> None:
+    resp = await client.get(
+        "/api/v1/leads",
+        headers={**ADMIN_HEADERS, ACTING_BUSINESS_HEADER: "ffffffff-ffff-ffff-ffff-ffffffffffff"},
+    )
+    assert resp.status_code == 404
+
+
 # ── /me ─────────────────────────────────────────────────────────────────────
 
 
