@@ -19,11 +19,27 @@ cp ../.env.example .env
 createdb avansa     # or use your tool of choice
 make migrate
 
-# 4. Seed sample data (Mike's HVAC)
+# 4. Seed sample data (Mike's HVAC + Glow Med Spa + admin user)
 make seed
 
-# 5. Run dev server
-make dev
+# 5. Smoke-test the API (server must be running — open a second terminal)
+make dev &
+
+# Regular owner — sees own business
+curl -s http://localhost:8000/api/v1/me | jq .
+
+# Platform admin — sees platform_admin:true
+curl -s -H "X-Avansa-Dev-Admin: 1" http://localhost:8000/api/v1/me | jq .
+
+# Admin list all businesses (paginated)
+curl -s -H "X-Avansa-Dev-Admin: 1" http://localhost:8000/api/v1/admin/businesses | jq .
+
+# Admin acting as Glow Med Spa
+curl -s -H "X-Avansa-Dev-Admin: 1" \
+     -H "X-Avansa-Acting-Business-Id: 22222222-2222-2222-2222-222222222223" \
+     http://localhost:8000/api/v1/leads | jq .
+
+# 6. Run dev server
 # → http://localhost:8000
 # → http://localhost:8000/docs
 # → http://localhost:8000/healthz
@@ -62,6 +78,8 @@ api/
 │   ├── adapters/
 │   │   └── booking/         # BookingAdapter ABC + Native impl (factory.py selects per business)
 │   └── api/v1/              # Versioned API routers
+│       ├── me.py            # GET /me — caller profile + impersonation context
+│       ├── admin.py         # GET /admin/businesses — platform-admin only
 │       ├── business.py
 │       ├── conversations.py
 │       ├── leads.py
@@ -86,7 +104,7 @@ api/
 | `make migrate`     | `alembic upgrade head`                    |
 | `make revision m="msg"` | New autogen migration                |
 | `make downgrade`   | `alembic downgrade -1`                    |
-| `make seed`        | Insert Mike's HVAC sample data            |
+| `make seed`        | Seed Mike's HVAC, Glow Med Spa, admin user (idempotent) |
 | `make reset-db`    | Drop, re-migrate, re-seed (destructive)   |
 | `make lint`        | `ruff check .`                            |
 | `make format`      | `ruff format .`                           |
@@ -100,9 +118,13 @@ user matching the seed business (`mike@mikeshvac.example.com`,
 `business_id=22222222-...`) so you can poke endpoints from curl without
 spinning up Supabase first.
 
+Add `X-Avansa-Dev-Admin: 1` in dev to return `david@avansa.ai` (`platform_admin=True`)
+instead. This unlocks `/admin/*` routes and the `X-Avansa-Acting-Business-Id`
+impersonation header. Every business switch is written to `tool_logs` for audit.
+
 When real auth lands:
 1. Set `SUPABASE_URL` and `SUPABASE_JWT_SECRET` in `.env`
-2. Add `business_id` and `role` as custom claims to Supabase user metadata
+2. Add `business_id`, `role`, and `platform_admin` as custom claims to Supabase user metadata
 3. Set `ENV=prod` to disable the dev fallback
 
 ## Migrations
@@ -122,6 +144,10 @@ the `pgcrypto` and `vector` extensions and an IVFFlat index on
 `20260512_0002_provider_excl.py` adds a Postgres `EXCLUDE` constraint
 preventing same-provider overlap on `bookings` (excluding cancelled rows),
 backed by the `btree_gist` extension.
+
+`20260512_0003_platform_admin.py` adds `platform_admin BOOLEAN NOT NULL DEFAULT FALSE`
+to `users`, enabling the Avansa staff role and business impersonation via
+`X-Avansa-Acting-Business-Id`.
 
 Note: `alembic_version.version_num` is VARCHAR(32) by default, so new
 revision IDs must fit in 32 chars unless that column is widened first.
