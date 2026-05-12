@@ -36,6 +36,12 @@ from app.models import (
 # Stable UUIDs so seed is idempotent and dev-auth fallback knows the business_id.
 BUSINESS_ID = UUID("22222222-2222-2222-2222-222222222222")
 OWNER_ID = UUID("11111111-1111-1111-1111-111111111111")
+# Second seeded business so the platform-admin switcher has something to
+# switch to in dev. Minimal seed — name + vertical only.
+SECOND_BUSINESS_ID = UUID("22222222-2222-2222-2222-222222222223")
+# Avansa staff user — platform_admin=True, so /admin/businesses works and the
+# sidebar renders the switcher when logged in as this user.
+ADMIN_USER_ID = UUID("11111111-1111-1111-1111-111111111112")
 PROVIDER_MIKE_ID = UUID("33333333-3333-3333-3333-333333333333")
 PROVIDER_CARLOS_ID = UUID("33333333-3333-3333-3333-333333333334")
 SERVICE_AC_TUNEUP_ID = UUID("44444444-4444-4444-4444-444444444401")
@@ -87,6 +93,37 @@ async def seed(session: AsyncSession) -> None:
             email="mike@mikeshvac.example.com",
             role="owner",
             auth_provider_id=None,  # filled when David hooks up Supabase
+        ),
+    )
+
+    # ── Second business (so the admin switcher has somewhere to go) ────────
+    await upsert(
+        session,
+        Business,
+        SECOND_BUSINESS_ID,
+        dict(
+            name="Glow Med Spa",
+            timezone="America/Los_Angeles",
+            vertical="med_spa",
+            business_phone="+14255550101",
+            plan="pilot",
+            settings_json={"address": "Seattle, WA"},
+        ),
+    )
+
+    # ── Platform admin (David / Avansa staff) ──────────────────────────────
+    # Attached to Mike's HVAC so login resolves to a valid business; the
+    # platform_admin flag lets him impersonate any tenant via the header.
+    await upsert(
+        session,
+        User,
+        ADMIN_USER_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            email="david@avansa.ai",
+            role="owner",
+            platform_admin=True,
+            auth_provider_id=None,
         ),
     )
 
@@ -300,8 +337,10 @@ async def seed(session: AsyncSession) -> None:
         )
 
     print("✓ seeded Mike's HVAC")
-    print(f"   business_id: {BUSINESS_ID}")
-    print(f"   owner_id:    {OWNER_ID}")
+    print(f"   business_id:        {BUSINESS_ID}")
+    print(f"   owner_id:           {OWNER_ID}")
+    print(f"   second_business_id: {SECOND_BUSINESS_ID} (Glow Med Spa)")
+    print(f"   admin_user_id:      {ADMIN_USER_ID} (david@avansa.ai)")
 
 
 async def main() -> None:
