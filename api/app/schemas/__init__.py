@@ -272,6 +272,20 @@ class KnowledgeSourceRead(ORMSchema):
     created_at: datetime
 
 
+# ── Chat (public widget) ─────────────────────────────────────────
+
+
+class ChatMessageRequest(BaseModel):
+    business_id: str
+    message: str
+    conversation_id: str | None = None
+
+
+class ChatMessageResponse(BaseModel):
+    reply: str
+    conversation_id: str
+
+
 # ── Generic ──────────────────────────────────────────────────────
 
 
@@ -284,6 +298,8 @@ class Health(BaseModel):
 
 __all__ = [
     "BookingCreate",
+    "ChatMessageRequest",
+    "ChatMessageResponse",
     "BookingRead",
     "BookingReschedule",
     "BusinessRead",

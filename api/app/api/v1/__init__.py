@@ -7,6 +7,7 @@ from app.api.v1 import (
     availability,
     bookings,
     business,
+    chat,
     conversations,
     followups,
     leads,
@@ -22,3 +23,4 @@ api_v1.include_router(availability.router, prefix="/availability", tags=["availa
 api_v1.include_router(followups.router, prefix="/followups", tags=["followups"])
 api_v1.include_router(me.router, prefix="/me", tags=["me"])
 api_v1.include_router(admin.router, prefix="/admin", tags=["admin"])
+api_v1.include_router(chat.router, prefix="/chat", tags=["chat"])

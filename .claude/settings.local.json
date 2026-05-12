@@ -29,7 +29,18 @@
       "Bash(git stash *)",
       "Bash(git mv *)",
       "Bash(python -m pytest tests/test_api_admin.py -v)",
-      "Bash(uv add *)"
+      "Bash(uv add *)",
+      "Bash(brew services *)",
+      "Bash(brew list *)",
+      "Bash(/opt/homebrew/opt/postgresql@18/bin/psql -h localhost -p 5432 -d postgres -c \"SELECT version\\(\\);\")",
+      "Bash(/opt/homebrew/opt/postgresql@18/bin/psql -h localhost -p 5432 -d postgres -l)",
+      "Bash(/opt/homebrew/opt/postgresql@18/bin/psql -h localhost -p 5432 -d avansa_dev -c \"\\\\dt\")",
+      "Bash(/opt/homebrew/opt/postgresql@18/bin/psql -h localhost -p 5432 -d avansa_dev -c \"SELECT extname FROM pg_extension;\")",
+      "Bash(/opt/homebrew/opt/postgresql@18/bin/psql *)",
+      "Bash(uv sync *)",
+      "Bash(env *)",
+      "Bash(make test *)",
+      "Bash(pnpm typecheck *)"
     ]
   }
 }

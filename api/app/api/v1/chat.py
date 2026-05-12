@@ -1,0 +1,102 @@
+"""Public chat endpoint — called by the embeddable web widget.
+
+No auth required: the widget identifies the business via `business_id` in the
+request body. A real auth scheme (e.g. public API key per business) will be
+added before GA.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import structlog
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.models import Business, Conversation, Message
+from app.schemas import ChatMessageRequest, ChatMessageResponse
+
+log = structlog.get_logger()
+router = APIRouter()
+
+_GREETING = (
+    "Hi! I'm Avansa, your AI receptionist. What service can I help you with today?"
+)
+_FOLLOW_UP = (
+    "Thanks for sharing that. I'll make sure the team follows up with you shortly. "
+    "Is there anything else I can help with?"
+)
+
+
+@router.post("/message", response_model=ChatMessageResponse, status_code=status.HTTP_200_OK)
+async def chat_message(
+    payload: ChatMessageRequest,
+    db: AsyncSession = Depends(get_db),
+) -> ChatMessageResponse:
+    """Accept a message from the chat widget and return a stub AI reply."""
+    # Validate business exists
+    try:
+        business_uuid = uuid.UUID(payload.business_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid business_id")
+
+    business = await db.get(Business, business_uuid)
+    if business is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
+
+    # Get or create conversation
+    if payload.conversation_id:
+        try:
+            conv_uuid = uuid.UUID(payload.conversation_id)
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid conversation_id")
+        conversation = await db.get(Conversation, conv_uuid)
+        if conversation is None or conversation.business_id != business_uuid:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+        is_first_turn = False
+    else:
+        conversation = Conversation(
+            business_id=business_uuid,
+            channel="chat",
+            status="open",
+        )
+        db.add(conversation)
+        await db.flush()
+        await db.refresh(conversation)
+        is_first_turn = True
+
+    # Persist inbound message
+    inbound = Message(
+        conversation_id=conversation.id,
+        direction="in",
+        sender_type="customer",
+        body=payload.message,
+    )
+    db.add(inbound)
+
+    # Build stub reply
+    reply_body = _GREETING if is_first_turn else _FOLLOW_UP
+
+    # Persist outbound message
+    outbound = Message(
+        conversation_id=conversation.id,
+        direction="out",
+        sender_type="ai",
+        body=reply_body,
+    )
+    db.add(outbound)
+    await db.flush()
+
+    log.info(
+        "chat.message",
+        business_id=str(business_uuid),
+        conversation_id=str(conversation.id),
+        is_first_turn=is_first_turn,
+    )
+
+    return ChatMessageResponse(
+        reply=reply_body,
+        conversation_id=str(conversation.id),
+    )

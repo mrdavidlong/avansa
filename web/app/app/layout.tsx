@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import { Sidebar } from "@/components/nav/sidebar";
+import { ShellMain } from "@/components/nav/shell-main";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -17,14 +18,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={inter.variable}>
-      <body className="min-h-screen bg-slate-50 font-sans">
+      <body className="min-h-screen bg-white font-sans">
         <div className="flex min-h-screen">
           <Sidebar />
-          <main className="flex-1 overflow-x-hidden">
-            <div className="mx-auto max-w-7xl px-6 py-8 md:px-10 md:py-10">
-              {children}
-            </div>
-          </main>
+          <ShellMain>{children}</ShellMain>
         </div>
       </body>
     </html>

@@ -24,6 +24,8 @@ const navItems = [
 export function Sidebar() {
   const pathname = usePathname();
 
+  if (pathname.startsWith("/widget")) return null;
+
   return (
     <aside className="hidden w-60 shrink-0 border-r border-slate-200 bg-navy-950 text-slate-100 md:flex md:flex-col">
       {/* Brand */}
