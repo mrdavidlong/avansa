@@ -38,6 +38,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "aiosqlite>=0.20",
     "httpx>=0.28",
+    "aiosqlite>=0.20",
     "ruff>=0.7",
     "mypy>=1.13",
     "ipython>=8.30",
@@ -62,3 +63,6 @@ ignore = ["E501"]  # line length handled by formatter
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "pg: requires a real Postgres (set TEST_DATABASE_URL); skipped on SQLite",
+]

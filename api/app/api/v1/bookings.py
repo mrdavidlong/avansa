@@ -1,8 +1,9 @@
 """Booking endpoints.
 
-V1 only persists bookings locally. The GoogleCalendarAdapter is a separate
-service that the create/reschedule/cancel handlers will call before committing.
-For now the calendar call is a TODO inside each handler.
+Routes the create / reschedule / cancel calls through the BookingAdapter
+selected for the business (default: native). Adapter lookup is per-request:
+`businesses.settings_json.booking_adapter` decides which implementation
+runs.
 """
 
 from datetime import datetime, timezone
@@ -12,6 +13,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.booking import (
+    BookingPayload,
+    OverlapError,
+    ReschedulePayload,
+    get_booking_adapter,
+)
 from app.core.auth import AuthUser, get_current_user
 from app.core.database import get_db
 from app.models import Booking
@@ -41,14 +48,34 @@ async def create_booking(
     user: AuthUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Booking:
-    # TODO: call GoogleCalendarAdapter.create_booking() before persisting; store external_booking_id.
-    booking = Booking(
-        business_id=user.business_id,
-        **payload.model_dump(exclude_unset=False),
-    )
-    db.add(booking)
-    await db.flush()
-    await db.refresh(booking)
+    if payload.service_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="service_id is required to create a booking",
+        )
+
+    adapter = await get_booking_adapter(db, user.business_id)
+    try:
+        result = await adapter.create_booking(
+            BookingPayload(
+                business_id=user.business_id,
+                service_id=payload.service_id,
+                provider_id=payload.provider_id,
+                customer_id=payload.customer_id,
+                lead_id=payload.lead_id,
+                start_time=payload.start_time,
+                end_time=payload.end_time,
+            )
+        )
+    except OverlapError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+
+    booking = await db.get(Booking, result.booking_id)
+    if booking is None:  # pragma: no cover — adapter just persisted it
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Booking not found after create",
+        )
     return booking
 
 
@@ -74,11 +101,22 @@ async def reschedule_booking(
     booking = await db.get(Booking, booking_id)
     if booking is None or booking.business_id != user.business_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
-    # TODO: call GoogleCalendarAdapter.reschedule_booking(external_booking_id, ...).
-    booking.start_time = payload.start_time
-    booking.end_time = payload.end_time
-    booking.status = "rescheduled"
-    await db.flush()
+
+    adapter = await get_booking_adapter(db, user.business_id)
+    try:
+        await adapter.reschedule_booking(
+            booking_id,
+            ReschedulePayload(
+                start_time=payload.start_time,
+                end_time=payload.end_time,
+                reason=payload.reason,
+            ),
+        )
+    except OverlapError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+
     await db.refresh(booking)
     return booking
 
@@ -92,8 +130,12 @@ async def cancel_booking(
     booking = await db.get(Booking, booking_id)
     if booking is None or booking.business_id != user.business_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
-    # TODO: call GoogleCalendarAdapter.cancel_booking(external_booking_id).
-    booking.status = "cancelled"
-    await db.flush()
+
+    adapter = await get_booking_adapter(db, user.business_id)
+    try:
+        await adapter.cancel_booking(booking_id)
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+
     await db.refresh(booking)
     return booking

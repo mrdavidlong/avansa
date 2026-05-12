@@ -59,11 +59,14 @@ api/
 │   │   └── auth.py          # Supabase JWT verify + dev fallback
 │   ├── models/              # SQLAlchemy 2.0 ORM (single-file)
 │   ├── schemas/             # Pydantic v2 request/response
+│   ├── adapters/
+│   │   └── booking/         # BookingAdapter ABC + Native impl (factory.py selects per business)
 │   └── api/v1/              # Versioned API routers
 │       ├── business.py
 │       ├── conversations.py
 │       ├── leads.py
 │       ├── bookings.py
+│       ├── availability.py
 │       └── followups.py
 ├── alembic/                 # Migrations (autogenerate-friendly)
 ├── scripts/seed.py          # Sample data seeder
@@ -116,12 +119,22 @@ The initial migration (`20260511_0001_initial.py`) creates all 14 tables plus
 the `pgcrypto` and `vector` extensions and an IVFFlat index on
 `knowledge_chunks.embedding` for cosine similarity search.
 
+`20260512_0002_provider_excl.py` adds a Postgres `EXCLUDE` constraint
+preventing same-provider overlap on `bookings` (excluding cancelled rows),
+backed by the `btree_gist` extension.
+
+Note: `alembic_version.version_num` is VARCHAR(32) by default, so new
+revision IDs must fit in 32 chars unless that column is widened first.
+
 ## Testing notes
 
 Tests run against in-memory SQLite via `aiosqlite` (see `tests/conftest.py`),
-which is fast but means JSONB columns are transparently swapped to JSON and the
-pgvector `embedding` column is dropped. For tests that need real Postgres
-features, mark them `@pytest.mark.pg` and run against a real DB in CI.
+which is fast but means JSONB columns are transparently swapped to JSON and
+the `knowledge_chunks` table (with its pgvector `embedding` column) is
+skipped at `create_all` time. For tests that need real Postgres features —
+pgvector, `EXCLUDE` constraints, JSONB operators — mark them
+`@pytest.mark.pg`; they skip automatically unless `TEST_DATABASE_URL` is set
+to an asyncpg URL with migrations applied.
 
 ## Logging
 
@@ -176,8 +189,16 @@ operational logs. LangSmith covers LangGraph traces.
 the two workers race on the midnight rename. Startup will warn if `ENV=prod`
 and `LOG_TO_FILE=true` are both set.
 
-## TODOs visible in the code
+## Booking adapters
 
-Bookings endpoints have `TODO: call GoogleCalendarAdapter` comments — that's
-the next backend work after the dashboard wiring is up. The adapter pattern is
-described in `docs/ARCHITECTURE.md` §5.
+Booking ops route through a per-business adapter selected by
+`businesses.settings_json.booking_adapter`. V1 ships:
+
+| Adapter | Status | Notes |
+| ------- | ------ | ----- |
+| `native` (default) | Live | Availability + bookings backed by `provider_availability` and `bookings`. 20-min travel buffer between consecutive same-provider bookings. |
+| `google_calendar` | Stub | Selector raises `NotImplementedError`; integration is the next backend work. |
+| `housecallpro`, `boulevard`, `mindbody` | V1.5 / V2 | Not started. |
+
+The ABC and dataclass payload types live in `app/adapters/booking/base.py`;
+selection in `factory.py`. See `docs/ARCHITECTURE.md` §4–§5 for the design intent.

@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     # ── Database ─────────────────────────────────────────
     # Format: postgresql+asyncpg://user:pass@host:port/dbname
     database_url: PostgresDsn = Field(
-        default="postgresql+asyncpg://postgres:postgres@localhost:5432/avansa_dev",
+        default="postgresql+asyncpg://postgres:postgres@localhost:5432/avansa",
     )
 
     @property

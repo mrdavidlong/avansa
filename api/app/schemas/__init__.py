@@ -203,6 +203,15 @@ class BookingReschedule(BaseModel):
     reason: str | None = None
 
 
+class SlotRead(BaseModel):
+    """Bookable availability slot returned by GET /availability."""
+
+    start_time: datetime
+    end_time: datetime
+    provider_id: UUID
+    provider_name: str
+
+
 # ── Follow-up ────────────────────────────────────────────────────
 
 
@@ -269,5 +278,6 @@ __all__ = [
     "ProviderAvailabilityRead",
     "ProviderRead",
     "ServiceCatalogItemRead",
+    "SlotRead",
     "UserRead",
 ]

@@ -2,11 +2,12 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import bookings, business, conversations, followups, leads
+from app.api.v1 import availability, bookings, business, conversations, followups, leads
 
 api_v1 = APIRouter()
 api_v1.include_router(business.router, prefix="/business", tags=["business"])
 api_v1.include_router(conversations.router, prefix="/conversations", tags=["conversations"])
 api_v1.include_router(leads.router, prefix="/leads", tags=["leads"])
 api_v1.include_router(bookings.router, prefix="/bookings", tags=["bookings"])
+api_v1.include_router(availability.router, prefix="/availability", tags=["availability"])
 api_v1.include_router(followups.router, prefix="/followups", tags=["followups"])
