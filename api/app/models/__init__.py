@@ -56,6 +56,11 @@ class User(Base, UUIDPKMixin, TimestampMixin):
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="staff")  # owner | staff
     auth_provider_id: Mapped[str | None] = mapped_column(String(255))  # supabase user id
+    # Avansa-staff impersonation flag. When true, the user may act as any
+    # business via the X-Avansa-Acting-Business-Id header. See app/core/auth.py.
+    platform_admin: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
 
 # ── Customers ───────────────────────────────────────────────────
