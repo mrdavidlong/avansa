@@ -1,0 +1,228 @@
+"""Availability and booking tools for the agent runtime."""
+
+from __future__ import annotations
+
+import structlog
+from langchain_core.tools import tool
+from sqlalchemy import select
+
+from app.agents.context import current_business_id, db_session
+from app.agents.tools.tool_logger import write_tool_log
+from app.models import ServiceCatalogItem
+
+log = structlog.get_logger()
+
+
+def _parse_date_preference(preference: str) -> tuple["date", "date"]:
+    """Convert a human date preference string to a (start, end) date range.
+
+    Handles: "tomorrow", "this week", "next week", "YYYY-MM-DD", day names.
+    Falls back to next 3 business days if parsing fails.
+    """
+    from datetime import date, timedelta
+
+    today = date.today()
+    preference_lower = preference.lower().strip()
+
+    if "tomorrow" in preference_lower:
+        d = today + timedelta(days=1)
+        return d, d
+    if "today" in preference_lower:
+        return today, today
+    if "this week" in preference_lower:
+        return today, today + timedelta(days=5)
+    if "next week" in preference_lower:
+        start = today + timedelta(days=7 - today.weekday())
+        return start, start + timedelta(days=4)
+    if "weekend" in preference_lower:
+        days_to_sat = (5 - today.weekday()) % 7 or 7
+        sat = today + timedelta(days=days_to_sat)
+        return sat, sat + timedelta(days=1)
+
+    # Try YYYY-MM-DD.
+    import re
+    m = re.search(r"\d{4}-\d{2}-\d{2}", preference)
+    if m:
+        try:
+            d = date.fromisoformat(m.group())
+            return d, d
+        except ValueError:
+            pass
+
+    # Default: next 3 business days.
+    return today + timedelta(days=1), today + timedelta(days=4)
+
+
+@tool
+async def get_availability(
+    service_type: str,
+    date_preference: str = "this week",
+) -> str:
+    """Check available appointment slots for a service.
+
+    Use after the customer has expressed interest in booking and you know the
+    service type. Returns a list of open slots with provider name and times.
+
+    Args:
+        service_type: The service name (e.g. "AC Repair", "Furnace Tune-Up").
+        date_preference: When the customer wants the appointment. Examples:
+            "tomorrow", "this week", "next week", "2026-05-15".
+    """
+    from uuid import UUID
+
+    db = db_session.get()
+    business_id = current_business_id.get()
+    inputs = {"service_type": service_type, "date_preference": date_preference}
+
+    try:
+        biz_uuid = UUID(business_id)
+
+        # Resolve service name to catalog item.
+        svc_result = await db.execute(
+            select(ServiceCatalogItem).where(
+                ServiceCatalogItem.business_id == biz_uuid,
+                ServiceCatalogItem.name.ilike(f"%{service_type}%"),
+            )
+        )
+        service = svc_result.scalars().first()
+
+        if service is None:
+            return f"No service matching '{service_type}' found in the catalog. Ask the customer to clarify."
+
+        date_start, date_end = _parse_date_preference(date_preference)
+
+        from app.agents.adapters.native import NativeCalendarAdapter
+        from app.agents.adapters.base import AvailabilityRequest
+
+        adapter = NativeCalendarAdapter(db)
+        slots = await adapter.get_availability(
+            AvailabilityRequest(
+                business_id=business_id,
+                service_id=str(service.id),
+                date_range_start=date_start,
+                date_range_end=date_end,
+            )
+        )
+
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="get_availability",
+            input_data=inputs,
+            output_data={"slots_found": len(slots)},
+        )
+
+        if not slots:
+            return f"No open slots found for {service.name} {date_preference}. Try a different time range or let the customer know you'll call back to schedule."
+
+        lines = [f"Available slots for {service.name}:"]
+        for i, slot in enumerate(slots, 1):
+            lines.append(f"  {i}. {slot.label()} with {slot.provider_name}")
+        return "\n".join(lines)
+
+    except Exception as exc:
+        log.error("get_availability.error", error=str(exc))
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="get_availability",
+            input_data=inputs,
+            error=str(exc),
+        )
+        return f"Unable to check availability: {exc}"
+
+
+@tool
+async def create_booking(
+    lead_id: str,
+    provider_id: str,
+    service_type: str,
+    start_time: str,
+) -> str:
+    """Confirm and create a booking after the customer has accepted a slot.
+
+    Call this only after the customer has explicitly agreed to a specific slot.
+
+    Args:
+        lead_id: The lead ID returned by create_lead.
+        provider_id: The provider ID from the slot returned by get_availability.
+        service_type: The service name being booked.
+        start_time: ISO 8601 datetime string for the appointment start (e.g. "2026-05-14T10:00:00-07:00").
+    """
+    from datetime import datetime, timedelta
+    from uuid import UUID
+
+    db = db_session.get()
+    business_id = current_business_id.get()
+    inputs = {
+        "lead_id": lead_id,
+        "provider_id": provider_id,
+        "service_type": service_type,
+        "start_time": start_time,
+    }
+
+    try:
+        biz_uuid = UUID(business_id)
+
+        # Resolve service for duration.
+        svc_result = await db.execute(
+            select(ServiceCatalogItem).where(
+                ServiceCatalogItem.business_id == biz_uuid,
+                ServiceCatalogItem.name.ilike(f"%{service_type}%"),
+            )
+        )
+        service = svc_result.scalars().first()
+        duration_min = service.duration_min if service else 60
+
+        start_dt = datetime.fromisoformat(start_time)
+        end_dt = start_dt + timedelta(minutes=duration_min)
+
+        from app.models import Lead as LeadModel
+        lead = await db.get(LeadModel, UUID(lead_id))
+        customer_id = str(lead.customer_id) if lead and lead.customer_id else None
+
+        from app.agents.adapters.native import NativeCalendarAdapter
+        from app.agents.adapters.base import BookingPayload
+
+        adapter = NativeCalendarAdapter(db)
+        result = await adapter.create_booking(
+            BookingPayload(
+                business_id=business_id,
+                lead_id=lead_id,
+                customer_id=customer_id,
+                service_id=str(service.id) if service else "",
+                provider_id=provider_id,
+                start=start_dt,
+                end=end_dt,
+            )
+        )
+
+        # Advance the lead stage.
+        if lead:
+            lead.stage = "booked"
+
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="create_booking",
+            input_data=inputs,
+            output_data={"booking_id": result.booking_id},
+        )
+
+        log.info("agent.create_booking", booking_id=result.booking_id)
+        return (
+            f"Booking confirmed (ID: {result.booking_id}). "
+            f"Appointment: {service_type} on {start_dt.strftime('%A %B %-d at %-I:%M %p')}. "
+            "A confirmation will be sent to the customer."
+        )
+
+    except Exception as exc:
+        log.error("create_booking.error", error=str(exc))
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="create_booking",
+            input_data=inputs,
+            error=str(exc),
+        )
+        return f"Unable to create booking: {exc}"

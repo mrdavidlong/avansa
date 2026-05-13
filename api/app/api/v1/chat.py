@@ -13,7 +13,9 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
+from app.agents import run_chat_turn
 from app.core.database import get_db
 from app.models import Business, Conversation, Message
 from app.schemas import ChatMessageRequest, ChatMessageResponse
@@ -21,22 +23,14 @@ from app.schemas import ChatMessageRequest, ChatMessageResponse
 log = structlog.get_logger()
 router = APIRouter()
 
-_GREETING = (
-    "Hi! I'm Avansa, your AI receptionist. What service can I help you with today?"
-)
-_FOLLOW_UP = (
-    "Thanks for sharing that. I'll make sure the team follows up with you shortly. "
-    "Is there anything else I can help with?"
-)
-
 
 @router.post("/message", response_model=ChatMessageResponse, status_code=status.HTTP_200_OK)
 async def chat_message(
     payload: ChatMessageRequest,
     db: AsyncSession = Depends(get_db),
 ) -> ChatMessageResponse:
-    """Accept a message from the chat widget and return a stub AI reply."""
-    # Validate business exists
+    """Accept a message from the chat widget and return an AI-generated reply."""
+    # Validate business exists.
     try:
         business_uuid = uuid.UUID(payload.business_id)
     except ValueError:
@@ -46,16 +40,17 @@ async def chat_message(
     if business is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
 
-    # Get or create conversation
+    # Get or create conversation.
     if payload.conversation_id:
         try:
             conv_uuid = uuid.UUID(payload.conversation_id)
         except ValueError:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid conversation_id")
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid conversation_id"
+            )
         conversation = await db.get(Conversation, conv_uuid)
         if conversation is None or conversation.business_id != business_uuid:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
-        is_first_turn = False
     else:
         conversation = Conversation(
             business_id=business_uuid,
@@ -65,9 +60,16 @@ async def chat_message(
         db.add(conversation)
         await db.flush()
         await db.refresh(conversation)
-        is_first_turn = True
 
-    # Persist inbound message
+    # Load prior messages so the agent can reconstruct conversation history.
+    prior_result = await db.execute(
+        select(Message)
+        .where(Message.conversation_id == conversation.id)
+        .order_by(Message.created_at)
+    )
+    prior_messages = prior_result.scalars().all()
+
+    # Persist the inbound message before calling the agent.
     inbound = Message(
         conversation_id=conversation.id,
         direction="in",
@@ -75,11 +77,18 @@ async def chat_message(
         body=payload.message,
     )
     db.add(inbound)
+    await db.flush()
 
-    # Build stub reply
-    reply_body = _GREETING if is_first_turn else _FOLLOW_UP
+    # Run the agent runtime — this is where Claude does its work.
+    reply_body = await run_chat_turn(
+        business_id=str(business_uuid),
+        conversation_id=str(conversation.id),
+        user_message=payload.message,
+        prior_messages=list(prior_messages),
+        db=db,
+    )
 
-    # Persist outbound message
+    # Persist the outbound AI message.
     outbound = Message(
         conversation_id=conversation.id,
         direction="out",
@@ -93,7 +102,7 @@ async def chat_message(
         "chat.message",
         business_id=str(business_uuid),
         conversation_id=str(conversation.id),
-        is_first_turn=is_first_turn,
+        reply_len=len(reply_body),
     )
 
     return ChatMessageResponse(

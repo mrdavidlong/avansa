@@ -272,6 +272,28 @@ class KnowledgeSourceRead(ORMSchema):
     created_at: datetime
 
 
+# ── Agents ───────────────────────────────────────────────────────
+
+
+class AgentRead(ORMSchema):
+    id: UUID
+    business_id: UUID
+    type: str
+    instructions: str | None
+    use_knowledge: bool
+    tone: str
+    enabled: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentUpdate(BaseModel):
+    instructions: str | None = None
+    tone: str | None = None
+    enabled: bool | None = None
+    use_knowledge: bool | None = None
+
+
 # ── Chat (public widget) ─────────────────────────────────────────
 
 
@@ -297,6 +319,8 @@ class Health(BaseModel):
 
 
 __all__ = [
+    "AgentRead",
+    "AgentUpdate",
     "BookingCreate",
     "ChatMessageRequest",
     "ChatMessageResponse",

@@ -40,7 +40,16 @@
       "Bash(uv sync *)",
       "Bash(env *)",
       "Bash(make test *)",
-      "Bash(pnpm typecheck *)"
+      "Bash(pnpm typecheck *)",
+      "Bash(pip install *)",
+      "Bash(python *)",
+      "Bash(pip3 install *)",
+      "Bash(uv add *)",
+      "Bash(psql avansa_dev -c \"SELECT version_num FROM alembic_version;\")",
+      "Bash(psql -d \"postgresql://$\\(whoami\\)@localhost:5432/avansa_dev\" -c \"SELECT version_num FROM alembic_version;\")",
+      "Bash(psql avansa_dev -c \"\\\\d bookings\")",
+      "Bash(psql -l)",
+      "Bash(psql avansa *)"
     ]
   }
 }

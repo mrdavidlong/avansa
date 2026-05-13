@@ -1,0 +1,242 @@
+"""AgentConfigService — builds system prompts and Vapi assistant JSON from DB config.
+
+One source of truth in the database; two rendered outputs:
+  1. System prompt string  →  injected into the LangGraph agent for chat turns.
+  2. Vapi assistant JSON   →  pushed to Vapi Management API on explicit deploy.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import httpx
+import jinja2
+import structlog
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.models import Agent, Business, ServiceCatalogItem
+
+log = structlog.get_logger()
+
+_TEMPLATE_DIR = Path(__file__).parent / "templates"
+_jinja_env = jinja2.Environment(
+    loader=jinja2.FileSystemLoader(str(_TEMPLATE_DIR)),
+    autoescape=False,
+    trim_blocks=True,
+    lstrip_blocks=True,
+)
+
+_TONE_BLOCKS: dict[str, str] = {
+    "friendly_concise": (
+        "Friendly, calm, and efficient. Sound like a competent dispatcher who has "
+        "helped hundreds of customers. Use contractions. Keep sentences short."
+    ),
+    "professional": (
+        "Professional and precise. Clear, respectful, and focused on solving the "
+        "customer's problem efficiently. Minimal small talk."
+    ),
+    "warm": (
+        "Warm and empathetic. Make customers feel genuinely heard. A touch more "
+        "conversational while staying efficient."
+    ),
+}
+
+_VAPI_VOICE_DEFAULTS = {
+    "provider": "11labs",
+    "voiceId": "sarah",
+    "stability": 0.5,
+    "similarityBoost": 0.75,
+    "model": "eleven_turbo_v2_5",
+}
+
+
+@dataclass
+class VapiDeployResult:
+    vapi_assistant_id: str
+    deployed_at: str
+
+
+class AgentConfigService:
+    """Renders agent configuration for both chat and Vapi surfaces."""
+
+    async def _load_config(
+        self, business_id: str, db: AsyncSession
+    ) -> tuple[Business, Agent | None, list[ServiceCatalogItem]]:
+        """Load business, concierge agent config, and service catalog in one shot."""
+        biz_uuid = UUID(business_id)
+
+        business = await db.get(Business, biz_uuid)
+        if business is None:
+            raise ValueError(f"Business {business_id} not found")
+
+        agent_result = await db.execute(
+            select(Agent).where(
+                Agent.business_id == biz_uuid,
+                Agent.type == "concierge",
+                Agent.enabled.is_(True),
+            )
+        )
+        agent = agent_result.scalars().first()
+
+        services_result = await db.execute(
+            select(ServiceCatalogItem).where(ServiceCatalogItem.business_id == biz_uuid)
+        )
+        services = services_result.scalars().all()
+
+        return business, agent, services
+
+    def _hours_text(self, settings_json: dict[str, Any]) -> str:
+        """Build a human-readable hours string from settings_json."""
+        hours = settings_json.get("hours", {})
+        if not hours:
+            return "Please contact us for current business hours."
+        lines = []
+        for period, times in hours.items():
+            if isinstance(times, dict):
+                lines.append(f"{period.title()}: {times.get('open', '?')}–{times.get('close', '?')}")
+            else:
+                lines.append(f"{period.title()}: {times}")
+        return "\n".join(lines) if lines else "Contact us for hours."
+
+    async def render_system_prompt(self, business_id: str, db: AsyncSession) -> str:
+        """Render the Jinja2 concierge template into a system prompt string."""
+        business, agent, services = await self._load_config(business_id, db)
+
+        tone = agent.tone if agent else "friendly_concise"
+        tone_block = _TONE_BLOCKS.get(tone, _TONE_BLOCKS["friendly_concise"])
+
+        location = business.settings_json.get("address", "")
+        hours_text = self._hours_text(business.settings_json)
+        agent_instructions = agent.instructions if agent else None
+
+        template = _jinja_env.get_template("concierge.j2")
+        return template.render(
+            business=business,
+            location=location,
+            tone_block=tone_block,
+            services=services,
+            hours_text=hours_text,
+            agent_instructions=agent_instructions,
+        )
+
+    async def render_vapi_assistant(self, business_id: str, db: AsyncSession) -> dict[str, Any]:
+        """Build a Vapi assistant JSON dict ready to POST/PATCH to the Vapi API."""
+        business, agent, services = await self._load_config(business_id, db)
+
+        system_prompt = await self.render_system_prompt(business_id, db)
+        s = business.settings_json
+
+        # Allow voice override via settings_json.vapi_voice.
+        voice = {**_VAPI_VOICE_DEFAULTS, **s.get("vapi_voice", {})}
+
+        first_message = (
+            s.get("vapi_first_message")
+            or f"Hi, you've reached {business.name}. How can I help you today?"
+        )
+
+        vapi_provider = "anthropic" if settings.llm_provider == "anthropic" else "openai"
+        vapi_model = settings.anthropic_model if settings.llm_provider == "anthropic" else settings.openai_model
+
+        return {
+            "name": f"Avansa — {business.name}",
+            "model": {
+                "provider": vapi_provider,
+                "model": vapi_model,
+                "temperature": 0.5,
+                "maxTokens": 300,
+                "messages": [{"role": "system", "content": system_prompt}],
+            },
+            "voice": voice,
+            "firstMessage": first_message,
+            "endCallMessage": "Thanks for calling. Have a great day!",
+            "endCallPhrases": ["goodbye", "bye now", "thanks bye"],
+            "maxDurationSeconds": 240,
+            "silenceTimeoutSeconds": 15,
+            "responseDelaySeconds": 0.4,
+            "llmRequestDelaySeconds": 0.1,
+            "numWordsToInterruptAssistant": 2,
+            "backgroundSound": "office",
+            "transcriber": {
+                "provider": "deepgram",
+                "model": "nova-2",
+                "language": "en",
+            },
+            "serverMessages": [
+                "end-of-call-report",
+                "status-update",
+                "hang",
+                "tool-calls",
+            ],
+            "clientMessages": [
+                "transcript",
+                "hang",
+                "tool-calls",
+                "speech-update",
+                "metadata",
+            ],
+            "metadata": {
+                "business_id": business_id,
+                "vertical": business.vertical,
+            },
+        }
+
+    async def deploy_to_vapi(self, business_id: str, db: AsyncSession) -> VapiDeployResult:
+        """Render the assistant JSON and push it to the Vapi Management API.
+
+        Stores the returned vapi_assistant_id in business.settings_json so
+        subsequent deploys do a PATCH instead of POST.
+        """
+        from datetime import datetime, timezone
+
+        if not settings.vapi_api_key:
+            raise ValueError("VAPI_API_KEY is not configured")
+
+        assistant_json = await self.render_vapi_assistant(business_id, db)
+
+        business = await db.get(Business, UUID(business_id))
+        existing_id: str | None = business.settings_json.get("vapi_assistant_id") if business else None
+
+        headers = {
+            "Authorization": f"Bearer {settings.vapi_api_key}",
+            "Content-Type": "application/json",
+        }
+
+        async with httpx.AsyncClient(timeout=30) as client:
+            if existing_id:
+                resp = await client.patch(
+                    f"https://api.vapi.ai/assistant/{existing_id}",
+                    headers=headers,
+                    content=json.dumps(assistant_json),
+                )
+            else:
+                resp = await client.post(
+                    "https://api.vapi.ai/assistant",
+                    headers=headers,
+                    content=json.dumps(assistant_json),
+                )
+            resp.raise_for_status()
+            data = resp.json()
+
+        new_assistant_id = data.get("id", existing_id or "")
+        deployed_at = datetime.now(timezone.utc).isoformat()
+
+        # Persist the assistant ID so future deploys PATCH.
+        if business:
+            business.settings_json = {
+                **business.settings_json,
+                "vapi_assistant_id": new_assistant_id,
+                "vapi_deployed_at": deployed_at,
+            }
+
+        log.info(
+            "vapi.deployed",
+            business_id=business_id,
+            assistant_id=new_assistant_id,
+        )
+        return VapiDeployResult(vapi_assistant_id=new_assistant_id, deployed_at=deployed_at)

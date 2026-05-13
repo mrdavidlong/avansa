@@ -102,30 +102,36 @@ A slot is bookable if: no calendar overlap, fits within business hours, respects
 
 V1.5: real travel time via Google Maps Distance Matrix API.
 
-## 6. Agent runtime
+## 6. Agent runtime (implemented 2026-05-12)
 
-LangGraph state machine with these nodes:
+**Pattern: Concierge with LangGraph ReAct agent** (`langgraph.prebuilt.create_react_agent`).
 
-1. **Intake** — collect service type, customer info, urgency, address (for home services)
-2. **Knowledge lookup** — RAG retrieval for FAQs, pricing, policies, service descriptions
-3. **Qualification** — score lead, decide if booking-ready
-4. **Availability check** — call `BookingAdapter.get_availability()`
-5. **Booking draft** — propose slots to customer; on customer confirmation, draft booking
-6. **Owner notification** — enqueue an SMS to the owner with booking details. This is informational, not blocking — the booking is already committed before this step runs.
-7. **Finalize** — on approval, call `BookingAdapter.create_booking()`
-8. **Followup schedule** — enqueue Inngest jobs for confirmation, reminder, post-service follow-up
+One LangGraph agent handles the full conversation. Each turn:
+1. Load prior `Message` rows from DB → convert to LangChain message format.
+2. Render system prompt from `agents` table + `businesses` + `service_catalog_items` via Jinja2 template (`api/app/agents/config/templates/concierge.j2`).
+3. Run `create_react_agent` with Claude Sonnet 4.6 and all tools — agent calls tools as needed, loops until `end_turn`.
+4. Persist final AI reply to `messages` table.
 
-Tool definitions:
-- `search_knowledge(query)` → RAG
-- `create_lead(intake_json)` → DB
-- `get_availability(service_id, date_range)` → adapter
-- `propose_booking(slot)` → message to customer
-- `request_owner_approval(booking_draft)` → SMS to owner
-- `create_booking(approved_payload)` → adapter
-- `send_message(channel, body)` → channel layer
-- `handoff_to_human(reason)` → assign conversation to owner
+No LangGraph checkpointer: state is reconstructed from DB messages each turn (V1 simplicity).
 
-Every tool call writes to `tool_logs`.
+**Tools** (`api/app/agents/tools/`):
+- `search_knowledge(query)` — pgvector cosine search on `knowledge_chunks`, falls back gracefully if no embeddings
+- `create_lead(customer_name, phone, service_type, urgency, address)` — creates `Customer` + `Lead`, links to conversation
+- `get_availability(service_type, date_preference)` — calls `NativeCalendarAdapter`, returns formatted slot list
+- `create_booking(lead_id, provider_id, service_type, start_time)` — confirms booking via adapter, advances lead stage to "booked"
+- `handoff_to_human(reason)` — logs escalation to `tool_logs`, returns standard message for agent to deliver
+
+Every tool call writes to `tool_logs` via `write_tool_log()`.
+
+**DB and business_id injection**: Tools are module-level (required by LangGraph's `@tool`). `ContextVar` objects (`db_session`, `current_business_id`, `current_conversation_id`) are set in `run_chat_turn()` before agent invocation and reset in a `finally` block. Coroutine-safe.
+
+**Agent config → Vapi**: `AgentConfigService` (`api/app/agents/config/agent_config_service.py`) renders both the LangGraph system prompt and the Vapi assistant JSON from the same DB config. `POST /api/v1/agents/deploy` pushes to Vapi Management API on explicit owner action (not on every config save). The returned `vapi_assistant_id` is stored in `business.settings_json` for future PATCH deploys.
+
+**Entry points**:
+- Chat widget → `run_chat_turn()` in `api/app/agents/graph.py`
+- Vapi tool calls → `run_vapi_tool_call()` in `api/app/agents/graph.py`, dispatched from `POST /api/v1/vapi/webhook`
+
+**Multi-agent story**: Four independently-configurable agent types in the `agents` table (concierge, qualification, booking, followup). The concierge config is active for all live conversations. Other types are loaded by their respective nodes in future iterations (V1.5+) or background Inngest jobs (followup agent).
 
 ## 7. RAG and knowledge
 

@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     supabase_anon_key: str | None = None
     supabase_jwt_secret: str | None = None  # used to verify tokens server-side
 
+    # ── LLM ──────────────────────────────────────────────
+    llm_provider: Literal["openai", "anthropic"] = "openai"
+    openai_model: str = "gpt-4o"
+    anthropic_model: str = "claude-sonnet-4-6"
+
     # ── Vendor APIs ──────────────────────────────────────
     anthropic_api_key: str | None = None
     openai_api_key: str | None = None

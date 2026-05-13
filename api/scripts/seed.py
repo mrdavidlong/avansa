@@ -51,6 +51,9 @@ SERVICE_FURNACE_TUNEUP_ID = UUID("44444444-4444-4444-4444-444444444404")
 SERVICE_FURNACE_REPAIR_ID = UUID("44444444-4444-4444-4444-444444444405")
 CUSTOMER_A_ID = UUID("55555555-5555-5555-5555-555555555501")
 CUSTOMER_B_ID = UUID("55555555-5555-5555-5555-555555555502")
+LEAD_A_ID = UUID("66666666-6666-6666-6666-666666666601")
+LEAD_B_ID = UUID("66666666-6666-6666-6666-666666666602")
+BOOKING_ID = UUID("77777777-7777-7777-7777-777777777701")
 
 
 async def upsert(session: AsyncSession, model, pk_value, defaults: dict):
@@ -258,59 +261,59 @@ async def seed(session: AsyncSession) -> None:
     )
 
     # ── Leads ──────────────────────────────────────────────────────────────
-    lead_a = Lead(
-        business_id=BUSINESS_ID,
-        customer_id=CUSTOMER_A_ID,
-        stage="qualified",
-        service_id=SERVICE_AC_TUNEUP_ID,
-        source="vapi_inbound",
-        intake_json={"system_age_years": 6, "last_service_year": 2023},
-        score=70,
+    await upsert(
+        session,
+        Lead,
+        LEAD_A_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            customer_id=CUSTOMER_A_ID,
+            stage="qualified",
+            service_id=SERVICE_AC_TUNEUP_ID,
+            source="vapi_inbound",
+            intake_json={"system_age_years": 6, "last_service_year": 2023},
+            score=70,
+        ),
     )
-    lead_b = Lead(
-        business_id=BUSINESS_ID,
-        customer_id=CUSTOMER_B_ID,
-        stage="booked",
-        service_id=SERVICE_AC_REPAIR_ID,
-        source="vapi_inbound",
-        intake_json={
-            "symptom": "not cooling",
-            "system_age_years": 12,
-            "thermostat_reading": "78F set, 82F room",
-        },
-        score=90,
+    await upsert(
+        session,
+        Lead,
+        LEAD_B_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            customer_id=CUSTOMER_B_ID,
+            stage="booked",
+            service_id=SERVICE_AC_REPAIR_ID,
+            source="vapi_inbound",
+            intake_json={
+                "symptom": "not cooling",
+                "system_age_years": 12,
+                "thermostat_reading": "78F set, 82F room",
+            },
+            score=90,
+        ),
     )
-    session.add(lead_a)
-    session.add(lead_b)
-    await session.flush()
 
     # ── Bookings ───────────────────────────────────────────────────────────
-    tomorrow_10am = (datetime.now(timezone.utc) + timedelta(days=1)).replace(
-        hour=17, minute=0, second=0, microsecond=0  # 10a PT == 17:00 UTC (PDT)
+    # Fixed datetime (2026-05-15 10am PT = 17:00 UTC) so re-runs upsert, not duplicate.
+    booking_start = datetime(2026, 5, 15, 17, 0, 0, tzinfo=timezone.utc)
+    await upsert(
+        session,
+        Booking,
+        BOOKING_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            lead_id=LEAD_B_ID,
+            customer_id=CUSTOMER_B_ID,
+            service_id=SERVICE_AC_REPAIR_ID,
+            provider_id=PROVIDER_MIKE_ID,
+            start_time=booking_start,
+            end_time=booking_start + timedelta(minutes=90),
+            status="scheduled",
+            external_system="google_calendar",
+            sync_status="pending",
+        ),
     )
-    existing_booking = (
-        await session.execute(
-            select(Booking).where(
-                Booking.provider_id == PROVIDER_MIKE_ID,
-                Booking.start_time == tomorrow_10am,
-            )
-        )
-    ).scalar_one_or_none()
-    if existing_booking is None:
-        session.add(
-            Booking(
-                business_id=BUSINESS_ID,
-                lead_id=lead_b.id,
-                customer_id=CUSTOMER_B_ID,
-                service_id=SERVICE_AC_REPAIR_ID,
-                provider_id=PROVIDER_MIKE_ID,
-                start_time=tomorrow_10am,
-                end_time=tomorrow_10am + timedelta(minutes=90),
-                status="scheduled",
-                external_system="google_calendar",
-                sync_status="pending",
-            )
-        )
 
     # ── Knowledge sources ──────────────────────────────────────────────────
     session.add(

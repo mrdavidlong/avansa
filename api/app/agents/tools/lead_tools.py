@@ -1,0 +1,135 @@
+"""Lead and customer management tools for the agent runtime."""
+
+from __future__ import annotations
+
+import structlog
+from langchain_core.tools import tool
+from sqlalchemy import select
+
+from app.agents.context import current_business_id, current_conversation_id, db_session
+from app.agents.tools.tool_logger import write_tool_log
+from app.models import Conversation, Customer, Lead, ServiceCatalogItem
+
+log = structlog.get_logger()
+
+
+@tool
+async def create_lead(
+    customer_name: str,
+    customer_phone: str,
+    service_type: str,
+    urgency: str = "normal",
+    address: str = "",
+) -> str:
+    """Create a lead record when a customer has expressed interest in a service.
+
+    Call this after collecting the customer's name, phone number, and the service
+    they need. Also links the lead to the current conversation.
+
+    Args:
+        customer_name: Full name of the customer.
+        customer_phone: Customer's phone number (any format).
+        service_type: The type of service requested (e.g. "AC Repair", "Furnace Tune-Up").
+        urgency: "emergency" if the situation is urgent (no heat/cooling, gas smell), else "normal".
+        address: Customer's address or zip code for service area confirmation.
+
+    Returns:
+        A confirmation message with the lead ID, or an error description.
+    """
+    from uuid import UUID
+
+    db = db_session.get()
+    business_id = current_business_id.get()
+    conversation_id = current_conversation_id.get()
+
+    inputs = {
+        "customer_name": customer_name,
+        "customer_phone": customer_phone,
+        "service_type": service_type,
+        "urgency": urgency,
+        "address": address,
+    }
+
+    try:
+        biz_uuid = UUID(business_id)
+
+        # Find or create customer by phone.
+        existing_customer = await db.execute(
+            select(Customer).where(
+                Customer.business_id == biz_uuid,
+                Customer.phone == customer_phone,
+            )
+        )
+        customer = existing_customer.scalar_one_or_none()
+
+        if customer is None:
+            customer = Customer(
+                business_id=biz_uuid,
+                name=customer_name,
+                phone=customer_phone,
+                address=address or None,
+            )
+            db.add(customer)
+            await db.flush()
+            await db.refresh(customer)
+        elif customer.name != customer_name and customer_name:
+            customer.name = customer_name
+
+        # Resolve service_type to a ServiceCatalogItem if possible.
+        svc_result = await db.execute(
+            select(ServiceCatalogItem).where(
+                ServiceCatalogItem.business_id == biz_uuid,
+                ServiceCatalogItem.name.ilike(f"%{service_type}%"),
+            )
+        )
+        service = svc_result.scalars().first()
+
+        lead = Lead(
+            business_id=biz_uuid,
+            customer_id=customer.id,
+            stage="new",
+            service_id=service.id if service else None,
+            source="web_chat",
+            intake_json={
+                "service_type": service_type,
+                "urgency": urgency,
+                "address": address,
+            },
+        )
+        db.add(lead)
+        await db.flush()
+        await db.refresh(lead)
+
+        # Link conversation to the lead.
+        if conversation_id:
+            conv = await db.get(Conversation, UUID(conversation_id))
+            if conv:
+                conv.lead_id = lead.id
+                conv.customer_id = customer.id
+
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="create_lead",
+            input_data=inputs,
+            output_data={"lead_id": str(lead.id), "customer_id": str(customer.id)},
+        )
+
+        log.info(
+            "agent.create_lead",
+            lead_id=str(lead.id),
+            customer_name=customer_name,
+            service_type=service_type,
+        )
+        return f"Lead created (ID: {lead.id}). Customer: {customer_name}, Service: {service_type}, Urgency: {urgency}."
+
+    except Exception as exc:
+        log.error("create_lead.error", error=str(exc))
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="create_lead",
+            input_data=inputs,
+            error=str(exc),
+        )
+        return f"Unable to create lead: {exc}"

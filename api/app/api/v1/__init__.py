@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     admin,
+    agents,
     availability,
     bookings,
     business,
@@ -12,6 +13,7 @@ from app.api.v1 import (
     followups,
     leads,
     me,
+    vapi,
 )
 
 api_v1 = APIRouter()
@@ -24,3 +26,5 @@ api_v1.include_router(followups.router, prefix="/followups", tags=["followups"])
 api_v1.include_router(me.router, prefix="/me", tags=["me"])
 api_v1.include_router(admin.router, prefix="/admin", tags=["admin"])
 api_v1.include_router(chat.router, prefix="/chat", tags=["chat"])
+api_v1.include_router(agents.router, prefix="/agents", tags=["agents"])
+api_v1.include_router(vapi.router, prefix="/vapi", tags=["vapi"])

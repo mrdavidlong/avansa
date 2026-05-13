@@ -1,0 +1,163 @@
+"""Tests for AgentConfigService — system prompt rendering and Vapi JSON shape."""
+
+from __future__ import annotations
+
+import json
+import uuid
+
+import pytest
+import pytest_asyncio
+import respx
+import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.config import AgentConfigService
+from app.models import Agent, Business, ServiceCatalogItem
+
+BUSINESS_ID = uuid.uuid4()
+_svc = AgentConfigService()
+
+
+@pytest_asyncio.fixture
+async def seeded(db: AsyncSession):
+    """Seed a business with a concierge agent and two services."""
+    biz = Business(
+        id=BUSINESS_ID,
+        name="Glow Med Spa",
+        timezone="America/New_York",
+        vertical="medspa",
+        plan="standard",
+        settings_json={
+            "address": "Miami, FL",
+            "hours": {
+                "Mon–Sat": {"open": "10:00 AM", "close": "7:00 PM"},
+            },
+        },
+    )
+    db.add(biz)
+
+    db.add(
+        Agent(
+            business_id=BUSINESS_ID,
+            type="concierge",
+            instructions="Always mention our loyalty program.",
+            tone="warm",
+            use_knowledge=True,
+            enabled=True,
+        )
+    )
+
+    for name, pmin, pmax in [
+        ("Botox Consultation", 0, 0),
+        ("HydraFacial", 150, 250),
+    ]:
+        db.add(
+            ServiceCatalogItem(
+                business_id=BUSINESS_ID,
+                name=name,
+                duration_min=45,
+                price_range_min=pmin or None,
+                price_range_max=pmax or None,
+                intake_schema_json={},
+                resources_required_json={},
+            )
+        )
+
+    await db.flush()
+    return biz
+
+
+@pytest.mark.asyncio
+async def test_render_system_prompt_contains_business_name(db: AsyncSession, seeded: Business) -> None:
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
+    assert "Glow Med Spa" in prompt
+
+
+@pytest.mark.asyncio
+async def test_render_system_prompt_contains_services(db: AsyncSession, seeded: Business) -> None:
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
+    assert "HydraFacial" in prompt
+
+
+@pytest.mark.asyncio
+async def test_render_system_prompt_contains_owner_instructions(db: AsyncSession, seeded: Business) -> None:
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
+    assert "loyalty program" in prompt
+
+
+@pytest.mark.asyncio
+async def test_render_system_prompt_warm_tone(db: AsyncSession, seeded: Business) -> None:
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
+    # warm tone block is present
+    assert "empathetic" in prompt.lower() or "warm" in prompt.lower()
+
+
+@pytest.mark.asyncio
+async def test_render_vapi_assistant_valid_shape(db: AsyncSession, seeded: Business) -> None:
+    vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
+
+    assert vapi_json["model"]["provider"] in ("anthropic", "openai")
+    assert vapi_json["model"]["model"]  # non-empty string
+    assert vapi_json["transcriber"]["provider"] == "deepgram"
+    assert "firstMessage" in vapi_json
+    # System prompt in the messages array.
+    system_msg = vapi_json["model"]["messages"][0]
+    assert system_msg["role"] == "system"
+    assert len(system_msg["content"]) > 100
+    # Business name in metadata.
+    assert vapi_json["metadata"]["business_id"] == str(BUSINESS_ID)
+
+
+@pytest.mark.asyncio
+async def test_render_vapi_assistant_contains_prompt(db: AsyncSession, seeded: Business) -> None:
+    """The Vapi system prompt should contain business name and service names."""
+    vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
+    system_content = vapi_json["model"]["messages"][0]["content"]
+    assert "Glow Med Spa" in system_content
+    assert "HydraFacial" in system_content
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_deploy_to_vapi_calls_post_api(db: AsyncSession, seeded: Business) -> None:
+    """deploy_to_vapi POSTs to Vapi API and stores the returned assistant_id."""
+    import os
+    os.environ.setdefault("VAPI_API_KEY", "test-key")
+
+    # Mock the Vapi POST endpoint.
+    respx.post("https://api.vapi.ai/assistant").mock(
+        return_value=httpx.Response(201, json={"id": "asst_test123", "name": "test"})
+    )
+
+    from app.core.config import settings
+    original_key = settings.vapi_api_key
+    settings.vapi_api_key = "test-key"  # type: ignore[assignment]
+
+    try:
+        result = await _svc.deploy_to_vapi(str(BUSINESS_ID), db)
+    finally:
+        settings.vapi_api_key = original_key  # type: ignore[assignment]
+
+    assert result.vapi_assistant_id == "asst_test123"
+    assert result.deployed_at
+
+
+@pytest.mark.asyncio
+async def test_render_prompt_graceful_with_no_services(db: AsyncSession) -> None:
+    """System prompt renders even when the business has no catalog items."""
+    biz_id = uuid.uuid4()
+    db.add(
+        Business(
+            id=biz_id,
+            name="Empty Biz",
+            timezone="UTC",
+            vertical="test",
+            plan="pilot",
+        )
+    )
+    await db.flush()
+
+    prompt = await _svc.render_system_prompt(str(biz_id), db)
+    assert "Empty Biz" in prompt
+    # Should still render a complete prompt (no crash).
+    assert len(prompt) > 50
