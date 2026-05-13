@@ -136,6 +136,13 @@ class ConversationWithMessages(ConversationRead):
 # ── Lead ─────────────────────────────────────────────────────────
 
 
+class CustomerSummary(BaseModel):
+    id: UUID
+    name: str | None
+    phone: str | None
+    address: str | None
+
+
 class LeadBase(BaseModel):
     stage: Literal["new", "qualified", "booked", "closed_won", "closed_lost"] = "new"
     source: str | None = None
@@ -152,6 +159,7 @@ class LeadRead(ORMSchema, LeadBase):
     id: UUID
     business_id: UUID
     customer_id: UUID | None
+    customer: CustomerSummary | None = None
     service_id: UUID | None
     created_at: datetime
 
@@ -332,6 +340,7 @@ __all__ = [
     "ConversationWithMessages",
     "CustomerCreate",
     "CustomerRead",
+    "CustomerSummary",
     "FollowupRead",
     "Health",
     "KnowledgeSourceCreate",

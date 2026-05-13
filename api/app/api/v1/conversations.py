@@ -25,14 +25,13 @@ async def list_conversations(
     user: AuthUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     limit: int = 50,
+    lead_id: UUID | None = None,
 ) -> list[Conversation]:
     """List recent conversations for this business, newest first."""
-    stmt = (
-        select(Conversation)
-        .where(Conversation.business_id == user.business_id)
-        .order_by(Conversation.updated_at.desc())
-        .limit(limit)
-    )
+    stmt = select(Conversation).where(Conversation.business_id == user.business_id)
+    if lead_id is not None:
+        stmt = stmt.where(Conversation.lead_id == lead_id)
+    stmt = stmt.order_by(Conversation.updated_at.desc()).limit(limit)
     result = await db.execute(stmt)
     return list(result.scalars().all())
 

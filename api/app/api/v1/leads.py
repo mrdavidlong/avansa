@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.auth import AuthUser, get_current_user
 from app.core.database import get_db
@@ -24,6 +25,7 @@ async def list_leads(
     stmt = (
         select(Lead)
         .where(Lead.business_id == user.business_id)
+        .options(selectinload(Lead.customer))
         .order_by(Lead.created_at.desc())
         .limit(limit)
     )
@@ -50,8 +52,13 @@ async def create_lead(
     )
     db.add(lead)
     await db.flush()
-    await db.refresh(lead)
-    return lead
+    stmt = (
+        select(Lead)
+        .where(Lead.id == lead.id)
+        .options(selectinload(Lead.customer))
+    )
+    result = await db.execute(stmt)
+    return result.scalar_one()
 
 
 @router.get("/{lead_id}", response_model=LeadRead)
@@ -60,8 +67,14 @@ async def get_lead(
     user: AuthUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Lead:
-    lead = await db.get(Lead, lead_id)
-    if lead is None or lead.business_id != user.business_id:
+    stmt = (
+        select(Lead)
+        .where(Lead.id == lead_id, Lead.business_id == user.business_id)
+        .options(selectinload(Lead.customer))
+    )
+    result = await db.execute(stmt)
+    lead = result.scalar_one_or_none()
+    if lead is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
     return lead
 
@@ -73,11 +86,22 @@ async def update_lead(
     user: AuthUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Lead:
-    lead = await db.get(Lead, lead_id)
-    if lead is None or lead.business_id != user.business_id:
+    stmt = (
+        select(Lead)
+        .where(Lead.id == lead_id, Lead.business_id == user.business_id)
+        .options(selectinload(Lead.customer))
+    )
+    result = await db.execute(stmt)
+    lead = result.scalar_one_or_none()
+    if lead is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(lead, field, value)
     await db.flush()
-    await db.refresh(lead)
-    return lead
+    stmt = (
+        select(Lead)
+        .where(Lead.id == lead_id)
+        .options(selectinload(Lead.customer))
+    )
+    result = await db.execute(stmt)
+    return result.scalar_one()

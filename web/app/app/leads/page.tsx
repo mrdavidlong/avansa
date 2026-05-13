@@ -1,6 +1,17 @@
+import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { api, type Lead } from "@/lib/api";
+
+function formatDate(iso: string | undefined) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
 
 const stageBadgeClass: Record<string, string> = {
   new: "bg-slate-100 text-slate-700",
@@ -72,18 +83,27 @@ export default async function LeadsPage() {
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-5 py-3 font-medium">ID</th>
+                <th className="px-5 py-3 font-medium">Customer</th>
                 <th className="px-5 py-3 font-medium">Stage</th>
                 <th className="px-5 py-3 font-medium">Source</th>
                 <th className="px-5 py-3 font-medium">Service</th>
                 <th className="px-5 py-3 font-medium">Score</th>
+                <th className="px-5 py-3 font-medium">Created</th>
+                <th className="px-5 py-3 font-medium"></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {leads.map((lead) => (
                 <tr key={lead.id} className="hover:bg-slate-50">
-                  <td className="px-5 py-3 font-mono text-xs text-slate-500">
-                    {String(lead.id).slice(0, 8)}
+                  <td className="px-5 py-3">
+                    <div className="font-medium text-slate-800">
+                      {lead.customer?.name ?? "—"}
+                    </div>
+                    {lead.customer?.phone && (
+                      <div className="text-xs text-slate-400 mt-0.5">
+                        {lead.customer.phone}
+                      </div>
+                    )}
                   </td>
                   <td className="px-5 py-3">
                     <span
@@ -101,6 +121,17 @@ export default async function LeadsPage() {
                   </td>
                   <td className="px-5 py-3 text-slate-700">
                     {lead.score ?? "—"}
+                  </td>
+                  <td className="px-5 py-3 text-xs text-slate-500">
+                    {formatDate(lead.created_at)}
+                  </td>
+                  <td className="px-5 py-3">
+                    <Link
+                      href={`/leads/${lead.id}`}
+                      className="text-xs text-slate-400 hover:text-slate-700 hover:underline"
+                    >
+                      View →
+                    </Link>
                   </td>
                 </tr>
               ))}

@@ -1,0 +1,291 @@
+import { redirect } from "next/navigation";
+import Link from "next/link";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-header";
+import { api, type LeadStage, type ConversationWithMessages } from "@/lib/api";
+
+const stageBadgeClass: Record<string, string> = {
+  new: "bg-slate-100 text-slate-700",
+  qualified: "bg-emerald-50 text-emerald-700",
+  booked: "bg-blue-50 text-blue-700",
+  closed_won: "bg-emerald-50 text-emerald-700",
+  closed_lost: "bg-slate-100 text-slate-500",
+};
+
+const stageLabels: Record<string, string> = {
+  new: "New",
+  qualified: "Qualified",
+  booked: "Booked",
+  closed_won: "Closed Won",
+  closed_lost: "Closed Lost",
+};
+
+const channelBadgeClass: Record<string, string> = {
+  chat: "bg-violet-50 text-violet-700",
+  phone: "bg-sky-50 text-sky-700",
+  sms: "bg-amber-50 text-amber-700",
+};
+
+function formatDate(iso: string) {
+  return new Date(iso).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function formatTime(iso: string) {
+  return new Date(iso).toLocaleString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export default async function LeadDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+
+  // Close over id for the server action.
+  async function updateStage(formData: FormData) {
+    "use server";
+    const stage = formData.get("stage") as LeadStage;
+    await api.updateLead(id, { stage });
+    redirect(`/leads/${id}`);
+  }
+
+  let lead;
+  let conversation: ConversationWithMessages | null = null;
+
+  try {
+    const [fetchedLead, conversations] = await Promise.all([
+      api.getLead(id),
+      api.listConversations(id),
+    ]);
+    lead = fetchedLead;
+    if (conversations[0]) {
+      conversation = await api.getConversation(conversations[0].id);
+    }
+  } catch {
+    return (
+      <div>
+        <PageHeader
+          title="Lead not found"
+          description="This lead does not exist or could not be loaded."
+          action={
+            <Link
+              href="/leads"
+              className="text-sm text-slate-500 hover:text-slate-800"
+            >
+              ← All Leads
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  const intakeEntries = Object.entries(lead.intake_json ?? {});
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={`Lead ${lead.id.slice(0, 8)}`}
+        description={`Created ${formatDate(lead.created_at)} · source: ${lead.source ?? "unknown"}`}
+        action={
+          <Link
+            href="/leads"
+            className="text-sm text-slate-500 hover:text-slate-800"
+          >
+            ← All Leads
+          </Link>
+        }
+      />
+
+      {/* Details + Stage update */}
+      <div className="grid grid-cols-3 gap-6">
+        {/* Lead details */}
+        <div className="col-span-2">
+          <Card>
+            <CardHeader>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Lead Details
+              </h2>
+            </CardHeader>
+            <CardContent>
+              <dl className="divide-y divide-slate-100 text-sm">
+                <div className="flex items-center justify-between py-2">
+                  <dt className="text-slate-500">Stage</dt>
+                  <dd>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${stageBadgeClass[lead.stage] ?? ""}`}
+                    >
+                      {lead.stage}
+                    </span>
+                  </dd>
+                </div>
+                {lead.customer && (
+                  <>
+                    <div className="flex items-center justify-between py-2">
+                      <dt className="text-slate-500">Customer</dt>
+                      <dd className="text-slate-800 font-medium">
+                        {lead.customer.name ?? "—"}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between py-2">
+                      <dt className="text-slate-500">Phone</dt>
+                      <dd className="text-slate-700">{lead.customer.phone ?? "—"}</dd>
+                    </div>
+                    <div className="flex items-center justify-between py-2">
+                      <dt className="text-slate-500">Address</dt>
+                      <dd className="text-slate-700 text-right max-w-[60%]">
+                        {lead.customer.address ?? "—"}
+                      </dd>
+                    </div>
+                  </>
+                )}
+                <div className="flex items-center justify-between py-2">
+                  <dt className="text-slate-500">Score</dt>
+                  <dd className="text-slate-800 font-medium">
+                    {lead.score ?? "—"}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between py-2">
+                  <dt className="text-slate-500">Source</dt>
+                  <dd className="text-slate-700">{lead.source ?? "—"}</dd>
+                </div>
+                <div className="flex items-center justify-between py-2">
+                  <dt className="text-slate-500">Created</dt>
+                  <dd className="text-slate-700">{formatDate(lead.created_at)}</dd>
+                </div>
+                {intakeEntries.length > 0 && (
+                  <>
+                    <div className="py-2">
+                      <dt className="text-slate-500 mb-2">Intake data</dt>
+                      <dd>
+                        <table className="w-full text-xs">
+                          <tbody className="divide-y divide-slate-50">
+                            {intakeEntries.map(([key, value]) => (
+                              <tr key={key}>
+                                <td className="py-1 text-slate-500 font-mono w-40">
+                                  {key}
+                                </td>
+                                <td className="py-1 text-slate-800">
+                                  {String(value)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </dd>
+                    </div>
+                  </>
+                )}
+              </dl>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Stage update */}
+        <div className="col-span-1">
+          <Card>
+            <CardHeader>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Update Stage
+              </h2>
+            </CardHeader>
+            <CardContent>
+              <form action={updateStage} className="flex flex-col gap-3">
+                <select
+                  name="stage"
+                  defaultValue={lead.stage}
+                  className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-300"
+                >
+                  {Object.entries(stageLabels).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 transition-colors"
+                >
+                  Update Stage
+                </button>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+      {/* Conversation thread */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Conversation
+            </h2>
+            {conversation && (
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${channelBadgeClass[conversation.channel] ?? "bg-slate-100 text-slate-600"}`}
+              >
+                {conversation.channel}
+              </span>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent>
+          {!conversation ? (
+            <p className="text-sm text-slate-400 py-4 text-center">
+              No conversation linked to this lead yet.
+            </p>
+          ) : conversation.messages.length === 0 ? (
+            <p className="text-sm text-slate-400 py-4 text-center">
+              Conversation exists but has no messages yet.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-3 max-h-[480px] overflow-y-auto py-1 pr-1">
+              {conversation.messages.map((msg) => {
+                const isOutbound = msg.direction === "out";
+                return (
+                  <div
+                    key={msg.id}
+                    className={`flex flex-col gap-0.5 ${isOutbound ? "items-end" : "items-start"}`}
+                  >
+                    <span className="text-[10px] text-slate-400 px-1">
+                      {msg.sender_type === "ai"
+                        ? "AI"
+                        : msg.sender_type === "owner"
+                          ? "Owner"
+                          : "Customer"}{" "}
+                      · {formatTime(msg.created_at)}
+                    </span>
+                    <div
+                      className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                        isOutbound
+                          ? "bg-slate-800 text-white rounded-br-sm"
+                          : "bg-slate-100 text-slate-800 rounded-bl-sm"
+                      }`}
+                    >
+                      {msg.body}
+                    </div>
+                    {msg.tool_calls_json && (
+                      <span className="text-[10px] text-slate-400 px-1">
+                        🔧 tool call
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

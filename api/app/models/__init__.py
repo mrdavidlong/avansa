@@ -132,6 +132,9 @@ class Lead(Base, UUIDPKMixin, TimestampMixin):
     customer_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("customers.id", ondelete="SET NULL")
     )
+    customer: Mapped["Customer | None"] = relationship(
+        "Customer", lazy="raise", foreign_keys=[customer_id]
+    )
     stage: Mapped[str] = mapped_column(String(32), nullable=False, default="new")
     service_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("service_catalog_items.id", ondelete="SET NULL")
