@@ -17,16 +17,21 @@ class Slot:
 
     provider_id: str
     provider_name: str
-    start: datetime  # timezone-aware
-    end: datetime    # timezone-aware
+    start: datetime  # UTC
+    end: datetime    # UTC
     service_id: str
     duration_min: int
+    tz: str = "UTC"  # business timezone name, e.g. "America/Los_Angeles"
 
     def label(self) -> str:
-        """Human-readable label for the slot, e.g. 'Tuesday May 13, 10:00–11:30 AM'."""
-        day = self.start.strftime("%A %B %-d")
-        t_start = self.start.strftime("%-I:%M %p")
-        t_end = self.end.strftime("%-I:%M %p")
+        """Human-readable label for the slot, e.g. 'Wednesday May 13, 10:00–11:30 AM'."""
+        import pytz
+        local_tz = pytz.timezone(self.tz)
+        local_start = self.start.astimezone(local_tz)
+        local_end = self.end.astimezone(local_tz)
+        day = local_start.strftime("%A %B %-d")
+        t_start = local_start.strftime("%-I:%M %p")
+        t_end = local_end.strftime("%-I:%M %p")
         return f"{day}, {t_start}–{t_end}"
 
 

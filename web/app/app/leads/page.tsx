@@ -21,6 +21,17 @@ const stageBadgeClass: Record<string, string> = {
   closed_lost: "bg-slate-100 text-slate-500",
 };
 
+const SOURCE_LABELS: Record<string, string> = {
+  web_chat: "Web Chat",
+  vapi_inbound: "Voice Inbound",
+  missed_call_recovery: "Missed Call",
+};
+
+function formatSource(source: string | null | undefined): string {
+  if (!source) return "—";
+  return SOURCE_LABELS[source] ?? source.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 // Demo data shown when the API isn't reachable yet (i.e. local dev without
 // the backend running).
 const demoLeads: Partial<Lead>[] = [
@@ -28,22 +39,22 @@ const demoLeads: Partial<Lead>[] = [
     id: "demo-1",
     stage: "qualified",
     source: "vapi_inbound",
-    score: 86,
-    intake_json: { service: "AC tune-up", location: "Bellevue" },
+    intake_json: { service: "AC tune-up" },
+    customer: { id: "c1", name: "Tom Johnson", phone: "(206) 555-0101", address: "412 Pine St, Seattle, WA 98101" },
   },
   {
     id: "demo-2",
     stage: "new",
     source: "web_chat",
-    score: 72,
-    intake_json: { service: "Furnace repair", location: "Seattle" },
+    intake_json: { service: "Furnace repair" },
+    customer: { id: "c2", name: "Sarah Park", phone: "(425) 555-0188", address: "88 Bellevue Way, Bellevue, WA 98004" },
   },
   {
     id: "demo-3",
     stage: "booked",
     source: "missed_call_recovery",
-    score: 91,
-    intake_json: { service: "AC repair", location: "Kirkland" },
+    intake_json: { service: "AC repair" },
+    customer: { id: "c3", name: "James Rivera", phone: "(425) 555-0234", address: "210 Kirkland Ave, Kirkland, WA 98033" },
   },
 ];
 
@@ -84,10 +95,10 @@ export default async function LeadsPage() {
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-5 py-3 font-medium">Customer</th>
+                <th className="px-5 py-3 font-medium">Address</th>
                 <th className="px-5 py-3 font-medium">Stage</th>
                 <th className="px-5 py-3 font-medium">Source</th>
                 <th className="px-5 py-3 font-medium">Service</th>
-                <th className="px-5 py-3 font-medium">Score</th>
                 <th className="px-5 py-3 font-medium">Created</th>
                 <th className="px-5 py-3 font-medium"></th>
               </tr>
@@ -105,6 +116,9 @@ export default async function LeadsPage() {
                       </div>
                     )}
                   </td>
+                  <td className="px-5 py-3 text-slate-600 text-sm">
+                    {lead.customer?.address ?? "—"}
+                  </td>
                   <td className="px-5 py-3">
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
@@ -114,13 +128,12 @@ export default async function LeadsPage() {
                       {lead.stage}
                     </span>
                   </td>
-                  <td className="px-5 py-3 text-slate-600">{lead.source}</td>
+                  <td className="px-5 py-3 text-slate-600">
+                    {formatSource(lead.source)}
+                  </td>
                   <td className="px-5 py-3 text-slate-700">
                     {(lead.intake_json as { service?: string } | undefined)
                       ?.service ?? "—"}
-                  </td>
-                  <td className="px-5 py-3 text-slate-700">
-                    {lead.score ?? "—"}
                   </td>
                   <td className="px-5 py-3 text-xs text-slate-500">
                     {formatDate(lead.created_at)}

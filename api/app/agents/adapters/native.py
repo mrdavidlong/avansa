@@ -123,6 +123,7 @@ class NativeCalendarAdapter(BookingAdapter):
                                     end=slot_end_utc,
                                     service_id=request.service_id,
                                     duration_min=service.duration_min,
+                                    tz=tz.zone,
                                 )
                             )
                             if len(slots) >= 6:

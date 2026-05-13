@@ -115,9 +115,15 @@ async def get_availability(
         if not slots:
             return f"No open slots found for {service.name} {date_preference}. Try a different time range or let the customer know you'll call back to schedule."
 
+        # Include provider_id and ISO start_time so the agent can pass them
+        # directly to create_booking without having to guess or invent values.
         lines = [f"Available slots for {service.name}:"]
         for i, slot in enumerate(slots, 1):
-            lines.append(f"  {i}. {slot.label()} with {slot.provider_name}")
+            lines.append(
+                f"  {i}. {slot.label()} with {slot.provider_name}"
+                f" | provider_id={slot.provider_id}"
+                f" | start_time={slot.start.isoformat()}"
+            )
         return "\n".join(lines)
 
     except Exception as exc:
@@ -162,7 +168,17 @@ async def create_booking(
     }
 
     try:
+        import re as _re
         biz_uuid = UUID(business_id)
+
+        # The agent sometimes passes extra text like "Lead created (ID: <uuid>)..."
+        # as the lead_id argument; extract just the UUID portion defensively.
+        _uuid_match = _re.search(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+            lead_id, _re.I,
+        )
+        if _uuid_match:
+            lead_id = _uuid_match.group()
 
         # Resolve service for duration.
         svc_result = await db.execute(
@@ -177,7 +193,7 @@ async def create_booking(
         start_dt = datetime.fromisoformat(start_time)
         end_dt = start_dt + timedelta(minutes=duration_min)
 
-        from app.models import Lead as LeadModel
+        from app.models import Business, Lead as LeadModel
         lead = await db.get(LeadModel, UUID(lead_id))
         customer_id = str(lead.customer_id) if lead and lead.customer_id else None
 
@@ -209,10 +225,17 @@ async def create_booking(
             output_data={"booking_id": result.booking_id},
         )
 
+        # Format confirmation in business local time so the agent quotes the
+        # correct day name and hour to the customer.
+        import pytz
+        business = await db.get(Business, biz_uuid)
+        biz_tz = pytz.timezone(business.timezone if business else "America/Los_Angeles")
+        local_start = start_dt.astimezone(biz_tz)
+
         log.info("agent.create_booking", booking_id=result.booking_id)
         return (
             f"Booking confirmed (ID: {result.booking_id}). "
-            f"Appointment: {service_type} on {start_dt.strftime('%A %B %-d at %-I:%M %p')}. "
+            f"Appointment: {service_type} on {local_start.strftime('%A %B %-d at %-I:%M %p')}. "
             "A confirmation will be sent to the customer."
         )
 

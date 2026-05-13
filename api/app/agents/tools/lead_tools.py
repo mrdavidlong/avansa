@@ -53,6 +53,19 @@ async def create_lead(
     try:
         biz_uuid = UUID(business_id)
 
+        # Guard: if this conversation already has a lead, return it instead of
+        # creating a duplicate. Agents sometimes call create_lead twice during
+        # a single session (e.g. after clarifying details).
+        if conversation_id:
+            conv = await db.get(Conversation, UUID(conversation_id))
+            if conv and conv.lead_id:
+                existing = await db.get(Lead, conv.lead_id)
+                if existing:
+                    return (
+                        f"Lead already exists (ID: {existing.id}). "
+                        f"Customer: {customer_name}, Service: {service_type}."
+                    )
+
         # Find or create customer by phone.
         existing_customer = await db.execute(
             select(Customer).where(
