@@ -147,16 +147,19 @@ class AgentConfigService:
         business, agent, services = await self._load_config(business_id, db)
 
         voice_agent_enabled = agent.voice_agent_enabled if agent else True
-        system_prompt = (
-            await self.render_system_prompt(business_id, db, for_vapi=True)
-            if voice_agent_enabled
-            else (
+        if voice_agent_enabled:
+            raw_prompt = await self.render_system_prompt(business_id, db, for_vapi=True)
+            biz_tz = business.timezone or "America/Los_Angeles"
+            # VAPI resolves this Liquid expression fresh on every call — avoids stale dates.
+            vapi_date = f'{{{{ "now" | date: "%A, %B %-d, %Y at %I:%M %p", "{biz_tz}" }}}}'
+            system_prompt = f"Today is {vapi_date}.\n{raw_prompt}"
+        else:
+            system_prompt = (
                 "The AI receptionist is paused for this business. Tell callers "
                 "the AI receptionist is not available right now, ask them to leave "
                 "a voicemail or call back later, and do not answer operational "
                 "questions or book appointments."
             )
-        )
         s = business.settings_json
 
         # Allow voice override via settings_json.vapi_voice.

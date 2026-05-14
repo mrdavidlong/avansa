@@ -986,20 +986,6 @@ function VoiceAgentTab({
               )}
             </div>
 
-            {/* First message */}
-            <label className="flex flex-col gap-1.5 text-sm">
-              <span className="font-medium text-slate-600">Greeting message</span>
-              <textarea
-                value={firstMessage}
-                onChange={(e) => setFirstMessage(e.target.value)}
-                disabled={!live}
-                rows={2}
-                placeholder={`Hi, you've reached ${initialBusiness?.name ?? "us"}. How can I help you today?`}
-                className="rounded-md border border-slate-200 px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-400 resize-none"
-              />
-              <span className="text-xs text-slate-400">What your AI says when it picks up.</span>
-            </label>
-
             {/* Last synced */}
             {deployedAt && (
               <p className="text-xs text-slate-400">
@@ -1013,7 +999,7 @@ function VoiceAgentTab({
       {/* AI Personality section — shared between voice and chat */}
       <Card>
         <CardHeader>
-          <h2 className="text-base font-semibold text-slate-900">AI Personality</h2>
+          <h2 className="text-base font-semibold text-slate-900">AI Concierge Settings</h2>
           <p className="text-xs text-slate-500">These settings apply to both your voice and chat assistant.</p>
         </CardHeader>
         <CardContent>
@@ -1041,6 +1027,20 @@ function VoiceAgentTab({
                 ))}
               </div>
             </div>
+
+            {/* First message */}
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-slate-600">Greeting message</span>
+              <textarea
+                value={firstMessage}
+                onChange={(e) => setFirstMessage(e.target.value)}
+                disabled={!live}
+                rows={2}
+                placeholder={`Hi, you've reached ${initialBusiness?.name ?? "us"}. How can I help you today?`}
+                className="rounded-md border border-slate-200 px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-400 resize-none"
+              />
+              <span className="text-xs text-slate-400">What your AI says when it picks up.</span>
+            </label>
 
             {/* Custom instructions */}
             <label className="flex flex-col gap-1.5 text-sm">
@@ -1090,7 +1090,7 @@ function VoiceAgentTab({
                 </button>
                 {saved && (
                   <span className="text-xs text-emerald-600">
-                    {voiceAgentEnabled ? "Saved & AI updated" : "Saved"}
+                    {voiceAgentEnabled ? "Saved & both chat and voice AI agents are updated" : "Saved"}
                   </span>
                 )}
               </div>

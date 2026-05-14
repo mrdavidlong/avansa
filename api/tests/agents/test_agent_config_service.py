@@ -141,7 +141,8 @@ async def test_render_vapi_assistant_contains_prompt(db: AsyncSession, seeded: B
     assert "Glow Med Spa" in system_content
     assert "HydraFacial" in system_content
     assert "Today's date:" not in system_content
-    assert "Today is" not in system_content  # date must be omitted from VAPI prompt
+    # VAPI Liquid date expression — resolved at call time, not a static date string
+    assert 'Today is {{ "now" | date:' in system_content
     assert "get_availability" in system_content
 
 
