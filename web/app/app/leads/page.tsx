@@ -132,8 +132,10 @@ export default async function LeadsPage() {
                     {formatSource(lead.source)}
                   </td>
                   <td className="px-5 py-3 text-slate-700">
-                    {(lead.intake_json as { service?: string } | undefined)
-                      ?.service ?? "—"}
+                    {(lead.intake_json as { service_type?: string; service?: string } | undefined)
+                      ?.service_type ??
+                      (lead.intake_json as { service?: string } | undefined)?.service ??
+                      "—"}
                   </td>
                   <td className="px-5 py-3 text-xs text-slate-500">
                     {formatDate(lead.created_at)}

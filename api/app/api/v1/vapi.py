@@ -36,6 +36,65 @@ router = APIRouter()
 _config_svc = AgentConfigService()
 
 
+def _metadata_from_call(call: dict) -> dict:
+    """Return Vapi call metadata regardless of which object carries it."""
+    meta = call.get("metadata")
+    if isinstance(meta, dict):
+        return meta
+
+    assistant = call.get("assistant", {})
+    if isinstance(assistant, dict) and isinstance(assistant.get("metadata"), dict):
+        return assistant["metadata"]
+
+    return {}
+
+
+def _assistant_id_from_message(message: dict) -> str:
+    """Extract assistant id from common Vapi webhook payload shapes."""
+    call = message.get("call", {})
+    candidates = [
+        call.get("assistantId"),
+        call.get("assistant_id"),
+        message.get("assistantId"),
+        message.get("assistant_id"),
+    ]
+
+    assistant = call.get("assistant", {})
+    if isinstance(assistant, dict):
+        candidates.extend([assistant.get("id"), assistant.get("assistantId")])
+
+    message_assistant = message.get("assistant", {})
+    if isinstance(message_assistant, dict):
+        candidates.extend([message_assistant.get("id"), message_assistant.get("assistantId")])
+
+    return next((str(candidate) for candidate in candidates if candidate), "")
+
+
+async def _business_id_for_vapi_message(message: dict, db: AsyncSession) -> str:
+    """Resolve business_id from metadata, falling back to stored Vapi assistant id."""
+    call = message.get("call", {})
+    meta = _metadata_from_call(call)
+    business_id = meta.get("business_id")
+    if business_id:
+        return str(business_id)
+
+    assistant_id = _assistant_id_from_message(message)
+    if not assistant_id:
+        return ""
+
+    result = await db.execute(select(Business))
+    for business in result.scalars().all():
+        if (business.settings_json or {}).get("vapi_assistant_id") == assistant_id:
+            log.info(
+                "vapi.business_id_resolved_by_assistant",
+                assistant_id=assistant_id,
+                business_id=str(business.id),
+            )
+            return str(business.id)
+
+    return ""
+
+
 def _verify_vapi_signature(body: bytes, signature_header: str | None) -> bool:
     """Return True if the HMAC signature is valid (or we're in dev mode)."""
     if settings.env == "dev":
@@ -97,18 +156,35 @@ async def vapi_webhook(
 
     message = payload.get("message", {})
     msg_type = message.get("type", "")
+    call = message.get("call", {})
+    call_id = call.get("id", "")
+    call_meta = _metadata_from_call(call)
+    assistant_id = _assistant_id_from_message(message)
 
-    log.info("vapi.webhook", message_type=msg_type)
+    log.info(
+        "vapi.webhook",
+        message_type=msg_type,
+        call_id=call_id,
+        assistant_id=assistant_id,
+        metadata_keys=sorted(call_meta.keys()),
+        has_business_id=bool(call_meta.get("business_id")),
+    )
 
     # ── assistant-request ─────────────────────────────────────────────────────
     # Vapi asks us which assistant to use for this call. We return the assistant
     # JSON rendered from the business's agent config. This is called at the very
     # start of each inbound call when no static assistant ID is configured.
     if msg_type == "assistant-request":
-        call = message.get("call", {})
         # business_id may be passed in call.metadata by the Vapi phone number config.
-        meta = call.get("metadata", {})
+        meta = _metadata_from_call(call)
         business_id_str = meta.get("business_id")
+        log.info(
+            "vapi.assistant_request",
+            call_id=call_id,
+            assistant_id=assistant_id,
+            metadata=meta,
+            business_id=business_id_str,
+        )
         if not business_id_str:
             raise HTTPException(status_code=400, detail="business_id missing from call metadata")
 
@@ -123,10 +199,32 @@ async def vapi_webhook(
     # ── tool-calls ────────────────────────────────────────────────────────────
     # The Vapi assistant needs to invoke one or more tools during a live call.
     if msg_type == "tool-calls":
-        call = message.get("call", {})
-        call_id = call.get("id", "")
-        meta = call.get("metadata", {})
-        business_id_str = meta.get("business_id", "")
+        business_id_str = await _business_id_for_vapi_message(message, db)
+        tool_calls = message.get("toolCallList", [])
+
+        log.info(
+            "vapi.tool_calls.received",
+            call_id=call_id,
+            assistant_id=assistant_id,
+            business_id=business_id_str,
+            tool_count=len(tool_calls),
+            tool_names=[
+                tc.get("function", {}).get("name", "")
+                for tc in tool_calls
+            ],
+        )
+
+        if business_id_str:
+            try:
+                uuid.UUID(business_id_str)
+            except ValueError:
+                log.warning(
+                    "vapi.tool_calls.invalid_business_id",
+                    call_id=call_id,
+                    assistant_id=assistant_id,
+                    business_id=business_id_str,
+                )
+                business_id_str = ""
 
         # Resolve or create a conversation for this call.
         if business_id_str:
@@ -134,21 +232,71 @@ async def vapi_webhook(
                 business_uuid = uuid.UUID(business_id_str)
                 conv = await _get_or_create_conversation(business_uuid, call_id, db)
                 conversation_id = str(conv.id)
-            except Exception:
+                log.info(
+                    "vapi.tool_calls.conversation_resolved",
+                    call_id=call_id,
+                    business_id=business_id_str,
+                    conversation_id=conversation_id,
+                )
+            except Exception as exc:
+                log.warning(
+                    "vapi.tool_calls.conversation_fallback",
+                    call_id=call_id,
+                    business_id=business_id_str,
+                    error=str(exc),
+                )
                 conversation_id = call_id
         else:
+            log.warning(
+                "vapi.tool_calls.no_business_id",
+                call_id=call_id,
+                assistant_id=assistant_id,
+                metadata=call_meta,
+            )
             conversation_id = call_id
 
         results = []
-        for tool_call in message.get("toolCallList", []):
+        for tool_call in tool_calls:
             tool_call_id = tool_call.get("id", "")
             fn = tool_call.get("function", {})
             tool_name = fn.get("name", "")
             try:
                 raw_args = fn.get("arguments", "{}")
                 tool_inputs = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as exc:
+                log.warning(
+                    "vapi.tool_call.bad_arguments",
+                    call_id=call_id,
+                    tool_call_id=tool_call_id,
+                    tool_name=tool_name,
+                    error=str(exc),
+                )
                 tool_inputs = {}
+
+            log.info(
+                "vapi.tool_call.dispatch",
+                call_id=call_id,
+                tool_call_id=tool_call_id,
+                tool_name=tool_name,
+                business_id=business_id_str,
+                conversation_id=conversation_id,
+                input_keys=sorted(tool_inputs.keys()) if isinstance(tool_inputs, dict) else [],
+            )
+
+            if not business_id_str:
+                result_str = (
+                    "Unable to run tool: missing business_id in Vapi call metadata. "
+                    "Please check assistant or phone-number metadata configuration."
+                )
+                log.warning(
+                    "vapi.tool_call.skipped_no_business_id",
+                    call_id=call_id,
+                    tool_call_id=tool_call_id,
+                    tool_name=tool_name,
+                    assistant_id=assistant_id,
+                )
+                results.append({"toolCallId": tool_call_id, "result": result_str})
+                continue
 
             result_str = await run_vapi_tool_call(
                 business_id=business_id_str,
@@ -157,6 +305,13 @@ async def vapi_webhook(
                 tool_inputs=tool_inputs,
                 db=db,
             )
+            log.info(
+                "vapi.tool_call.result",
+                call_id=call_id,
+                tool_call_id=tool_call_id,
+                tool_name=tool_name,
+                result_preview=result_str[:240],
+            )
             results.append({"toolCallId": tool_call_id, "result": result_str})
 
         return {"results": results}
@@ -164,18 +319,25 @@ async def vapi_webhook(
     # ── end-of-call-report ────────────────────────────────────────────────────
     # Vapi sends the full call transcript after the call ends.
     if msg_type == "end-of-call-report":
-        call = message.get("call", {})
-        call_id = call.get("id", "")
-        meta = call.get("metadata", {})
-        business_id_str = meta.get("business_id", "")
+        business_id_str = await _business_id_for_vapi_message(message, db)
 
         if not business_id_str:
-            log.warning("vapi.end_of_call.no_business_id", call_id=call_id)
+            log.warning(
+                "vapi.end_of_call.no_business_id",
+                call_id=call_id,
+                assistant_id=assistant_id,
+                metadata=call_meta,
+            )
             return {"status": "ok"}
 
         try:
             business_uuid = uuid.UUID(business_id_str)
         except ValueError:
+            log.warning(
+                "vapi.end_of_call.invalid_business_id",
+                call_id=call_id,
+                business_id=business_id_str,
+            )
             return {"status": "ok"}
 
         conv = await _get_or_create_conversation(business_uuid, call_id, db)
@@ -205,6 +367,8 @@ async def vapi_webhook(
         log.info(
             "vapi.end_of_call_persisted",
             call_id=call_id,
+            business_id=business_id_str,
+            conversation_id=str(conv.id),
             messages_count=len(transcript_messages),
         )
         return {"status": "ok"}
@@ -212,10 +376,15 @@ async def vapi_webhook(
     # ── status-update ─────────────────────────────────────────────────────────
     if msg_type == "status-update":
         call_status = message.get("status", "")
-        call = message.get("call", {})
-        call_id = call.get("id", "")
-        meta = call.get("metadata", {})
-        business_id_str = meta.get("business_id", "")
+        business_id_str = await _business_id_for_vapi_message(message, db)
+
+        log.info(
+            "vapi.status_update",
+            call_id=call_id,
+            assistant_id=assistant_id,
+            business_id=business_id_str,
+            status=call_status,
+        )
 
         if business_id_str and call_id:
             try:

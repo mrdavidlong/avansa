@@ -13,7 +13,7 @@ from langgraph.prebuilt import create_react_agent
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.config import AgentConfigService
-from app.agents.context import current_business_id, current_conversation_id, db_session
+from app.agents.context import current_business_id, current_conversation_id, current_source, db_session
 from app.agents.tools import ALL_TOOLS
 from app.core.config import settings
 from app.models import Message
@@ -144,6 +144,7 @@ async def run_vapi_tool_call(
     tool_name: str,
     tool_inputs: dict,
     db: AsyncSession,
+    source: str = "vapi_inbound",
 ) -> str:
     """Execute a single tool call dispatched by Vapi during a live call.
 
@@ -173,6 +174,7 @@ async def run_vapi_tool_call(
     token_db = db_session.set(db)
     token_biz = current_business_id.set(business_id)
     token_conv = current_conversation_id.set(conversation_id)
+    token_src = current_source.set(source)
 
     try:
         result = await tool_fn.ainvoke(tool_inputs)
@@ -184,3 +186,4 @@ async def run_vapi_tool_call(
         db_session.reset(token_db)
         current_business_id.reset(token_biz)
         current_conversation_id.reset(token_conv)
+        current_source.reset(token_src)

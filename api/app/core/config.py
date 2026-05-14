@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     vapi_api_key: str | None = None
     vapi_webhook_secret: str | None = None
+    vapi_webhook_url: str | None = None  # e.g. https://abc.ngrok.io (no trailing slash)
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = None
 

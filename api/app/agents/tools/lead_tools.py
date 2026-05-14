@@ -6,7 +6,7 @@ import structlog
 from langchain_core.tools import tool
 from sqlalchemy import select
 
-from app.agents.context import current_business_id, current_conversation_id, db_session
+from app.agents.context import current_business_id, current_conversation_id, current_source, db_session
 from app.agents.tools.tool_logger import write_tool_log
 from app.models import Conversation, Customer, Lead, ServiceCatalogItem
 
@@ -62,8 +62,11 @@ async def create_lead(
                 existing = await db.get(Lead, conv.lead_id)
                 if existing:
                     return (
-                        f"Lead already exists (ID: {existing.id}). "
-                        f"Customer: {customer_name}, Service: {service_type}."
+                        f"create_lead_result:\n"
+                        f"lead_id={existing.id}\n"
+                        f"customer_name={customer_name}\n"
+                        f"service_type={service_type}\n\n"
+                        f"Use this exact lead_id when calling create_booking."
                     )
 
         # Find or create customer by phone.
@@ -102,7 +105,7 @@ async def create_lead(
             customer_id=customer.id,
             stage="new",
             service_id=service.id if service else None,
-            source="web_chat",
+            source=current_source.get(),
             intake_json={
                 "service_type": service_type,
                 "urgency": urgency,
@@ -134,7 +137,14 @@ async def create_lead(
             customer_name=customer_name,
             service_type=service_type,
         )
-        return f"Lead created (ID: {lead.id}). Customer: {customer_name}, Service: {service_type}, Urgency: {urgency}."
+        return (
+            f"create_lead_result:\n"
+            f"lead_id={lead.id}\n"
+            f"customer_name={customer_name}\n"
+            f"service_type={service_type}\n"
+            f"urgency={urgency}\n\n"
+            f"Use this exact lead_id when calling create_booking."
+        )
 
     except Exception as exc:
         log.error("create_lead.error", error=str(exc))

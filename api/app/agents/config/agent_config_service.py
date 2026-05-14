@@ -143,7 +143,111 @@ class AgentConfigService:
         vapi_provider = "anthropic" if settings.llm_provider == "anthropic" else "openai"
         vapi_model = settings.anthropic_model if settings.llm_provider == "anthropic" else settings.openai_model
 
-        return {
+        _tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "create_lead",
+                    "description": "Save a lead record once you have the customer's name, phone number, and the service they need.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "customer_name": {"type": "string"},
+                            "customer_phone": {"type": "string"},
+                            "service_type": {"type": "string"},
+                            "urgency": {"type": "string", "enum": ["normal", "emergency"]},
+                            "address": {"type": "string"},
+                        },
+                        "required": ["customer_name", "customer_phone", "service_type"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_availability",
+                    "description": "Get open appointment slots for a service on a given date.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "service_type": {"type": "string"},
+                            "date_preference": {
+                                "type": "string",
+                                "description": "e.g. 'tomorrow', 'this week', '2026-05-15'",
+                            },
+                        },
+                        "required": ["service_type", "date_preference"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "create_booking",
+                    "description": "Confirm and create a booking after the customer accepts a slot.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "lead_id": {
+                                "type": "string",
+                                "description": (
+                                    "The UUID returned by create_lead. Do not use the "
+                                    "customer name. Example: "
+                                    "4448d3f4-ce8d-439d-aca3-4283f2f7b4c9"
+                                ),
+                            },
+                            "provider_id": {
+                                "type": "string",
+                                "description": (
+                                    "The provider_id copied exactly from the accepted "
+                                    "get_availability slot."
+                                ),
+                            },
+                            "service_type": {"type": "string"},
+                            "start_time": {
+                                "type": "string",
+                                "description": (
+                                    "The ISO 8601 start_time copied exactly from the "
+                                    "accepted get_availability slot, e.g. "
+                                    "2026-05-14T20:00:00+00:00"
+                                ),
+                            },
+                        },
+                        "required": ["lead_id", "provider_id", "service_type", "start_time"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "search_knowledge",
+                    "description": "Look up FAQs, pricing details, or policies from the knowledge base.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string"},
+                        },
+                        "required": ["query"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "handoff_to_human",
+                    "description": "Escalate to a human when the customer is upset, has a complaint, or the situation is out of scope.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "reason": {"type": "string"},
+                        },
+                        "required": ["reason"],
+                    },
+                },
+            },
+        ]
+
+        assistant: dict[str, Any] = {
             "name": f"Avansa — {business.name}",
             "model": {
                 "provider": vapi_provider,
@@ -151,6 +255,7 @@ class AgentConfigService:
                 "temperature": 0.5,
                 "maxTokens": 300,
                 "messages": [{"role": "system", "content": system_prompt}],
+                "tools": _tools,
             },
             "voice": voice,
             "firstMessage": first_message,
@@ -185,6 +290,11 @@ class AgentConfigService:
                 "vertical": business.vertical,
             },
         }
+
+        if settings.vapi_webhook_url:
+            assistant["serverUrl"] = f"{settings.vapi_webhook_url}/api/v1/vapi/webhook"
+
+        return assistant
 
     async def deploy_to_vapi(self, business_id: str, db: AsyncSession) -> VapiDeployResult:
         """Render the assistant JSON and push it to the Vapi Management API.

@@ -26,3 +26,4 @@ from sqlalchemy.ext.asyncio import AsyncSession
 db_session: ContextVar[AsyncSession] = ContextVar("agent_db_session")
 current_business_id: ContextVar[str] = ContextVar("agent_business_id")
 current_conversation_id: ContextVar[str] = ContextVar("agent_conversation_id")
+current_source: ContextVar[str] = ContextVar("agent_source", default="web_chat")

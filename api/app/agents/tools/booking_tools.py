@@ -6,9 +6,9 @@ import structlog
 from langchain_core.tools import tool
 from sqlalchemy import select
 
-from app.agents.context import current_business_id, db_session
+from app.agents.context import current_business_id, current_conversation_id, db_session
 from app.agents.tools.tool_logger import write_tool_log
-from app.models import Business, ServiceCatalogItem
+from app.models import Business, Conversation, ServiceCatalogItem
 
 log = structlog.get_logger()
 
@@ -204,6 +204,37 @@ async def create_booking(
         if m:
             provider_id = m.group()
 
+        if not _re.fullmatch(_UUID_RE, lead_id, _re.I):
+            conversation_id = current_conversation_id.get(None)
+            fallback_lead_id = None
+            if conversation_id:
+                try:
+                    conv = await db.get(Conversation, UUID(conversation_id))
+                    fallback_lead_id = str(conv.lead_id) if conv and conv.lead_id else None
+                except ValueError:
+                    fallback_lead_id = None
+
+            if fallback_lead_id:
+                log.info(
+                    "create_booking.lead_id_fallback",
+                    raw_lead_id=raw_lead_id,
+                    fallback_lead_id=fallback_lead_id,
+                    conversation_id=conversation_id,
+                )
+                lead_id = fallback_lead_id
+            else:
+                return (
+                    "Unable to create booking: lead_id must be the UUID returned by "
+                    "create_lead. Call create_lead first, then pass its lead_id to "
+                    "create_booking."
+                )
+
+        if not _re.fullmatch(_UUID_RE, provider_id, _re.I):
+            return (
+                "Unable to create booking: provider_id must be copied from the "
+                "accepted get_availability slot."
+            )
+
         # Resolve service for duration.
         svc_result = await db.execute(
             select(ServiceCatalogItem).where(
@@ -212,6 +243,12 @@ async def create_booking(
             )
         )
         service = svc_result.scalars().first()
+        if service is None:
+            return (
+                f"Unable to create booking: no service matching '{service_type}' "
+                "was found. Ask the customer to clarify the service and call "
+                "get_availability again."
+            )
         duration_min = service.duration_min if service else 60
 
         business = await db.get(Business, biz_uuid)
