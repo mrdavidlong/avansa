@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { api, type Lead, type LeadStage, type ConversationWithMessages } from "@/lib/api";
+import { TranscriptRefresh } from "./transcript-refresh";
 
 const stageBadgeClass: Record<string, string> = {
   new: "bg-slate-100 text-slate-700",
@@ -95,9 +96,13 @@ export default async function LeadDetailPage({
   }
 
   const intakeEntries = Object.entries(lead.intake_json ?? {});
+  const isWaitingForPhoneTranscript =
+    conversation?.channel === "phone" && conversation.messages.length === 0;
 
   return (
     <div className="space-y-6">
+      <TranscriptRefresh enabled={isWaitingForPhoneTranscript} />
+
       <PageHeader
         title={`Lead ${lead.id.slice(0, 8)}`}
         description={`Created ${formatDate(lead.created_at)} · source: ${lead.source ?? "unknown"}`}
@@ -255,7 +260,9 @@ export default async function LeadDetailPage({
             </p>
           ) : conversation.messages.length === 0 ? (
             <p className="text-sm text-slate-400 py-4 text-center">
-              Conversation exists but has no messages yet.
+              {isWaitingForPhoneTranscript
+                ? "Transcript still processing..."
+                : "Conversation exists but has no messages yet."}
             </p>
           ) : (
             <div className="flex flex-col gap-3 max-h-[480px] overflow-y-auto py-1 pr-1">
