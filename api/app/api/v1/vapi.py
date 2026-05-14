@@ -28,7 +28,7 @@ from app.agents import run_vapi_tool_call
 from app.agents.config import AgentConfigService
 from app.core.config import settings
 from app.core.database import get_db
-from app.models import Business, Conversation, Message
+from app.models import Agent, Business, Conversation, Message
 
 log = structlog.get_logger()
 router = APIRouter()
@@ -93,6 +93,25 @@ async def _business_id_for_vapi_message(message: dict, db: AsyncSession) -> str:
             return str(business.id)
 
     return ""
+
+
+async def _voice_agent_enabled(business_id: str, db: AsyncSession) -> bool:
+    """Return whether the business's voice agent should handle calls."""
+    try:
+        business_uuid = uuid.UUID(business_id)
+    except ValueError:
+        return False
+
+    result = await db.execute(
+        select(Agent)
+        .where(
+            Agent.business_id == business_uuid,
+            Agent.type == "concierge",
+        )
+        .order_by(Agent.updated_at.desc(), Agent.created_at.desc())
+    )
+    agent = result.scalars().first()
+    return agent.voice_agent_enabled if agent else True
 
 
 def _verify_vapi_signature(body: bytes, signature_header: str | None) -> bool:
@@ -225,6 +244,27 @@ async def vapi_webhook(
                     business_id=business_id_str,
                 )
                 business_id_str = ""
+
+        if business_id_str and not await _voice_agent_enabled(business_id_str, db):
+            log.info(
+                "vapi.tool_calls.skipped_agent_disabled",
+                call_id=call_id,
+                assistant_id=assistant_id,
+                business_id=business_id_str,
+                tool_count=len(tool_calls),
+            )
+            return {
+                "results": [
+                    {
+                        "toolCallId": tool_call.get("id", ""),
+                        "result": (
+                            "The AI receptionist is currently paused for this business. "
+                            "Do not run tools or schedule appointments."
+                        ),
+                    }
+                    for tool_call in tool_calls
+                ]
+            }
 
         # Resolve or create a conversation for this call.
         if business_id_str:

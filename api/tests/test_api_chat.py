@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.main import app
-from app.models import Business
+from app.models import Agent, Business
 
 BUSINESS_ID = "22222222-2222-2222-2222-222222222222"
 
@@ -27,6 +27,19 @@ async def seed_business(db: AsyncSession) -> Business:
         plan="standard",
     )
     db.add(biz)
+    db.add(
+        Agent(
+            business_id=uuid.UUID(BUSINESS_ID),
+            type="concierge",
+            opening_message=(
+                "Hello, welcome to Mike's HVAC. What can we do for you today? "
+                "Just let us know"
+            ),
+            tone="friendly_concise",
+            use_knowledge=True,
+            voice_agent_enabled=False,
+        )
+    )
     await db.flush()
     return biz
 
@@ -88,3 +101,15 @@ async def test_chat_invalid_business_id(client: AsyncClient) -> None:
         json={"business_id": "not-a-uuid", "message": "hello"},
     )
     assert resp.status_code == 422
+
+
+async def test_chat_config_uses_agent_opening_message(
+    client: AsyncClient, seed_business: Business
+) -> None:
+    resp = await client.get(f"/api/v1/chat/config?business_id={BUSINESS_ID}")
+
+    assert resp.status_code == 200
+    assert resp.json()["opening_message"] == (
+        "Hello, welcome to Mike's HVAC. What can we do for you today? "
+        "Just let us know"
+    )

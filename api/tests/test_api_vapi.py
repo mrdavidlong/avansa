@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.main import app
-from app.models import Business, Conversation, Message
+from app.models import Agent, Business, Conversation, Message
 
 BUSINESS_ID = str(uuid.uuid4())
 CALL_ID = "call_test_abc123"
@@ -159,3 +159,46 @@ async def test_missing_business_id_in_assistant_request(
     }
     resp = await client.post("/api/v1/vapi/webhook", json=payload)
     assert resp.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_tool_calls_skipped_when_concierge_disabled(
+    client: AsyncClient, seed_business: Business, db: AsyncSession
+) -> None:
+    db.add(
+        Agent(
+            business_id=uuid.UUID(BUSINESS_ID),
+            type="concierge",
+            voice_agent_enabled=False,
+            use_knowledge=True,
+            tone="friendly_concise",
+        )
+    )
+    await db.flush()
+
+    payload = _webhook_payload(
+        "tool-calls",
+        {
+            "toolCallList": [
+                {
+                    "id": "tool_1",
+                    "function": {
+                        "name": "get_availability",
+                        "arguments": json.dumps(
+                            {
+                                "service_type": "AC Repair",
+                                "date_preference": "tomorrow",
+                            }
+                        ),
+                    },
+                }
+            ]
+        },
+    )
+
+    resp = await client.post("/api/v1/vapi/webhook", json=payload)
+
+    assert resp.status_code == 200
+    result = resp.json()["results"][0]
+    assert result["toolCallId"] == "tool_1"
+    assert "currently paused" in result["result"]

@@ -6,8 +6,10 @@ configured assistant to Vapi via the Vapi Management API.
 
 from __future__ import annotations
 
+import json
 from uuid import UUID
 
+import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -15,8 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.config import AgentConfigService, VapiDeployResult
 from app.core.auth import AuthUser, get_current_user
+from app.core.config import settings
 from app.core.database import get_db
-from app.models import Agent
+from app.models import Agent, Business
 from app.schemas import AgentRead, AgentUpdate
 
 log = structlog.get_logger()
@@ -57,7 +60,7 @@ async def update_agent(
     user: AuthUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Agent:
-    """Update an agent's instructions, tone, or enabled state."""
+    """Update an agent's instructions, tone, or voice_agent_enabled state."""
     agent = await db.get(Agent, agent_id)
     if agent is None or agent.business_id != user.business_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
@@ -100,6 +103,85 @@ async def deploy_to_vapi(
         "vapi_assistant_id": result.vapi_assistant_id,
         "deployed_at": result.deployed_at,
     }
+
+
+@router.post("/provision-phone", status_code=status.HTTP_200_OK)
+async def provision_phone(
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Provision a VAPI phone number for this business and link it to the assistant.
+
+    Idempotent — returns the existing number if one is already provisioned.
+    Deploys the assistant first if it has not been deployed yet.
+    Requires VAPI_API_KEY to be set in environment.
+    """
+    business = await db.get(Business, user.business_id)
+    if business is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
+
+    # Idempotent: return existing number if already provisioned.
+    existing = business.settings_json.get("vapi_phone_number")
+    if existing:
+        return {"phone_number": existing}
+
+    if not settings.vapi_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="VAPI_API_KEY is not configured",
+        )
+
+    # Ensure the assistant is deployed before provisioning a number.
+    vapi_assistant_id: str | None = business.settings_json.get("vapi_assistant_id")
+    if not vapi_assistant_id:
+        try:
+            result: VapiDeployResult = await _config_svc.deploy_to_vapi(
+                str(user.business_id), db
+            )
+            vapi_assistant_id = result.vapi_assistant_id
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Could not deploy assistant before provisioning number: {exc}",
+            )
+
+    headers = {
+        "Authorization": f"Bearer {settings.vapi_api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "provider": "vapi",
+        "name": f"{business.name} AI Line",
+        "assistantId": vapi_assistant_id,
+    }
+
+    async with httpx.AsyncClient(timeout=30) as client:
+        resp = await client.post(
+            "https://api.vapi.ai/phone-number",
+            headers=headers,
+            content=json.dumps(payload),
+        )
+        if not resp.is_success:
+            log.error("provision_phone.vapi_error", status=resp.status_code, body=resp.text)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Vapi error: {resp.text}",
+            )
+        data = resp.json()
+
+    # VAPI returns the number in the "number" field.
+    phone_number: str = data.get("number") or data.get("phoneNumber") or ""
+    phone_number_id: str = data.get("id", "")
+
+    business.settings_json = {
+        **business.settings_json,
+        "vapi_phone_number": phone_number,
+        "vapi_phone_number_id": phone_number_id,
+    }
+    await db.flush()
+
+    log.info("provision_phone.success", business_id=str(user.business_id), phone=phone_number)
+    return {"phone_number": phone_number}
 
 
 @router.get("/preview/system-prompt")

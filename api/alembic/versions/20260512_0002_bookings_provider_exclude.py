@@ -38,13 +38,19 @@ def upgrade() -> None:
     op.execute("CREATE EXTENSION IF NOT EXISTS btree_gist")
     op.execute(
         """
-        ALTER TABLE bookings
-        ADD CONSTRAINT bookings_no_provider_overlap
-        EXCLUDE USING gist (
-            provider_id WITH =,
-            tstzrange(start_time, end_time) WITH &&
-        )
-        WHERE (status <> 'cancelled' AND provider_id IS NOT NULL)
+        DO $$ BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint WHERE conname = 'bookings_no_provider_overlap'
+            ) THEN
+                ALTER TABLE bookings
+                ADD CONSTRAINT bookings_no_provider_overlap
+                EXCLUDE USING gist (
+                    provider_id WITH =,
+                    tstzrange(start_time, end_time) WITH &&
+                )
+                WHERE (status <> 'cancelled' AND provider_id IS NOT NULL);
+            END IF;
+        END $$;
         """
     )
 

@@ -13,15 +13,47 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.agents import run_chat_turn
 from app.core.database import get_db
-from app.models import Business, Conversation, Message
-from app.schemas import ChatMessageRequest, ChatMessageResponse
+from app.models import Agent, Business, Conversation, Message
+from app.schemas import ChatConfigRead, ChatMessageRequest, ChatMessageResponse
 
 log = structlog.get_logger()
 router = APIRouter()
+
+
+@router.get("/config", response_model=ChatConfigRead, status_code=status.HTTP_200_OK)
+async def chat_config(
+    business_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> ChatConfigRead:
+    """Return public chat widget configuration for a business."""
+    try:
+        business_uuid = uuid.UUID(business_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid business_id")
+
+    business = await db.get(Business, business_uuid)
+    if business is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
+
+    result = await db.execute(
+        select(Agent)
+        .where(
+            Agent.business_id == business_uuid,
+            Agent.type == "concierge",
+        )
+        .order_by(Agent.updated_at.desc(), Agent.created_at.desc())
+    )
+    agent = result.scalars().first()
+    opening_message = (
+        agent.opening_message
+        if agent and agent.opening_message
+        else f"Hi, you've reached {business.name}. How can I help you today?"
+    )
+
+    return ChatConfigRead(opening_message=opening_message)
 
 
 @router.post("/message", response_model=ChatMessageResponse, status_code=status.HTTP_200_OK)

@@ -1,22 +1,24 @@
 import { PageHeader } from "@/components/ui/page-header";
-import { api } from "@/lib/api";
+import { api, type Agent } from "@/lib/api";
 import { SettingsTabs } from "./settings-tabs";
 
 async function loadSettings() {
   try {
-    const [business, services, providers] = await Promise.all([
+    const [business, services, providers, agents] = await Promise.all([
       api.getBusiness(),
       api.listServices(),
       api.listProviders(),
+      api.listAgents(),
     ]);
-    return { business, services, providers, live: true };
+    const concierge: Agent | null = agents.find((a) => a.type === "concierge") ?? null;
+    return { business, services, providers, concierge, live: true };
   } catch {
-    return { business: null, services: [], providers: [], live: false };
+    return { business: null, services: [], providers: [], concierge: null, live: false };
   }
 }
 
 export default async function SettingsPage() {
-  const { business, services, providers, live } = await loadSettings();
+  const { business, services, providers, concierge, live } = await loadSettings();
 
   return (
     <div>
@@ -33,6 +35,7 @@ export default async function SettingsPage() {
         initialBusiness={business}
         initialServices={services}
         initialProviders={providers}
+        initialAgent={concierge}
         live={live}
       />
     </div>

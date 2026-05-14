@@ -328,18 +328,24 @@ class AgentRead(ORMSchema):
     business_id: UUID
     type: str
     instructions: str | None
+    opening_message: str | None
     use_knowledge: bool
     tone: str
-    enabled: bool
+    voice_agent_enabled: bool
     created_at: datetime
     updated_at: datetime
 
 
 class AgentUpdate(BaseModel):
     instructions: str | None = None
+    opening_message: str | None = None
     tone: str | None = None
-    enabled: bool | None = None
+    voice_agent_enabled: bool | None = None
     use_knowledge: bool | None = None
+
+
+class ChatConfigRead(BaseModel):
+    opening_message: str
 
 
 # ── Chat (public widget) ─────────────────────────────────────────
@@ -370,6 +376,7 @@ __all__ = [
     "AgentRead",
     "AgentUpdate",
     "BookingCreate",
+    "ChatConfigRead",
     "ChatMessageRequest",
     "ChatMessageResponse",
     "BookingRead",

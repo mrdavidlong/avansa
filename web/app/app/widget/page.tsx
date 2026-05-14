@@ -31,13 +31,38 @@ function ChatWidget() {
     document.body.style.background = "transparent";
   }, []);
 
-  // Auto-open and fetch greeting on mount (ref guard prevents double-fire in React Strict Mode)
+  // Auto-open and show configured greeting on mount (ref guard prevents double-fire in React Strict Mode)
   useEffect(() => {
     if (!businessId || greetingSent.current) return;
     greetingSent.current = true;
     setOpen(true);
-    void sendMessage("__greeting__", true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
+    async function loadGreeting() {
+      try {
+        const res = await fetch(
+          `${API_BASE}/api/v1/chat/config?business_id=${encodeURIComponent(businessId)}`
+        );
+        if (!res.ok) throw new Error(`API error ${res.status}`);
+        const data = (await res.json()) as { opening_message: string };
+        setMessages([
+          {
+            id: crypto.randomUUID(),
+            role: "ai",
+            body: data.opening_message,
+          },
+        ]);
+      } catch {
+        setMessages([
+          {
+            id: crypto.randomUUID(),
+            role: "ai",
+            body: "Hi there! How can I help you today?",
+          },
+        ]);
+      }
+    }
+
+    void loadGreeting();
   }, [businessId]);
 
   useEffect(() => {
@@ -50,16 +75,14 @@ function ChatWidget() {
     }
   }, [open]);
 
-  async function sendMessage(text: string, isGreeting = false) {
+  async function sendMessage(text: string) {
     if (!businessId) return;
 
-    if (!isGreeting) {
-      setMessages((prev) => [
-        ...prev,
-        { id: crypto.randomUUID(), role: "user", body: text },
-      ]);
-      setInput("");
-    }
+    setMessages((prev) => [
+      ...prev,
+      { id: crypto.randomUUID(), role: "user", body: text },
+    ]);
+    setInput("");
 
     setLoading(true);
     try {
@@ -68,7 +91,7 @@ function ChatWidget() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           business_id: businessId,
-          message: isGreeting ? "hello" : text,
+          message: text,
           conversation_id: conversationId,
         }),
       });
@@ -90,9 +113,7 @@ function ChatWidget() {
       ]);
     } finally {
       setLoading(false);
-      if (!isGreeting) {
-        requestAnimationFrame(() => inputRef.current?.focus());
-      }
+      requestAnimationFrame(() => inputRef.current?.focus());
     }
   }
 

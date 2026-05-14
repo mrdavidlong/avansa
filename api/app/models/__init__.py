@@ -32,6 +32,24 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base, TimestampMixin, UUIDPKMixin
 
 
+DEFAULT_BUSINESS_HOURS: dict[str, dict[str, str]] = {
+    "monday": {"open": "09:00", "close": "17:00"},
+    "tuesday": {"open": "09:00", "close": "17:00"},
+    "wednesday": {"open": "09:00", "close": "17:00"},
+    "thursday": {"open": "09:00", "close": "17:00"},
+    "friday": {"open": "09:00", "close": "17:00"},
+}
+
+
+def default_business_settings() -> dict[str, Any]:
+    return {
+        "hours": {
+            day: hours.copy()
+            for day, hours in DEFAULT_BUSINESS_HOURS.items()
+        }
+    }
+
+
 # ── Business & user ─────────────────────────────────────────────
 
 
@@ -43,7 +61,9 @@ class Business(Base, UUIDPKMixin, TimestampMixin):
     vertical: Mapped[str] = mapped_column(String(64), nullable=False)  # e.g. "home_services"
     business_phone: Mapped[str | None] = mapped_column(String(32))
     plan: Mapped[str] = mapped_column(String(32), nullable=False, default="pilot")
-    settings_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    settings_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=default_business_settings
+    )
 
 
 class User(Base, UUIDPKMixin, TimestampMixin):
@@ -312,6 +332,7 @@ class Followup(Base, UUIDPKMixin, TimestampMixin):
 
 class Agent(Base, UUIDPKMixin, TimestampMixin):
     __tablename__ = "agents"
+    __table_args__ = (UniqueConstraint("business_id", "type", name="uq_agents_business_type"),)
 
     business_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
@@ -319,9 +340,10 @@ class Agent(Base, UUIDPKMixin, TimestampMixin):
     type: Mapped[str] = mapped_column(String(32), nullable=False)
     # concierge | qualification | booking | followup
     instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    opening_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     use_knowledge: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     tone: Mapped[str] = mapped_column(String(64), nullable=False, default="friendly_concise")
-    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    voice_agent_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
 # ── Knowledge ───────────────────────────────────────────────────

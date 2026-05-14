@@ -52,6 +52,9 @@ async def test_business_create(db):
     biz = await _make_business(db)
     assert biz.id is not None
     assert biz.name == "Test HVAC"
+    assert biz.settings_json["hours"]["monday"] == {"open": "09:00", "close": "17:00"}
+    assert biz.settings_json["hours"]["friday"] == {"open": "09:00", "close": "17:00"}
+    assert "saturday" not in biz.settings_json["hours"]
 
 
 async def test_user_create_with_business(db):
@@ -196,11 +199,11 @@ async def test_agent_defaults(db):
         type="concierge",
         instructions=None,
         use_knowledge=True,
-        enabled=True,
+        voice_agent_enabled=True,
     )
     db.add(agent)
     await db.flush()
-    assert agent.enabled is True
+    assert agent.voice_agent_enabled is True
 
 
 async def test_knowledge_source(db):

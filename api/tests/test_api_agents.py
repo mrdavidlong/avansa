@@ -33,7 +33,7 @@ async def seed_business_with_agents(db: AsyncSession) -> Business:
                 business_id=uuid.UUID(BUSINESS_ID),
                 type=agent_type,
                 tone="friendly_concise",
-                enabled=True,
+                voice_agent_enabled=True,
             )
         )
     await db.flush()
@@ -116,6 +116,27 @@ async def test_update_agent_tone(
     resp = await client.patch(f"/api/v1/agents/{agent.id}", json={"tone": "professional"})
     assert resp.status_code == 200
     assert resp.json()["tone"] == "professional"
+
+
+@pytest.mark.asyncio
+async def test_update_agent_opening_message(
+    client: AsyncClient, seed_business_with_agents: Business, db: AsyncSession
+) -> None:
+    from sqlalchemy import select
+    result = await db.execute(
+        select(Agent).where(
+            Agent.business_id == uuid.UUID(BUSINESS_ID),
+            Agent.type == "concierge",
+        )
+    )
+    agent = result.scalar_one()
+
+    resp = await client.patch(
+        f"/api/v1/agents/{agent.id}",
+        json={"opening_message": "Thanks for calling Mike's HVAC. How can I help?"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["opening_message"] == "Thanks for calling Mike's HVAC. How can I help?"
 
 
 @pytest.mark.asyncio

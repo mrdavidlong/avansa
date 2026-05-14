@@ -25,6 +25,7 @@ from app.models import (
     Booking,
     Business,
     Customer,
+    default_business_settings,
     KnowledgeSource,
     Lead,
     Provider,
@@ -79,6 +80,7 @@ async def seed(session: AsyncSession) -> None:
             business_phone="+14255550100",
             plan="standard",
             settings_json={
+                **default_business_settings(),
                 "address": "Bellevue, WA",
                 "service_area_radius_miles": 25,
                 "emergency_after_hours": True,
@@ -110,7 +112,7 @@ async def seed(session: AsyncSession) -> None:
             vertical="med_spa",
             business_phone="+14255550101",
             plan="pilot",
-            settings_json={"address": "Seattle, WA"},
+            settings_json={**default_business_settings(), "address": "Seattle, WA"},
         ),
     )
 
@@ -342,9 +344,10 @@ async def seed(session: AsyncSession) -> None:
                 business_id=BUSINESS_ID,
                 type=agent_type,
                 instructions=None,  # falls back to defaults in code
+                opening_message=None,
                 use_knowledge=True,
                 tone="friendly_concise",
-                enabled=True,
+                voice_agent_enabled=True,
             )
         )
 

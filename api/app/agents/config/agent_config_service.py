@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models import Agent, Business, ServiceCatalogItem
+from app.models import DEFAULT_BUSINESS_HOURS, Agent, Business, ServiceCatalogItem
 
 log = structlog.get_logger()
 
@@ -76,11 +76,12 @@ class AgentConfigService:
             raise ValueError(f"Business {business_id} not found")
 
         agent_result = await db.execute(
-            select(Agent).where(
+            select(Agent)
+            .where(
                 Agent.business_id == biz_uuid,
                 Agent.type == "concierge",
-                Agent.enabled.is_(True),
             )
+            .order_by(Agent.updated_at.desc(), Agent.created_at.desc())
         )
         agent = agent_result.scalars().first()
 
@@ -93,9 +94,7 @@ class AgentConfigService:
 
     def _hours_text(self, settings_json: dict[str, Any]) -> str:
         """Build a human-readable hours string from settings_json."""
-        hours = settings_json.get("hours", {})
-        if not hours:
-            return "Please contact us for current business hours."
+        hours = settings_json.get("hours", {}) or DEFAULT_BUSINESS_HOURS
         lines = []
         for period, times in hours.items():
             if isinstance(times, dict):
@@ -106,46 +105,56 @@ class AgentConfigService:
 
     async def render_system_prompt(self, business_id: str, db: AsyncSession) -> str:
         """Render the Jinja2 concierge template into a system prompt string."""
-        import pytz
-        from datetime import datetime
-
         business, agent, services = await self._load_config(business_id, db)
 
         tone = agent.tone if agent else "friendly_concise"
         tone_block = _TONE_BLOCKS.get(tone, _TONE_BLOCKS["friendly_concise"])
 
         location = business.settings_json.get("address", "")
+        description = business.settings_json.get("description", "")
         hours_text = self._hours_text(business.settings_json)
         agent_instructions = agent.instructions if agent else None
-
-        biz_tz = pytz.timezone(business.timezone or "America/Los_Angeles")
-        now_local = datetime.now(biz_tz)
-        today = f"{now_local.strftime('%A, %B')} {now_local.day}, {now_local.year}"
 
         template = _jinja_env.get_template("concierge.j2")
         return template.render(
             business=business,
             location=location,
+            description=description,
             tone_block=tone_block,
             services=services,
             hours_text=hours_text,
             agent_instructions=agent_instructions,
-            today=today,
         )
 
     async def render_vapi_assistant(self, business_id: str, db: AsyncSession) -> dict[str, Any]:
         """Build a Vapi assistant JSON dict ready to POST/PATCH to the Vapi API."""
         business, agent, services = await self._load_config(business_id, db)
 
-        system_prompt = await self.render_system_prompt(business_id, db)
+        voice_agent_enabled = agent.voice_agent_enabled if agent else True
+        system_prompt = (
+            await self.render_system_prompt(business_id, db)
+            if voice_agent_enabled
+            else (
+                "The AI receptionist is paused for this business. Tell callers "
+                "the AI receptionist is not available right now, ask them to leave "
+                "a voicemail or call back later, and do not answer operational "
+                "questions or book appointments."
+            )
+        )
         s = business.settings_json
 
         # Allow voice override via settings_json.vapi_voice.
         voice = {**_VAPI_VOICE_DEFAULTS, **s.get("vapi_voice", {})}
 
         first_message = (
-            s.get("vapi_first_message")
-            or f"Hi, you've reached {business.name}. How can I help you today?"
+            agent.opening_message
+            if voice_agent_enabled and agent and agent.opening_message
+            else (
+                f"You've reached {business.name}. The AI receptionist is currently "
+                "paused. Please leave a voicemail or call back later."
+            )
+            if not voice_agent_enabled
+            else f"Hi, you've reached {business.name}. How can I help you today?"
         )
 
         vapi_provider = "anthropic" if settings.llm_provider == "anthropic" else "openai"
@@ -263,14 +272,14 @@ class AgentConfigService:
                 "temperature": 0.5,
                 "maxTokens": 300,
                 "messages": [{"role": "system", "content": system_prompt}],
-                "tools": _tools,
+                "tools": _tools if voice_agent_enabled else [],
             },
             "voice": voice,
             "firstMessage": first_message,
             "endCallMessage": "Thanks for calling. Have a great day!",
             "endCallPhrases": ["goodbye", "bye now", "thanks bye"],
             "maxDurationSeconds": 240,
-            "silenceTimeoutSeconds": 15,
+            "silenceTimeoutSeconds": 8 if not voice_agent_enabled else 15,
             "responseDelaySeconds": 0.4,
             "llmRequestDelaySeconds": 0.1,
             "numWordsToInterruptAssistant": 2,
@@ -296,11 +305,15 @@ class AgentConfigService:
             "metadata": {
                 "business_id": business_id,
                 "vertical": business.vertical,
+                "voice_agent_enabled": voice_agent_enabled,
             },
         }
 
         if settings.vapi_webhook_url:
-            assistant["serverUrl"] = f"{settings.vapi_webhook_url}/api/v1/vapi/webhook"
+            assistant["server"] = {
+                "url": f"{settings.vapi_webhook_url}/api/v1/vapi/webhook",
+                "timeoutSeconds": 20,
+            }
 
         return assistant
 

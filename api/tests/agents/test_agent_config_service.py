@@ -9,6 +9,7 @@ import pytest
 import pytest_asyncio
 import respx
 import httpx
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.config import AgentConfigService
@@ -43,7 +44,7 @@ async def seeded(db: AsyncSession):
             instructions="Always mention our loyalty program.",
             tone="warm",
             use_knowledge=True,
-            enabled=True,
+            voice_agent_enabled=True,
         )
     )
 
@@ -94,11 +95,24 @@ async def test_render_system_prompt_warm_tone(db: AsyncSession, seeded: Business
 
 @pytest.mark.asyncio
 async def test_render_vapi_assistant_valid_shape(db: AsyncSession, seeded: Business) -> None:
-    vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
+    from app.core.config import settings
+
+    original_webhook_url = settings.vapi_webhook_url
+    settings.vapi_webhook_url = "https://example.ngrok-free.dev"  # type: ignore[assignment]
+
+    try:
+        vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
+    finally:
+        settings.vapi_webhook_url = original_webhook_url  # type: ignore[assignment]
 
     assert vapi_json["model"]["provider"] in ("anthropic", "openai")
     assert vapi_json["model"]["model"]  # non-empty string
     assert vapi_json["transcriber"]["provider"] == "deepgram"
+    assert vapi_json["server"] == {
+        "url": "https://example.ngrok-free.dev/api/v1/vapi/webhook",
+        "timeoutSeconds": 20,
+    }
+    assert "serverUrl" not in vapi_json
     assert "firstMessage" in vapi_json
     # System prompt in the messages array.
     system_msg = vapi_json["model"]["messages"][0]
@@ -126,6 +140,51 @@ async def test_render_vapi_assistant_contains_prompt(db: AsyncSession, seeded: B
     system_content = vapi_json["model"]["messages"][0]["content"]
     assert "Glow Med Spa" in system_content
     assert "HydraFacial" in system_content
+    assert "Today's date:" not in system_content
+    assert "call get_availability" in system_content
+
+
+@pytest.mark.asyncio
+async def test_render_vapi_assistant_uses_agent_opening_message(
+    db: AsyncSession, seeded: Business
+) -> None:
+    result = await db.execute(
+        select(Agent).where(Agent.business_id == BUSINESS_ID, Agent.type == "concierge")
+    )
+    agent = result.scalar_one()
+    agent.opening_message = "Welcome to Glow Med Spa. How can I help today?"
+    await db.flush()
+
+    vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
+
+    assert vapi_json["firstMessage"] == "Welcome to Glow Med Spa. How can I help today?"
+
+
+@pytest.mark.asyncio
+async def test_render_vapi_assistant_uses_default_opening_message(
+    db: AsyncSession, seeded: Business
+) -> None:
+    vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
+
+    assert vapi_json["firstMessage"] == "Hi, you've reached Glow Med Spa. How can I help you today?"
+
+
+@pytest.mark.asyncio
+async def test_render_vapi_assistant_when_concierge_disabled(
+    db: AsyncSession, seeded: Business
+) -> None:
+    result = await db.execute(
+        select(Agent).where(Agent.business_id == BUSINESS_ID, Agent.type == "concierge")
+    )
+    agent = result.scalar_one()
+    agent.voice_agent_enabled = False
+    await db.flush()
+
+    vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
+
+    assert "currently paused" in vapi_json["firstMessage"]
+    assert vapi_json["model"]["tools"] == []
+    assert vapi_json["metadata"]["voice_agent_enabled"] is False
 
 
 @pytest.mark.asyncio
