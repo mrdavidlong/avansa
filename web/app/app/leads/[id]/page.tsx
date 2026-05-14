@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { api, type LeadStage, type ConversationWithMessages } from "@/lib/api";
+import { api, type Lead, type LeadStage, type ConversationWithMessages } from "@/lib/api";
 
 const stageBadgeClass: Record<string, string> = {
   new: "bg-slate-100 text-slate-700",
@@ -41,6 +41,11 @@ function formatTime(iso: string) {
     hour: "numeric",
     minute: "2-digit",
   });
+}
+
+function getLeadServiceName(lead: Lead): string {
+  const intake = lead.intake_json as { service_type?: string; service?: string } | undefined;
+  return lead.service_name ?? intake?.service_type ?? intake?.service ?? "—";
 }
 
 export default async function LeadDetailPage({
@@ -153,6 +158,10 @@ export default async function LeadDetailPage({
                   <dd className="text-slate-800 font-medium">
                     {lead.score ?? "—"}
                   </dd>
+                </div>
+                <div className="flex items-center justify-between py-2">
+                  <dt className="text-slate-500">Service</dt>
+                  <dd className="text-slate-700">{getLeadServiceName(lead)}</dd>
                 </div>
                 <div className="flex items-center justify-between py-2">
                   <dt className="text-slate-500">Source</dt>

@@ -32,6 +32,11 @@ function formatSource(source: string | null | undefined): string {
   return SOURCE_LABELS[source] ?? source.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+function getLeadServiceName(lead: Partial<Lead>): string {
+  const intake = lead.intake_json as { service_type?: string; service?: string } | undefined;
+  return lead.service_name ?? intake?.service_type ?? intake?.service ?? "—";
+}
+
 // Demo data shown when the API isn't reachable yet (i.e. local dev without
 // the backend running).
 const demoLeads: Partial<Lead>[] = [
@@ -132,10 +137,7 @@ export default async function LeadsPage() {
                     {formatSource(lead.source)}
                   </td>
                   <td className="px-5 py-3 text-slate-700">
-                    {(lead.intake_json as { service_type?: string; service?: string } | undefined)
-                      ?.service_type ??
-                      (lead.intake_json as { service?: string } | undefined)?.service ??
-                      "—"}
+                    {getLeadServiceName(lead)}
                   </td>
                   <td className="px-5 py-3 text-xs text-slate-500">
                     {formatDate(lead.created_at)}

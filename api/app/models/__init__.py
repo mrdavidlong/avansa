@@ -139,9 +139,17 @@ class Lead(Base, UUIDPKMixin, TimestampMixin):
     service_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("service_catalog_items.id", ondelete="SET NULL")
     )
+    service: Mapped["ServiceCatalogItem | None"] = relationship(
+        "ServiceCatalogItem", lazy="raise", foreign_keys=[service_id]
+    )
     source: Mapped[str | None] = mapped_column(String(64))  # web_chat, phone, sms, etc.
     intake_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     score: Mapped[int | None] = mapped_column(Integer)
+
+    @property
+    def service_name(self) -> str | None:
+        service = self.__dict__.get("service")
+        return service.name if service else None
 
 
 # ── Service catalog & providers ─────────────────────────────────

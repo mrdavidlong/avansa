@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.main import app
-from app.models import Business
+from app.models import Business, ServiceCatalogItem
 
 
 @pytest_asyncio.fixture
@@ -73,6 +73,25 @@ async def test_create_lead(client: AsyncClient, seed_business: Business) -> None
     assert data["source"] == "vapi_inbound"
     assert data["business_id"] == "22222222-2222-2222-2222-222222222222"
     assert "id" in data
+
+
+async def test_create_lead_includes_service_name(
+    client: AsyncClient, db: AsyncSession, seed_business: Business
+) -> None:
+    service = ServiceCatalogItem(
+        business_id=seed_business.id,
+        name="Furnace Repair",
+        duration_min=90,
+    )
+    db.add(service)
+    await db.flush()
+
+    resp = await client.post(
+        "/api/v1/leads",
+        json={"stage": "new", "service_id": str(service.id)},
+    )
+    assert resp.status_code == 201
+    assert resp.json()["service_name"] == "Furnace Repair"
 
 
 async def test_get_lead(client: AsyncClient, seed_business: Business) -> None:

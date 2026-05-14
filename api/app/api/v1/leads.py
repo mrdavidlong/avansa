@@ -25,7 +25,7 @@ async def list_leads(
     stmt = (
         select(Lead)
         .where(Lead.business_id == user.business_id)
-        .options(selectinload(Lead.customer))
+        .options(selectinload(Lead.customer), selectinload(Lead.service))
         .order_by(Lead.created_at.desc())
         .limit(limit)
     )
@@ -55,7 +55,7 @@ async def create_lead(
     stmt = (
         select(Lead)
         .where(Lead.id == lead.id)
-        .options(selectinload(Lead.customer))
+        .options(selectinload(Lead.customer), selectinload(Lead.service))
     )
     result = await db.execute(stmt)
     return result.scalar_one()
@@ -70,7 +70,7 @@ async def get_lead(
     stmt = (
         select(Lead)
         .where(Lead.id == lead_id, Lead.business_id == user.business_id)
-        .options(selectinload(Lead.customer))
+        .options(selectinload(Lead.customer), selectinload(Lead.service))
     )
     result = await db.execute(stmt)
     lead = result.scalar_one_or_none()
@@ -89,7 +89,7 @@ async def update_lead(
     stmt = (
         select(Lead)
         .where(Lead.id == lead_id, Lead.business_id == user.business_id)
-        .options(selectinload(Lead.customer))
+        .options(selectinload(Lead.customer), selectinload(Lead.service))
     )
     result = await db.execute(stmt)
     lead = result.scalar_one_or_none()
@@ -101,7 +101,7 @@ async def update_lead(
     stmt = (
         select(Lead)
         .where(Lead.id == lead_id)
-        .options(selectinload(Lead.customer))
+        .options(selectinload(Lead.customer), selectinload(Lead.service))
     )
     result = await db.execute(stmt)
     return result.scalar_one()
