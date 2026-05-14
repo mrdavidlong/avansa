@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { api, type Lead, type LeadStage, type ConversationWithMessages } from "@/lib/api";
+import { api, type Booking, type Lead, type LeadStage, type ConversationWithMessages } from "@/lib/api";
 import { TranscriptRefresh } from "./transcript-refresh";
 
 const stageBadgeClass: Record<string, string> = {
@@ -44,6 +44,20 @@ function formatTime(iso: string) {
   });
 }
 
+function formatBookingRange(start?: string, end?: string) {
+  if (!start || !end) return "";
+  const s = new Date(start);
+  const e = new Date(end);
+  const day = s.toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  const time = (d: Date) =>
+    d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return `${day} · ${time(s)}–${time(e)}`;
+}
+
 function getLeadServiceName(lead: Lead): string {
   const intake = lead.intake_json as { service_type?: string; service?: string } | undefined;
   return lead.service_name ?? intake?.service_type ?? intake?.service ?? "—";
@@ -66,13 +80,21 @@ export default async function LeadDetailPage({
 
   let lead;
   let conversation: ConversationWithMessages | null = null;
+  let bookings: Booking[] = [];
 
   try {
-    const [fetchedLead, conversations] = await Promise.all([
+    const [fetchedLead, conversations, fetchedBookings] = await Promise.all([
       api.getLead(id),
       api.listConversations(id),
+      api.listBookings(false).catch(() => [] as Booking[]),
     ]);
     lead = fetchedLead;
+    bookings = fetchedBookings
+      .filter((booking) => booking.lead_id === id)
+      .sort(
+        (a, b) =>
+          new Date(b.start_time).getTime() - new Date(a.start_time).getTime()
+      );
     if (conversations[0]) {
       conversation = await api.getConversation(conversations[0].id);
     }
@@ -96,6 +118,10 @@ export default async function LeadDetailPage({
   }
 
   const intakeEntries = Object.entries(lead.intake_json ?? {});
+  const primaryBooking = bookings[0];
+  const primaryBookingRange = primaryBooking
+    ? formatBookingRange(primaryBooking.start_time, primaryBooking.end_time)
+    : "";
   const isWaitingForPhoneTranscript =
     conversation?.channel === "phone" && conversation.messages.length === 0;
 
@@ -167,6 +193,22 @@ export default async function LeadDetailPage({
                 <div className="flex items-center justify-between py-2">
                   <dt className="text-slate-500">Service</dt>
                   <dd className="text-slate-700">{getLeadServiceName(lead)}</dd>
+                </div>
+                <div className="flex items-center justify-between py-2">
+                  <dt className="text-slate-500">Booking</dt>
+                  <dd className="text-right text-slate-700">
+                    {primaryBooking ? (
+                      <Link
+                        href={`/bookings#booking-${primaryBooking.id}`}
+                        className="font-mono text-xs underline underline-offset-2 hover:text-slate-900"
+                      >
+                        {primaryBooking.id.slice(0, 8)}
+                        {primaryBookingRange ? ` · ${primaryBookingRange}` : ""}
+                      </Link>
+                    ) : (
+                      "—"
+                    )}
+                  </dd>
                 </div>
                 <div className="flex items-center justify-between py-2">
                   <dt className="text-slate-500">Source</dt>

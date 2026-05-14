@@ -3,17 +3,175 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.context import current_business_id, current_conversation_id, db_session
-from app.agents.tools.booking_tools import create_booking
-from app.models import Booking, Business, Conversation, Lead, Provider, ServiceCatalogItem
+from app.agents.tools.booking_tools import create_booking, get_availability
+from app.models import (
+    Booking,
+    Business,
+    Conversation,
+    Lead,
+    Provider,
+    ProviderAvailability,
+    ServiceCatalogItem,
+)
 
 pytestmark = pytest.mark.asyncio
+
+
+async def test_get_availability_lists_unavailable_weekend_day(
+    db: AsyncSession,
+) -> None:
+    business_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="Furnace Repair",
+            duration_min=90,
+        )
+    )
+    db.add(
+        Provider(
+            id=provider_id,
+            business_id=business_id,
+            name="Mike Patterson",
+            skills_json=[],
+        )
+    )
+    db.add(
+        ProviderAvailability(
+            provider_id=provider_id,
+            weekday=5,
+            start_time=time(9, 0),
+            end_time=time(13, 0),
+        )
+    )
+    await db.flush()
+
+    today = date.today()
+    days_to_sat = (5 - today.weekday()) % 7 or 7
+    sunday = today + timedelta(days=days_to_sat + 1)
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": "Furnace Repair",
+                "date_preference": "this weekend",
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    assert "Only the slots listed below are currently bookable" in result
+    assert "Saturday" in result
+    assert f"No slots are available on {sunday.strftime('%A %B %-d')}" in result
+    assert "Sunday" not in "\n".join(
+        line for line in result.splitlines() if line.strip().startswith(("1.", "2.", "3.", "4.", "5.", "6."))
+    )
+
+
+async def test_get_availability_hides_duplicate_provider_times(
+    db: AsyncSession,
+) -> None:
+    business_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    provider_a_id = uuid.uuid4()
+    provider_b_id = uuid.uuid4()
+    target_day = date.today() + timedelta(days=7)
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="Furnace Repair",
+            duration_min=90,
+        )
+    )
+    db.add_all(
+        [
+            Provider(
+                id=provider_a_id,
+                business_id=business_id,
+                name="Carlos Reyes",
+                skills_json=[],
+            ),
+            Provider(
+                id=provider_b_id,
+                business_id=business_id,
+                name="Mike Patterson",
+                skills_json=[],
+            ),
+        ]
+    )
+    db.add_all(
+        [
+            ProviderAvailability(
+                provider_id=provider_a_id,
+                weekday=target_day.weekday(),
+                start_time=time(8, 0),
+                end_time=time(10, 0),
+            ),
+            ProviderAvailability(
+                provider_id=provider_b_id,
+                weekday=target_day.weekday(),
+                start_time=time(8, 0),
+                end_time=time(10, 0),
+            ),
+        ]
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": "Furnace Repair",
+                "date_preference": target_day.isoformat(),
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    slot_lines = [
+        line
+        for line in result.splitlines()
+        if line.strip().startswith(("1.", "2."))
+    ]
+    assert len(slot_lines) == 2
+    assert sum("8:00 AM" in line for line in slot_lines) == 1
+    assert sum("8:30 AM" in line for line in slot_lines) == 1
 
 
 async def test_create_booking_uses_conversation_lead_when_argument_is_stale(
@@ -49,6 +207,14 @@ async def test_create_booking_uses_conversation_lead_when_argument_is_stale(
             business_id=business_id,
             name="Mike Patterson",
             skills_json=[],
+        )
+    )
+    db.add(
+        ProviderAvailability(
+            provider_id=provider_id,
+            weekday=3,
+            start_time=time(8, 0),
+            end_time=time(17, 0),
         )
     )
     db.add(
@@ -88,7 +254,7 @@ async def test_create_booking_uses_conversation_lead_when_argument_is_stale(
                 "lead_id": str(stale_lead_id),
                 "provider_id": str(provider_id),
                 "service_type": "Furnace Repair",
-                "start_time": datetime(2026, 5, 14, 20, 0, tzinfo=timezone.utc).isoformat(),
+                "start_time": datetime(2026, 5, 21, 20, 0, tzinfo=timezone.utc).isoformat(),
             }
         )
     finally:
@@ -107,3 +273,89 @@ async def test_create_booking_uses_conversation_lead_when_argument_is_stale(
     assert stale_lead is not None
     assert current_lead.stage == "booked"
     assert stale_lead.stage == "new"
+
+
+async def test_create_booking_rejects_time_outside_provider_availability(
+    db: AsyncSession,
+) -> None:
+    business_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    lead_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="Furnace Repair",
+            duration_min=90,
+        )
+    )
+    db.add(
+        Provider(
+            id=provider_id,
+            business_id=business_id,
+            name="Mike Patterson",
+            skills_json=[],
+        )
+    )
+    # Monday only. Sunday should not be bookable.
+    db.add(
+        ProviderAvailability(
+            provider_id=provider_id,
+            weekday=0,
+            start_time=time(8, 0),
+            end_time=time(17, 0),
+        )
+    )
+    db.add(
+        Lead(
+            id=lead_id,
+            business_id=business_id,
+            stage="new",
+            service_id=service_id,
+        )
+    )
+    db.add(
+        Conversation(
+            id=conversation_id,
+            business_id=business_id,
+            lead_id=lead_id,
+            channel="phone",
+            status="open",
+            external_thread_id="call_test",
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation_id))
+    try:
+        result = await create_booking.ainvoke(
+            {
+                "lead_id": str(lead_id),
+                "provider_id": str(provider_id),
+                "service_type": "Furnace Repair",
+                # Sunday May 17, 2026 at 10:00 AM PDT.
+                "start_time": datetime(2026, 5, 17, 17, 0, tzinfo=timezone.utc).isoformat(),
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    assert "not currently available" in result
+    bookings = (await db.execute(select(Booking))).scalars().all()
+    assert bookings == []

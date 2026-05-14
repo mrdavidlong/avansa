@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { api, type Lead } from "@/lib/api";
+import { api, type Booking, type Lead } from "@/lib/api";
 
 function formatDate(iso: string | undefined) {
   if (!iso) return "—";
@@ -38,6 +38,21 @@ function getLeadServiceName(lead: Partial<Lead>): string {
   return lead.service_name ?? intake?.service_type ?? intake?.service ?? "—";
 }
 
+function buildBookingsByLead(bookings: Partial<Booking>[]) {
+  return [...bookings]
+    .sort((a, b) => {
+      const aTime = a.start_time ? new Date(a.start_time).getTime() : 0;
+      const bTime = b.start_time ? new Date(b.start_time).getTime() : 0;
+      return bTime - aTime;
+    })
+    .reduce((byLead, booking) => {
+      if (booking.lead_id && !byLead.has(booking.lead_id)) {
+        byLead.set(booking.lead_id, booking);
+      }
+      return byLead;
+    }, new Map<string, Partial<Booking>>());
+}
+
 // Demo data shown when the API isn't reachable yet (i.e. local dev without
 // the backend running).
 const demoLeads: Partial<Lead>[] = [
@@ -64,17 +79,25 @@ const demoLeads: Partial<Lead>[] = [
   },
 ];
 
-async function getLeads(): Promise<{ leads: Partial<Lead>[]; live: boolean }> {
+async function getLeads(): Promise<{
+  leads: Partial<Lead>[];
+  bookings: Partial<Booking>[];
+  live: boolean;
+}> {
   try {
-    const leads = await api.listLeads();
-    return { leads, live: true };
+    const [leads, bookings] = await Promise.all([
+      api.listLeads(),
+      api.listBookings(false),
+    ]);
+    return { leads, bookings, live: true };
   } catch {
-    return { leads: demoLeads, live: false };
+    return { leads: demoLeads, bookings: [], live: false };
   }
 }
 
 export default async function LeadsPage() {
-  const { leads, live } = await getLeads();
+  const { leads, bookings, live } = await getLeads();
+  const bookingsByLead = buildBookingsByLead(bookings);
 
   return (
     <div>
@@ -105,54 +128,71 @@ export default async function LeadsPage() {
                 <th className="px-5 py-3 font-medium">Stage</th>
                 <th className="px-5 py-3 font-medium">Source</th>
                 <th className="px-5 py-3 font-medium">Service</th>
+                <th className="px-5 py-3 font-medium">Booking</th>
                 <th className="px-5 py-3 font-medium">Created</th>
                 <th className="px-5 py-3 font-medium"></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {leads.map((lead) => (
-                <tr key={lead.id} className="hover:bg-slate-50">
-                  <td className="px-5 py-3">
-                    <div className="font-medium text-slate-800">
-                      {lead.customer?.name ?? "—"}
-                    </div>
-                    {lead.customer?.phone && (
-                      <div className="text-xs text-slate-400 mt-0.5">
-                        {lead.customer.phone}
+              {leads.map((lead) => {
+                const booking = lead.id ? bookingsByLead.get(lead.id) : undefined;
+
+                return (
+                  <tr key={lead.id} className="hover:bg-slate-50">
+                    <td className="px-5 py-3">
+                      <div className="font-medium text-slate-800">
+                        {lead.customer?.name ?? "—"}
                       </div>
-                    )}
-                  </td>
-                  <td className="px-5 py-3 text-slate-600 text-sm">
-                    {lead.customer?.address ?? "—"}
-                  </td>
-                  <td className="px-5 py-3">
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                        stageBadgeClass[lead.stage ?? "new"] ?? ""
-                      }`}
-                    >
-                      {lead.stage}
-                    </span>
-                  </td>
-                  <td className="px-5 py-3 text-slate-600">
-                    {formatSource(lead.source)}
-                  </td>
-                  <td className="px-5 py-3 text-slate-700">
-                    {getLeadServiceName(lead)}
-                  </td>
-                  <td className="px-5 py-3 text-xs text-slate-500">
-                    {formatDate(lead.created_at)}
-                  </td>
-                  <td className="px-5 py-3">
-                    <Link
-                      href={`/leads/${lead.id}`}
-                      className="text-xs text-slate-400 hover:text-slate-700 hover:underline"
-                    >
-                      View →
-                    </Link>
-                  </td>
-                </tr>
-              ))}
+                      {lead.customer?.phone && (
+                        <div className="text-xs text-slate-400 mt-0.5">
+                          {lead.customer.phone}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-5 py-3 text-slate-600 text-sm">
+                      {lead.customer?.address ?? "—"}
+                    </td>
+                    <td className="px-5 py-3">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                          stageBadgeClass[lead.stage ?? "new"] ?? ""
+                        }`}
+                      >
+                        {lead.stage}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3 text-slate-600">
+                      {formatSource(lead.source)}
+                    </td>
+                    <td className="px-5 py-3 text-slate-700">
+                      {getLeadServiceName(lead)}
+                    </td>
+                    <td className="px-5 py-3 font-mono text-xs text-slate-500">
+                      {booking?.id && live ? (
+                        <Link
+                          href={`/bookings#booking-${booking.id}`}
+                          className="underline underline-offset-2 hover:text-slate-800"
+                        >
+                          {booking.id.slice(0, 8)}
+                        </Link>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td className="px-5 py-3 text-xs text-slate-500">
+                      {formatDate(lead.created_at)}
+                    </td>
+                    <td className="px-5 py-3">
+                      <Link
+                        href={`/leads/${lead.id}`}
+                        className="text-xs text-slate-400 hover:text-slate-700 hover:underline"
+                      >
+                        View →
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </CardContent>

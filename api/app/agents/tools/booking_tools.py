@@ -11,6 +11,20 @@ from app.agents.tools.tool_logger import write_tool_log
 from app.models import Business, Conversation, ServiceCatalogItem
 
 log = structlog.get_logger()
+MAX_AVAILABILITY_SLOTS = 6
+
+
+def _dedupe_slots_by_time(slots):
+    """Keep one provider option per customer-visible time window."""
+    deduped = []
+    seen = set()
+    for slot in slots:
+        key = (slot.start, slot.end)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(slot)
+    return deduped
 
 
 def _parse_date_preference(preference: str) -> tuple["date", "date"]:
@@ -80,7 +94,10 @@ async def get_availability(
         date_preference: When the customer wants the appointment. Examples:
             "tomorrow", "this week", "next week", "2026-05-15".
     """
+    from datetime import timedelta
     from uuid import UUID
+
+    import pytz
 
     db = db_session.get()
     business_id = current_business_id.get()
@@ -102,6 +119,10 @@ async def get_availability(
             return f"No service matching '{service_type}' found in the catalog. Ask the customer to clarify."
 
         date_start, date_end = _parse_date_preference(date_preference)
+        requested_dates = [
+            date_start + timedelta(days=offset)
+            for offset in range((date_end - date_start).days + 1)
+        ]
 
         log.info(
             "get_availability.date_resolved",
@@ -115,7 +136,7 @@ async def get_availability(
         from app.agents.adapters.base import AvailabilityRequest
 
         adapter = NativeCalendarAdapter(db)
-        slots = await adapter.get_availability(
+        raw_slots = await adapter.get_availability(
             AvailabilityRequest(
                 business_id=business_id,
                 service_id=str(service.id),
@@ -123,26 +144,59 @@ async def get_availability(
                 date_range_end=date_end,
             )
         )
+        raw_slots = sorted(raw_slots, key=lambda slot: (slot.start, slot.provider_name))
+        slots = _dedupe_slots_by_time(raw_slots)
+
+        business = await db.get(Business, biz_uuid)
+        local_tz = pytz.timezone(business.timezone if business else "America/Los_Angeles")
 
         await write_tool_log(
             db=db,
             business_id=business_id,
             tool_name="get_availability",
             input_data=inputs,
-            output_data={"slots_found": len(slots)},
+            output_data={
+                "slots_found": len(slots),
+                "provider_options_found": len(raw_slots),
+                "duplicate_provider_options_hidden": len(raw_slots) - len(slots),
+                "slots_returned": min(len(slots), MAX_AVAILABILITY_SLOTS),
+                "slot_labels": [
+                    {
+                        "label": slot.label(),
+                        "provider": slot.provider_name,
+                        "provider_id": slot.provider_id,
+                        "start_time": slot.start.isoformat(),
+                    }
+                    for slot in slots[:MAX_AVAILABILITY_SLOTS]
+                ],
+            },
         )
 
         if not slots:
             return f"No open slots found for {service.name} {date_preference}. Try a different time range or let the customer know you'll call back to schedule."
 
+        slots_by_date = {slot.start.astimezone(local_tz).date() for slot in slots}
+        no_slot_dates = [day for day in requested_dates if day not in slots_by_date]
+        visible_slots = slots[:MAX_AVAILABILITY_SLOTS]
+
         # Include provider_id and ISO start_time so the agent can pass them
         # directly to create_booking without having to guess or invent values.
-        lines = [f"Available slots for {service.name}:"]
-        for i, slot in enumerate(slots, 1):
+        lines = [
+            f"Available slots for {service.name}:",
+            "Only the slots listed below are currently bookable. Do not offer or book any date/time not listed here.",
+        ]
+        for day in no_slot_dates:
+            lines.append(f"No slots are available on {day.strftime('%A %B %-d')}.")
+        for i, slot in enumerate(visible_slots, 1):
             lines.append(
                 f"  {i}. {slot.label()} with {slot.provider_name}"
                 f" | provider_id={slot.provider_id}"
                 f" | start_time={slot.start.isoformat()}"
+            )
+        if len(slots) > len(visible_slots):
+            lines.append(
+                f"{len(slots) - len(visible_slots)} additional slots exist. "
+                "Offer the listed slots first; call get_availability again if the customer asks for more options."
             )
         return "\n".join(lines)
 
@@ -292,9 +346,40 @@ async def create_booking(
         customer_id = str(lead.customer_id) if lead and lead.customer_id else None
 
         from app.agents.adapters.native import NativeCalendarAdapter
-        from app.agents.adapters.base import BookingPayload
+        from app.agents.adapters.base import AvailabilityRequest, BookingPayload
 
         adapter = NativeCalendarAdapter(db)
+        local_start = start_dt.astimezone(local_tz)
+        valid_slots = await adapter.get_availability(
+            AvailabilityRequest(
+                business_id=business_id,
+                service_id=str(service.id),
+                date_range_start=local_start.date(),
+                date_range_end=local_start.date(),
+            )
+        )
+        selected_start_utc = start_dt.astimezone(pytz.UTC)
+        slot_is_available = any(
+            slot.provider_id == provider_id and slot.start.astimezone(pytz.UTC) == selected_start_utc
+            for slot in valid_slots
+        )
+        if not slot_is_available:
+            log.warning(
+                "create_booking.slot_not_available",
+                business_id=business_id,
+                lead_id=lead_id,
+                provider_id=provider_id,
+                service_id=str(service.id),
+                service_name=service.name,
+                requested_start_utc=selected_start_utc.isoformat(),
+                requested_start_local=local_start.strftime("%a %b %-d %-I:%M %p %Z"),
+                available_slot_count=len(valid_slots),
+            )
+            return (
+                "Unable to create booking: that selected time is not currently available. "
+                "Please call get_availability again and offer one of the returned slots."
+            )
+
         result = await adapter.create_booking(
             BookingPayload(
                 business_id=business_id,
@@ -344,10 +429,6 @@ async def create_booking(
         # Format confirmation in business local time so the agent quotes the
         # correct day name and hour to the customer.
         import pytz
-        business = await db.get(Business, biz_uuid)
-        biz_tz = pytz.timezone(business.timezone if business else "America/Los_Angeles")
-        local_start = start_dt.astimezone(biz_tz)
-
         log.info("agent.create_booking", booking_id=result.booking_id)
         return (
             f"Booking confirmed (ID: {result.booking_id}). "

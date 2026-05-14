@@ -64,7 +64,7 @@ export function SettingsTabs({
         <TabsTrigger value="services">Services &amp; Pricing</TabsTrigger>
         <TabsTrigger value="availability">Availability</TabsTrigger>
         <TabsTrigger value="profile">Business Profile</TabsTrigger>
-        <TabsTrigger value="voice">Voice Agent</TabsTrigger>
+        <TabsTrigger value="concierge">Concierge Agent</TabsTrigger>
       </TabsList>
       <TabsContent value="services">
         <ServicesTab
@@ -89,7 +89,7 @@ export function SettingsTabs({
           onBusinessChange={setBusiness}
         />
       </TabsContent>
-      <TabsContent value="voice">
+      <TabsContent value="concierge">
         <VoiceAgentTab
           initialBusiness={business}
           initialAgent={agent}
@@ -906,11 +906,11 @@ function VoiceAgentTab({
 
   return (
     <div className="space-y-4">
-      {/* Voice Calls section */}
+      {/* Voice Calls section — voice-only */}
       <Card>
         <CardHeader>
           <h2 className="text-base font-semibold text-slate-900">Voice Calls</h2>
-          <p className="text-xs text-slate-500">Controls your AI phone receptionist.</p>
+          <p className="text-xs text-slate-500">Voice calls only.</p>
         </CardHeader>
         <CardContent>
           <div className="flex flex-col gap-5">
@@ -1010,7 +1010,7 @@ function VoiceAgentTab({
         </CardContent>
       </Card>
 
-      {/* AI Settings section — shared between voice and chat */}
+      {/* AI Personality section — shared between voice and chat */}
       <Card>
         <CardHeader>
           <h2 className="text-base font-semibold text-slate-900">AI Personality</h2>

@@ -103,8 +103,13 @@ class AgentConfigService:
                 lines.append(f"{period.title()}: {times}")
         return "\n".join(lines) if lines else "Contact us for hours."
 
-    async def render_system_prompt(self, business_id: str, db: AsyncSession) -> str:
+    async def render_system_prompt(
+        self, business_id: str, db: AsyncSession, for_vapi: bool = False
+    ) -> str:
         """Render the Jinja2 concierge template into a system prompt string."""
+        import pytz
+        from datetime import datetime
+
         business, agent, services = await self._load_config(business_id, db)
 
         tone = agent.tone if agent else "friendly_concise"
@@ -115,6 +120,16 @@ class AgentConfigService:
         hours_text = self._hours_text(business.settings_json)
         agent_instructions = agent.instructions if agent else None
 
+        biz_tz = pytz.timezone(business.timezone or "America/Los_Angeles")
+        now_local = datetime.now(biz_tz)
+        # Omit the date for VAPI — it's baked at deploy time and would go stale.
+        # Chat renders this fresh per conversation so always gets the correct date.
+        today = (
+            None
+            if for_vapi
+            else f"{now_local.strftime('%A, %B')} {now_local.day}, {now_local.year}"
+        )
+
         template = _jinja_env.get_template("concierge.j2")
         return template.render(
             business=business,
@@ -124,6 +139,7 @@ class AgentConfigService:
             services=services,
             hours_text=hours_text,
             agent_instructions=agent_instructions,
+            today=today,
         )
 
     async def render_vapi_assistant(self, business_id: str, db: AsyncSession) -> dict[str, Any]:
@@ -132,7 +148,7 @@ class AgentConfigService:
 
         voice_agent_enabled = agent.voice_agent_enabled if agent else True
         system_prompt = (
-            await self.render_system_prompt(business_id, db)
+            await self.render_system_prompt(business_id, db, for_vapi=True)
             if voice_agent_enabled
             else (
                 "The AI receptionist is paused for this business. Tell callers "
@@ -190,7 +206,11 @@ class AgentConfigService:
                             "service_type": {"type": "string"},
                             "date_preference": {
                                 "type": "string",
-                                "description": "e.g. 'tomorrow', 'this week', '2026-05-15'",
+                                "description": (
+                                    "Pass the customer's exact phrasing — e.g. 'next Friday', 'tomorrow', "
+                                    "'this week'. Do NOT resolve or compute the date yourself; the booking "
+                                    "system always knows the current date."
+                                ),
                             },
                         },
                         "required": ["service_type", "date_preference"],

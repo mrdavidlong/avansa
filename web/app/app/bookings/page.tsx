@@ -100,9 +100,22 @@ export default async function BookingsPage() {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {bookings.map((b) => (
-                <tr key={b.id} className="hover:bg-slate-50">
+                <tr
+                  key={b.id}
+                  id={b.id ? `booking-${b.id}` : undefined}
+                  className="scroll-mt-24 hover:bg-slate-50 target:bg-blue-50"
+                >
                   <td className="px-5 py-3 font-mono text-xs text-slate-500">
-                    {String(b.id).slice(0, 8)}
+                    {b.id && live ? (
+                      <Link
+                        href={`/bookings#booking-${b.id}`}
+                        className="underline underline-offset-2 hover:text-slate-800"
+                      >
+                        {String(b.id).slice(0, 8)}
+                      </Link>
+                    ) : (
+                      String(b.id).slice(0, 8)
+                    )}
                   </td>
                   <td className="px-5 py-3 text-slate-700">
                     <div className="font-medium text-slate-800">

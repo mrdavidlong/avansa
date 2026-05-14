@@ -10,13 +10,15 @@ import structlog
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langgraph.prebuilt import create_react_agent
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.agents.config import AgentConfigService
 from app.agents.context import current_business_id, current_conversation_id, current_source, db_session
 from app.agents.tools import ALL_TOOLS
 from app.core.config import settings
-from app.models import Message
+from app.models import Booking, Business, Conversation, Message
 
 log = structlog.get_logger()
 
@@ -71,6 +73,57 @@ def _extract_text(content: str | list) -> str:
     return " ".join(parts).strip() or str(content)
 
 
+async def _build_conversation_state_prompt(
+    *,
+    business_id: str,
+    conversation_id: str,
+    db: AsyncSession,
+) -> str | None:
+    """Return durable DB state the model should not reinterpret from chat text."""
+    from uuid import UUID
+    from zoneinfo import ZoneInfo
+
+    try:
+        business_uuid = UUID(business_id)
+        conversation_uuid = UUID(conversation_id)
+    except ValueError:
+        return None
+
+    conversation = await db.get(Conversation, conversation_uuid)
+    if conversation is None or conversation.lead_id is None:
+        return None
+
+    stmt = (
+        select(Booking)
+        .where(
+            Booking.business_id == business_uuid,
+            Booking.lead_id == conversation.lead_id,
+            Booking.status.in_(["scheduled", "rescheduled"]),
+        )
+        .options(selectinload(Booking.service), selectinload(Booking.provider))
+        .order_by(Booking.start_time.desc())
+        .limit(1)
+    )
+    booking = (await db.execute(stmt)).scalar_one_or_none()
+    if booking is None:
+        return None
+
+    business = await db.get(Business, business_uuid)
+    tz_name = business.timezone if business else "America/Los_Angeles"
+    local_start = booking.start_time.astimezone(ZoneInfo(tz_name))
+    service_name = booking.service.name if booking.service else "the requested service"
+    provider_name = booking.provider.name if booking.provider else "the assigned provider"
+
+    return (
+        "# Current conversation state\n"
+        f"- This conversation already has a confirmed booking: booking_id={booking.id}.\n"
+        f"- Appointment: {service_name} on {local_start.strftime('%A %B %-d at %-I:%M %p')} "
+        f"with {provider_name}.\n"
+        "- If the customer says okay/thanks after this, acknowledge briefly. "
+        "Do not say there was a booking issue unless a new tool call actually fails."
+    )
+
+
 async def run_chat_turn(
     *,
     business_id: str,
@@ -96,6 +149,14 @@ async def run_chat_turn(
             "You are a helpful AI receptionist. Greet customers, understand their "
             "service needs, and help them schedule an appointment."
         )
+
+    state_prompt = await _build_conversation_state_prompt(
+        business_id=business_id,
+        conversation_id=conversation_id,
+        db=db,
+    )
+    if state_prompt:
+        system_prompt = f"{system_prompt}\n\n{state_prompt}"
 
     # Set context variables so tools can access the DB session and IDs.
     token_db = db_session.set(db)

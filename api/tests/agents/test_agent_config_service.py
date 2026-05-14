@@ -141,7 +141,8 @@ async def test_render_vapi_assistant_contains_prompt(db: AsyncSession, seeded: B
     assert "Glow Med Spa" in system_content
     assert "HydraFacial" in system_content
     assert "Today's date:" not in system_content
-    assert "call get_availability" in system_content
+    assert "Today is" not in system_content  # date must be omitted from VAPI prompt
+    assert "get_availability" in system_content
 
 
 @pytest.mark.asyncio

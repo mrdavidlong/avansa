@@ -67,7 +67,7 @@ async def test_vapi_assistant_uses_openai_provider():
 
     svc._load_config = fake_load_config  # type: ignore[method-assign]
 
-    async def fake_render_system_prompt(business_id, db):
+    async def fake_render_system_prompt(business_id, db, for_vapi=False):
         return "You are a test receptionist."
 
     svc.render_system_prompt = fake_render_system_prompt  # type: ignore[method-assign]
@@ -104,7 +104,7 @@ async def test_vapi_assistant_uses_anthropic_provider():
 
     svc._load_config = fake_load_config  # type: ignore[method-assign]
 
-    async def fake_render_system_prompt(business_id, db):
+    async def fake_render_system_prompt(business_id, db, for_vapi=False):
         return "You are a test receptionist."
 
     svc.render_system_prompt = fake_render_system_prompt  # type: ignore[method-assign]
