@@ -109,6 +109,17 @@ async def test_render_vapi_assistant_valid_shape(db: AsyncSession, seeded: Busin
 
 
 @pytest.mark.asyncio
+async def test_render_vapi_assistant_does_not_include_copyable_lead_id_example(
+    db: AsyncSession, seeded: Business
+) -> None:
+    vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
+    tools_json = json.dumps(vapi_json["model"]["tools"])
+
+    assert "4448d3f4-ce8d-439d-aca3-4283f2f7b4c9" not in tools_json
+    assert "do not invent or copy example IDs" in tools_json
+
+
+@pytest.mark.asyncio
 async def test_render_vapi_assistant_contains_prompt(db: AsyncSession, seeded: Business) -> None:
     """The Vapi system prompt should contain business name and service names."""
     vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)

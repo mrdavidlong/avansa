@@ -204,30 +204,39 @@ async def create_booking(
         if m:
             provider_id = m.group()
 
-        if not _re.fullmatch(_UUID_RE, lead_id, _re.I):
-            conversation_id = current_conversation_id.get(None)
-            fallback_lead_id = None
-            if conversation_id:
-                try:
-                    conv = await db.get(Conversation, UUID(conversation_id))
-                    fallback_lead_id = str(conv.lead_id) if conv and conv.lead_id else None
-                except ValueError:
-                    fallback_lead_id = None
+        conversation_id = current_conversation_id.get(None)
+        conversation_lead_id = None
+        if conversation_id:
+            try:
+                conv = await db.get(Conversation, UUID(conversation_id))
+                conversation_lead_id = str(conv.lead_id) if conv and conv.lead_id else None
+            except ValueError:
+                conversation_lead_id = None
 
-            if fallback_lead_id:
+        if not _re.fullmatch(_UUID_RE, lead_id, _re.I):
+            if conversation_lead_id:
                 log.info(
                     "create_booking.lead_id_fallback",
                     raw_lead_id=raw_lead_id,
-                    fallback_lead_id=fallback_lead_id,
+                    fallback_lead_id=conversation_lead_id,
                     conversation_id=conversation_id,
                 )
-                lead_id = fallback_lead_id
+                lead_id = conversation_lead_id
             else:
                 return (
                     "Unable to create booking: lead_id must be the UUID returned by "
                     "create_lead. Call create_lead first, then pass its lead_id to "
                     "create_booking."
                 )
+        elif conversation_lead_id and conversation_lead_id != lead_id:
+            log.info(
+                "create_booking.lead_id_mismatch_fallback",
+                raw_lead_id=raw_lead_id,
+                provided_lead_id=lead_id,
+                fallback_lead_id=conversation_lead_id,
+                conversation_id=conversation_id,
+            )
+            lead_id = conversation_lead_id
 
         if not _re.fullmatch(_UUID_RE, provider_id, _re.I):
             return (

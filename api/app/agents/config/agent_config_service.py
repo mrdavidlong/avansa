@@ -191,9 +191,9 @@ class AgentConfigService:
                             "lead_id": {
                                 "type": "string",
                                 "description": (
-                                    "The UUID returned by create_lead. Do not use the "
-                                    "customer name. Example: "
-                                    "4448d3f4-ce8d-439d-aca3-4283f2f7b4c9"
+                                    "The lead_id returned by create_lead_result for "
+                                    "this same call. Do not use the customer name, "
+                                    "and do not invent or copy example IDs."
                                 ),
                             },
                             "provider_id": {
