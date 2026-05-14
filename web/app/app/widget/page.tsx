@@ -22,6 +22,7 @@ function ChatWidget() {
   const [loading, setLoading] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const greetingSent = useRef(false);
 
   // Make the iframe body transparent so only the widget UI is visible
@@ -42,6 +43,12 @@ function ChatWidget() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+
+  useEffect(() => {
+    if (open) {
+      inputRef.current?.focus();
+    }
+  }, [open]);
 
   async function sendMessage(text: string, isGreeting = false) {
     if (!businessId) return;
@@ -83,6 +90,9 @@ function ChatWidget() {
       ]);
     } finally {
       setLoading(false);
+      if (!isGreeting) {
+        requestAnimationFrame(() => inputRef.current?.focus());
+      }
     }
   }
 
@@ -91,6 +101,7 @@ function ChatWidget() {
     const trimmed = input.trim();
     if (!trimmed || loading) return;
     void sendMessage(trimmed);
+    requestAnimationFrame(() => inputRef.current?.focus());
   }
 
   return (
@@ -277,10 +288,10 @@ function ChatWidget() {
             }}
           >
             <input
+              ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Type a message…"
-              disabled={loading}
               style={{
                 flex: 1,
                 border: "1px solid #e7edf4",

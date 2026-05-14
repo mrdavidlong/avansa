@@ -8,12 +8,15 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 
 import pytz
+import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Booking, Business, Provider, ProviderAvailability, ServiceCatalogItem
 
 from .base import AvailabilityRequest, BookingAdapter, BookingPayload, BookingResult, Slot
+
+log = structlog.get_logger()
 
 
 class NativeCalendarAdapter(BookingAdapter):
@@ -37,6 +40,7 @@ class NativeCalendarAdapter(BookingAdapter):
         from uuid import UUID as _UUID
         service = await db.get(ServiceCatalogItem, _UUID(request.service_id))
         if service is None:
+            log.warning("availability.service_not_found", service_id=request.service_id)
             return []
         duration = timedelta(minutes=service.duration_min)
 
@@ -44,12 +48,23 @@ class NativeCalendarAdapter(BookingAdapter):
         business = await db.get(Business, _UUID(request.business_id))
         tz = pytz.timezone(business.timezone if business else "America/Los_Angeles")
 
+        log.info(
+            "availability.request",
+            business_id=request.business_id,
+            service=service.name,
+            duration_min=service.duration_min,
+            date_range_start=str(request.date_range_start),
+            date_range_end=str(request.date_range_end),
+            business_tz=tz.zone,
+        )
+
         # Load providers for this business.
         providers_result = await db.execute(
             select(Provider).where(Provider.business_id == _UUID(request.business_id))
         )
         providers = providers_result.scalars().all()
         if not providers:
+            log.warning("availability.no_providers", business_id=request.business_id)
             return []
 
         # Load all availability rows for these providers in one query.
@@ -64,16 +79,24 @@ class NativeCalendarAdapter(BookingAdapter):
             key = (row.provider_id, row.weekday)
             avail_map.setdefault(key, []).append(row)
 
+        log.info(
+            "availability.providers_loaded",
+            providers=[p.name for p in providers],
+            availability_rules=len(availability_rows),
+        )
+
         # Load existing bookings in the date range (to subtract).
         range_start = datetime.combine(request.date_range_start, datetime.min.time()).replace(tzinfo=timezone.utc)
         range_end = datetime.combine(request.date_range_end, datetime.max.time()).replace(tzinfo=timezone.utc)
         bookings_result = await db.execute(
-            select(Booking).where(
+            select(Booking)
+            .where(
                 Booking.provider_id.in_(provider_ids),
                 Booking.start_time >= range_start,
                 Booking.start_time <= range_end,
                 Booking.status.in_(["scheduled", "rescheduled"]),
             )
+            .order_by(Booking.start_time.asc())
         )
         existing_bookings = bookings_result.scalars().all()
         # Group by provider_id for fast lookup.
@@ -86,8 +109,30 @@ class NativeCalendarAdapter(BookingAdapter):
             pid = str(b.provider_id)
             booked_windows.setdefault(pid, []).append((_utc(b.start_time), _utc(b.end_time)))
 
+        if existing_bookings:
+            log.info(
+                "availability.existing_bookings",
+                count=len(existing_bookings),
+                bookings=[
+                    {
+                        "id": str(b.id),
+                        "provider_id": str(b.provider_id),
+                        "start_utc": _utc(b.start_time).isoformat(),
+                        "end_utc": _utc(b.end_time).isoformat(),
+                        "start_local": _utc(b.start_time).astimezone(tz).strftime("%a %b %-d %-I:%M %p %Z"),
+                        "end_local": _utc(b.end_time).astimezone(tz).strftime("%a %b %-d %-I:%M %p %Z"),
+                        "status": b.status,
+                    }
+                    for b in existing_bookings
+                ],
+            )
+        else:
+            log.info("availability.existing_bookings", count=0)
+
         slots: list[Slot] = []
-        provider_map = {p.id: p for p in providers}
+        skipped_overlap: int = 0
+        skipped_past: int = 0
+        now_utc = datetime.now(timezone.utc)
 
         current_day = request.date_range_start
         while current_day <= request.date_range_end and len(slots) < 6:
@@ -95,6 +140,13 @@ class NativeCalendarAdapter(BookingAdapter):
 
             for provider in providers:
                 windows = avail_map.get((provider.id, weekday), [])
+                if not windows:
+                    log.debug(
+                        "availability.no_window",
+                        date=str(current_day),
+                        weekday=current_day.strftime("%A"),
+                        provider=provider.name,
+                    )
                 for window in windows:
                     # Generate candidate slot start times every 30 min.
                     slot_start_local = datetime.combine(current_day, window.start_time)
@@ -107,6 +159,19 @@ class NativeCalendarAdapter(BookingAdapter):
                         slot_start_utc = tz.localize(slot_start_local).astimezone(timezone.utc)
                         slot_end_utc = tz.localize(slot_end_local).astimezone(timezone.utc)
 
+                        if slot_start_utc <= now_utc:
+                            skipped_past += 1
+                            log.debug(
+                                "availability.slot_past",
+                                provider=provider.name,
+                                start_utc=slot_start_utc.isoformat(),
+                                start_local=slot_start_local.strftime("%a %b %-d %-I:%M %p"),
+                                now_utc=now_utc.isoformat(),
+                                now_local=now_utc.astimezone(tz).strftime("%a %b %-d %-I:%M %p %Z"),
+                            )
+                            slot_start_local += timedelta(minutes=30)
+                            continue
+
                         # Check overlap with existing bookings.
                         pid_str = str(provider.id)
                         overlap = any(
@@ -114,7 +179,15 @@ class NativeCalendarAdapter(BookingAdapter):
                             for b_start, b_end in booked_windows.get(pid_str, [])
                         )
 
-                        if not overlap:
+                        if overlap:
+                            skipped_overlap += 1
+                            log.debug(
+                                "availability.slot_blocked",
+                                provider=provider.name,
+                                start_utc=slot_start_utc.isoformat(),
+                                start_local=slot_start_local.strftime("%a %b %-d %-I:%M %p"),
+                            )
+                        else:
                             slots.append(
                                 Slot(
                                     provider_id=str(provider.id),
@@ -137,6 +210,22 @@ class NativeCalendarAdapter(BookingAdapter):
                     break
 
             current_day += timedelta(days=1)
+
+        log.info(
+            "availability.result",
+            slots_found=len(slots),
+            slots_skipped_overlap=skipped_overlap,
+            slots_skipped_past=skipped_past,
+            slots=[
+                {
+                    "label": s.label(),
+                    "start_utc": s.start.isoformat(),
+                    "end_utc": s.end.isoformat(),
+                    "provider": s.provider_name,
+                }
+                for s in slots
+            ],
+        )
 
         return slots
 

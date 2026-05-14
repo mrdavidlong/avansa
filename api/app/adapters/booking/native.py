@@ -96,6 +96,7 @@ class NativeCalendarAdapter(BookingAdapter):
         buffer = timedelta(minutes=TRAVEL_BUFFER_MIN)
         date_from = _ensure_aware(request.date_from)
         date_to = _ensure_aware(request.date_to)
+        now_utc = datetime.now(timezone.utc)
 
         bookings = list(
             (
@@ -136,7 +137,11 @@ class NativeCalendarAdapter(BookingAdapter):
                     candidate = window_start
                     while candidate + duration <= window_end:
                         slot_end = candidate + duration
+                        candidate_utc = candidate.astimezone(timezone.utc)
                         if slot_end <= date_from or candidate >= date_to:
+                            candidate += increment
+                            continue
+                        if candidate_utc <= now_utc:
                             candidate += increment
                             continue
                         if any(
@@ -147,7 +152,7 @@ class NativeCalendarAdapter(BookingAdapter):
                             continue
                         slots.append(
                             Slot(
-                                start_time=candidate.astimezone(timezone.utc),
+                                start_time=candidate_utc,
                                 end_time=slot_end.astimezone(timezone.utc),
                                 provider_id=prov.id,
                                 provider_name=prov.name,

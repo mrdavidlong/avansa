@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.agents.context import current_business_id, db_session
 from app.agents.tools.tool_logger import write_tool_log
-from app.models import ServiceCatalogItem
+from app.models import Business, ServiceCatalogItem
 
 log = structlog.get_logger()
 
@@ -16,10 +16,12 @@ log = structlog.get_logger()
 def _parse_date_preference(preference: str) -> tuple["date", "date"]:
     """Convert a human date preference string to a (start, end) date range.
 
-    Handles: "tomorrow", "this week", "next week", "YYYY-MM-DD", day names.
+    Handles: "tomorrow", "today", "this week", "next week", "weekend",
+    day names ("Thursday", "this Friday"), YYYY-MM-DD.
     Falls back to next 3 business days if parsing fails.
     """
     from datetime import date, timedelta
+    import re
 
     today = date.today()
     preference_lower = preference.lower().strip()
@@ -40,7 +42,6 @@ def _parse_date_preference(preference: str) -> tuple["date", "date"]:
         return sat, sat + timedelta(days=1)
 
     # Try YYYY-MM-DD.
-    import re
     m = re.search(r"\d{4}-\d{2}-\d{2}", preference)
     if m:
         try:
@@ -48,6 +49,17 @@ def _parse_date_preference(preference: str) -> tuple["date", "date"]:
             return d, d
         except ValueError:
             pass
+
+    # Handle day names: "Thursday", "this Thursday", "next Friday", etc.
+    _day_names = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+    for idx, day_name in enumerate(_day_names):
+        if day_name in preference_lower:
+            days_ahead = (idx - today.weekday()) % 7
+            # "next <day>" or same day → push to following week; otherwise nearest upcoming day
+            if days_ahead == 0 or "next" in preference_lower:
+                days_ahead += 7
+            d = today + timedelta(days=days_ahead)
+            return d, d
 
     # Default: next 3 business days.
     return today + timedelta(days=1), today + timedelta(days=4)
@@ -90,6 +102,14 @@ async def get_availability(
             return f"No service matching '{service_type}' found in the catalog. Ask the customer to clarify."
 
         date_start, date_end = _parse_date_preference(date_preference)
+
+        log.info(
+            "get_availability.date_resolved",
+            date_preference=date_preference,
+            date_start=str(date_start),
+            date_end=str(date_end),
+            service=service.name,
+        )
 
         from app.agents.adapters.native import NativeCalendarAdapter
         from app.agents.adapters.base import AvailabilityRequest
@@ -171,14 +191,18 @@ async def create_booking(
         import re as _re
         biz_uuid = UUID(business_id)
 
-        # The agent sometimes passes extra text like "Lead created (ID: <uuid>)..."
-        # as the lead_id argument; extract just the UUID portion defensively.
-        _uuid_match = _re.search(
-            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-            lead_id, _re.I,
-        )
-        if _uuid_match:
-            lead_id = _uuid_match.group()
+        _UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+        # Agents sometimes pass extra context text alongside UUIDs (e.g. the
+        # full create_lead response, or a mixed time+UUID string from misreading
+        # slot output). Extract just the UUID portion for both arguments.
+        raw_lead_id, raw_provider_id = lead_id, provider_id
+        m = _re.search(_UUID_RE, lead_id, _re.I)
+        if m:
+            lead_id = m.group()
+        m = _re.search(_UUID_RE, provider_id, _re.I)
+        if m:
+            provider_id = m.group()
 
         # Resolve service for duration.
         svc_result = await db.execute(
@@ -190,10 +214,34 @@ async def create_booking(
         service = svc_result.scalars().first()
         duration_min = service.duration_min if service else 60
 
+        business = await db.get(Business, biz_uuid)
+        tz_name = business.timezone if business else "America/Los_Angeles"
+
+        import pytz
+
+        local_tz = pytz.timezone(tz_name)
         start_dt = datetime.fromisoformat(start_time)
+        if start_dt.tzinfo is None:
+            start_dt = local_tz.localize(start_dt)
         end_dt = start_dt + timedelta(minutes=duration_min)
 
-        from app.models import Business, Lead as LeadModel
+        log.info(
+            "create_booking.args",
+            raw_lead_id=raw_lead_id,
+            lead_id=lead_id,
+            raw_provider_id=raw_provider_id,
+            provider_id=provider_id,
+            service_type=service_type,
+            duration_min=duration_min,
+            start_time=start_time,
+            start_utc=start_dt.astimezone(pytz.UTC).isoformat(),
+            end_utc=end_dt.astimezone(pytz.UTC).isoformat(),
+            start_local=start_dt.astimezone(local_tz).strftime("%a %b %-d %-I:%M %p %Z"),
+            end_local=end_dt.astimezone(local_tz).strftime("%a %b %-d %-I:%M %p %Z"),
+            business_tz=tz_name,
+        )
+
+        from app.models import Lead as LeadModel
         lead = await db.get(LeadModel, UUID(lead_id))
         customer_id = str(lead.customer_id) if lead and lead.customer_id else None
 
