@@ -17,7 +17,7 @@ from httpx import ASGITransport, AsyncClient
 from app.core.auth import AuthUser, get_current_user
 from app.core.database import get_db
 from app.main import app
-from app.models import Business, Provider, ProviderAvailability, ServiceCatalogItem
+from app.models import Business, Customer, Lead, Provider, ProviderAvailability, ServiceCatalogItem
 
 pytestmark = pytest.mark.asyncio
 
@@ -212,13 +212,32 @@ async def test_reschedule_to_conflicting_slot_returns_409(client):
     assert resp.status_code == 409
 
 
-async def test_list_bookings(client):
+async def test_list_bookings(client, db):
     """GET /bookings returns the created booking and filters by business."""
     c, service_id, provider_id = client
     start = _next_monday_10am_pt()
+    customer = Customer(
+        id=uuid.uuid4(),
+        business_id=TEST_BIZ_ID,
+        name="Robert Jones",
+        phone="2061236622",
+        address="123 Fourth Street, Seattle, WA 98102",
+    )
+    lead = Lead(
+        id=uuid.uuid4(),
+        business_id=TEST_BIZ_ID,
+        customer_id=customer.id,
+        service_id=service_id,
+        stage="booked",
+    )
+    db.add_all([customer, lead])
+    await db.flush()
+
     await c.post(
         "/api/v1/bookings",
         json={
+            "lead_id": str(lead.id),
+            "customer_id": str(customer.id),
             "service_id": str(service_id),
             "provider_id": str(provider_id),
             "start_time": start.isoformat(),
@@ -230,6 +249,12 @@ async def test_list_bookings(client):
     bookings = resp.json()
     assert len(bookings) == 1
     assert bookings[0]["status"] == "scheduled"
+    assert bookings[0]["customer_name"] == "Robert Jones"
+    assert bookings[0]["customer_phone"] == "2061236622"
+    assert bookings[0]["customer_address"] == "123 Fourth Street, Seattle, WA 98102"
+    assert bookings[0]["service_name"] == "AC Tune-Up"
+    assert bookings[0]["provider_name"] == "Mike"
+    assert bookings[0]["lead_id"] == str(lead.id)
 
 
 async def test_get_single_booking(client):

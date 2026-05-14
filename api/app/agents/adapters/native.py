@@ -242,6 +242,7 @@ class NativeCalendarAdapter(BookingAdapter):
             start_time=payload.start,
             end_time=payload.end,
             status="scheduled",
+            external_system="native",
             sync_status="pending",
         )
         self._db.add(booking)

@@ -12,6 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.adapters.booking import (
     BookingPayload,
@@ -37,7 +38,15 @@ async def list_bookings(
     stmt = select(Booking).where(Booking.business_id == user.business_id)
     if upcoming_only:
         stmt = stmt.where(Booking.start_time >= datetime.now(tz=timezone.utc))
-    stmt = stmt.order_by(Booking.start_time.asc()).limit(limit)
+    stmt = (
+        stmt.options(
+            selectinload(Booking.customer),
+            selectinload(Booking.service),
+            selectinload(Booking.provider),
+        )
+        .order_by(Booking.start_time.asc())
+        .limit(limit)
+    )
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
@@ -70,7 +79,16 @@ async def create_booking(
     except OverlapError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
 
-    booking = await db.get(Booking, result.booking_id)
+    stmt = (
+        select(Booking)
+        .where(Booking.id == result.booking_id)
+        .options(
+            selectinload(Booking.customer),
+            selectinload(Booking.service),
+            selectinload(Booking.provider),
+        )
+    )
+    booking = (await db.execute(stmt)).scalar_one_or_none()
     if booking is None:  # pragma: no cover — adapter just persisted it
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -85,7 +103,16 @@ async def get_booking(
     user: AuthUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Booking:
-    booking = await db.get(Booking, booking_id)
+    stmt = (
+        select(Booking)
+        .where(Booking.id == booking_id)
+        .options(
+            selectinload(Booking.customer),
+            selectinload(Booking.service),
+            selectinload(Booking.provider),
+        )
+    )
+    booking = (await db.execute(stmt)).scalar_one_or_none()
     if booking is None or booking.business_id != user.business_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
     return booking

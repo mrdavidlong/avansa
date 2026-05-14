@@ -6,6 +6,7 @@ import { api, type Lead } from "@/lib/api";
 function formatDate(iso: string | undefined) {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("en-US", {
+    weekday: "short",
     month: "short",
     day: "numeric",
     hour: "numeric",

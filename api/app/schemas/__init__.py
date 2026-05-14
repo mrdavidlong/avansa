@@ -222,8 +222,13 @@ class BookingRead(ORMSchema, BookingBase):
     business_id: UUID
     lead_id: UUID | None
     customer_id: UUID | None
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    customer_address: str | None = None
     service_id: UUID | None
+    service_name: str | None = None
     provider_id: UUID | None
+    provider_name: str | None = None
     external_system: str | None
     external_booking_id: str | None
     sync_status: str

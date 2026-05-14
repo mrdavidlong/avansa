@@ -1,10 +1,17 @@
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { api, type Booking } from "@/lib/api";
+import Link from "next/link";
 
 const demoBookings: Partial<Booking>[] = [
   {
     id: "demo-apt-1",
+    lead_id: "demo-lead-1",
+    customer_name: "Tom Johnson",
+    customer_phone: "(206) 555-0101",
+    customer_address: "412 Pine St, Seattle, WA 98101",
+    service_name: "AC tune-up",
+    provider_name: "Mike Patterson",
     start_time: new Date(Date.now() + 86400000).toISOString(),
     end_time: new Date(Date.now() + 86400000 + 5400000).toISOString(),
     status: "scheduled",
@@ -13,6 +20,12 @@ const demoBookings: Partial<Booking>[] = [
   },
   {
     id: "demo-apt-2",
+    lead_id: "demo-lead-2",
+    customer_name: "Sarah Park",
+    customer_phone: "(425) 555-0188",
+    customer_address: "88 Bellevue Way, Bellevue, WA 98004",
+    service_name: "Furnace repair",
+    provider_name: "Carlos Reyes",
     start_time: new Date(Date.now() + 172800000).toISOString(),
     end_time: new Date(Date.now() + 172800000 + 3600000).toISOString(),
     status: "scheduled",
@@ -74,6 +87,11 @@ export default async function BookingsPage() {
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-5 py-3 font-medium">ID</th>
+                <th className="px-5 py-3 font-medium">Customer</th>
+                <th className="px-5 py-3 font-medium">Address</th>
+                <th className="px-5 py-3 font-medium">Service</th>
+                <th className="px-5 py-3 font-medium">Provider</th>
+                <th className="px-5 py-3 font-medium">Lead ID</th>
                 <th className="px-5 py-3 font-medium">When</th>
                 <th className="px-5 py-3 font-medium">Status</th>
                 <th className="px-5 py-3 font-medium">Sync</th>
@@ -85,6 +103,39 @@ export default async function BookingsPage() {
                 <tr key={b.id} className="hover:bg-slate-50">
                   <td className="px-5 py-3 font-mono text-xs text-slate-500">
                     {String(b.id).slice(0, 8)}
+                  </td>
+                  <td className="px-5 py-3 text-slate-700">
+                    <div className="font-medium text-slate-800">
+                      {b.customer_name ?? "—"}
+                    </div>
+                    {b.customer_phone && (
+                      <div className="mt-0.5 text-xs text-slate-400">
+                        {b.customer_phone}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-5 py-3 text-slate-600">
+                    {b.customer_address ?? "—"}
+                  </td>
+                  <td className="px-5 py-3 text-slate-700">
+                    {b.service_name ?? "—"}
+                  </td>
+                  <td className="px-5 py-3 text-slate-700">
+                    {b.provider_name ?? "—"}
+                  </td>
+                  <td className="px-5 py-3 font-mono text-xs text-slate-500">
+                    {b.lead_id && live ? (
+                      <Link
+                        href={`/leads/${b.lead_id}`}
+                        className="hover:text-slate-800 hover:underline"
+                      >
+                        {b.lead_id.slice(0, 8)}
+                      </Link>
+                    ) : b.lead_id ? (
+                      b.lead_id.slice(0, 8)
+                    ) : (
+                      "—"
+                    )}
                   </td>
                   <td className="px-5 py-3 text-slate-700">
                     {formatRange(b.start_time, b.end_time)}

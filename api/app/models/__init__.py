@@ -210,11 +210,20 @@ class Booking(Base, UUIDPKMixin, TimestampMixin):
     customer_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("customers.id", ondelete="SET NULL")
     )
+    customer: Mapped["Customer | None"] = relationship(
+        "Customer", lazy="raise", foreign_keys=[customer_id]
+    )
     service_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("service_catalog_items.id", ondelete="SET NULL")
     )
+    service: Mapped["ServiceCatalogItem | None"] = relationship(
+        "ServiceCatalogItem", lazy="raise", foreign_keys=[service_id]
+    )
     provider_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("providers.id", ondelete="SET NULL")
+    )
+    provider: Mapped["Provider | None"] = relationship(
+        "Provider", lazy="raise", foreign_keys=[provider_id]
     )
     start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     end_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -225,6 +234,31 @@ class Booking(Base, UUIDPKMixin, TimestampMixin):
     sync_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     # pending | synced | error
     owner_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def customer_name(self) -> str | None:
+        customer = self.__dict__.get("customer")
+        return customer.name if customer else None
+
+    @property
+    def customer_phone(self) -> str | None:
+        customer = self.__dict__.get("customer")
+        return customer.phone if customer else None
+
+    @property
+    def customer_address(self) -> str | None:
+        customer = self.__dict__.get("customer")
+        return customer.address if customer else None
+
+    @property
+    def service_name(self) -> str | None:
+        service = self.__dict__.get("service")
+        return service.name if service else None
+
+    @property
+    def provider_name(self) -> str | None:
+        provider = self.__dict__.get("provider")
+        return provider.name if provider else None
 
 
 # ── Follow-ups ──────────────────────────────────────────────────
