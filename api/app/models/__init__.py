@@ -92,6 +92,9 @@ class Conversation(Base, UUIDPKMixin, TimestampMixin):
     customer_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("customers.id", ondelete="SET NULL")
     )
+    customer: Mapped["Customer | None"] = relationship(
+        "Customer", lazy="raise", foreign_keys=[customer_id]
+    )
     lead_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL")
     )
@@ -104,6 +107,23 @@ class Conversation(Base, UUIDPKMixin, TimestampMixin):
         cascade="all, delete-orphan",
         order_by="Message.created_at",
     )
+
+    @property
+    def customer_name(self) -> str | None:
+        customer = self.__dict__.get("customer")
+        return customer.name if customer else None
+
+    @property
+    def customer_phone(self) -> str | None:
+        customer = self.__dict__.get("customer")
+        return customer.phone if customer else None
+
+    @property
+    def latest_message_body(self) -> str | None:
+        messages = self.__dict__.get("messages")
+        if not messages:
+            return None
+        return messages[-1].body
 
 
 class Message(Base, UUIDPKMixin, TimestampMixin):

@@ -106,6 +106,9 @@ class AgentConfigService:
 
     async def render_system_prompt(self, business_id: str, db: AsyncSession) -> str:
         """Render the Jinja2 concierge template into a system prompt string."""
+        import pytz
+        from datetime import datetime
+
         business, agent, services = await self._load_config(business_id, db)
 
         tone = agent.tone if agent else "friendly_concise"
@@ -115,6 +118,10 @@ class AgentConfigService:
         hours_text = self._hours_text(business.settings_json)
         agent_instructions = agent.instructions if agent else None
 
+        biz_tz = pytz.timezone(business.timezone or "America/Los_Angeles")
+        now_local = datetime.now(biz_tz)
+        today = f"{now_local.strftime('%A, %B')} {now_local.day}, {now_local.year}"
+
         template = _jinja_env.get_template("concierge.j2")
         return template.render(
             business=business,
@@ -123,6 +130,7 @@ class AgentConfigService:
             services=services,
             hours_text=hours_text,
             agent_instructions=agent_instructions,
+            today=today,
         )
 
     async def render_vapi_assistant(self, business_id: str, db: AsyncSession) -> dict[str, Any]:

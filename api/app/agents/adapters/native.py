@@ -135,7 +135,7 @@ class NativeCalendarAdapter(BookingAdapter):
         now_utc = datetime.now(timezone.utc)
 
         current_day = request.date_range_start
-        while current_day <= request.date_range_end and len(slots) < 6:
+        while current_day <= request.date_range_end and len(slots) < 100:
             weekday = current_day.weekday()  # 0=Mon, 6=Sun
 
             for provider in providers:
@@ -199,14 +199,14 @@ class NativeCalendarAdapter(BookingAdapter):
                                     tz=tz.zone,
                                 )
                             )
-                            if len(slots) >= 6:
+                            if len(slots) >= 100:
                                 break
 
                         slot_start_local += timedelta(minutes=30)
 
-                    if len(slots) >= 6:
+                    if len(slots) >= 100:
                         break
-                if len(slots) >= 6:
+                if len(slots) >= 100:
                     break
 
             current_day += timedelta(days=1)

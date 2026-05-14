@@ -121,7 +121,10 @@ class ConversationRead(ORMSchema):
     id: UUID
     business_id: UUID
     customer_id: UUID | None
+    customer_name: str | None = None
+    customer_phone: str | None = None
     lead_id: UUID | None
+    latest_message_body: str | None = None
     channel: Literal["chat", "phone", "sms"]
     status: str
     external_thread_id: str | None
@@ -184,6 +187,20 @@ class ServiceCatalogItemRead(ORMSchema):
     intake_schema_json: dict[str, Any]
 
 
+class ServiceCatalogItemCreate(BaseModel):
+    name: str
+    duration_min: int = 60
+    price_range_min: float | None = None
+    price_range_max: float | None = None
+
+
+class ServiceCatalogItemUpdate(BaseModel):
+    name: str | None = None
+    duration_min: int | None = None
+    price_range_min: float | None = None
+    price_range_max: float | None = None
+
+
 class ProviderRead(ORMSchema):
     id: UUID
     business_id: UUID
@@ -199,6 +216,23 @@ class ProviderAvailabilityRead(ORMSchema):
     weekday: int
     start_time: time
     end_time: time
+
+
+class AvailabilitySlotInput(BaseModel):
+    weekday: int
+    start_time: time
+    end_time: time
+
+
+class ProviderAvailabilityUpdate(BaseModel):
+    slots: list[AvailabilitySlotInput]
+
+
+class ProviderWithAvailability(ORMSchema):
+    id: UUID
+    business_id: UUID
+    name: str
+    availability: list[ProviderAvailabilityRead] = Field(default_factory=list)
 
 
 # ── Booking ──────────────────────────────────────────────────────
@@ -358,9 +392,14 @@ __all__ = [
     "MessageCreate",
     "MessageRead",
     "PaginatedBusinesses",
+    "AvailabilitySlotInput",
     "ProviderAvailabilityRead",
+    "ProviderAvailabilityUpdate",
     "ProviderRead",
+    "ProviderWithAvailability",
+    "ServiceCatalogItemCreate",
     "ServiceCatalogItemRead",
+    "ServiceCatalogItemUpdate",
     "SlotRead",
     "UserRead",
 ]

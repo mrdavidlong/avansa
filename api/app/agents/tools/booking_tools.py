@@ -306,10 +306,32 @@ async def create_booking(
                 end=end_dt,
             )
         )
+        log.info(
+            "db.booking.insert",
+            business_id=business_id,
+            booking_id=result.booking_id,
+            lead_id=lead_id,
+            customer_id=customer_id,
+            service_id=str(service.id),
+            service_name=service.name,
+            provider_id=provider_id,
+            start_utc=start_dt.astimezone(pytz.UTC).isoformat(),
+            end_utc=end_dt.astimezone(pytz.UTC).isoformat(),
+            start_local=start_dt.astimezone(local_tz).strftime("%a %b %-d %-I:%M %p %Z"),
+            end_local=end_dt.astimezone(local_tz).strftime("%a %b %-d %-I:%M %p %Z"),
+            external_system="native",
+            sync_status=result.sync_status,
+        )
 
         # Advance the lead stage.
         if lead:
             lead.stage = "booked"
+            log.info(
+                "db.lead.stage_update",
+                lead_id=lead_id,
+                stage=lead.stage,
+                booking_id=result.booking_id,
+            )
 
         await write_tool_log(
             db=db,

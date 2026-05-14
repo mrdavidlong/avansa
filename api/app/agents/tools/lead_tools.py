@@ -88,8 +88,38 @@ async def create_lead(
             db.add(customer)
             await db.flush()
             await db.refresh(customer)
+            log.info(
+                "db.customer.insert",
+                business_id=business_id,
+                customer_id=str(customer.id),
+                name=customer.name,
+                phone=customer.phone,
+                address=customer.address,
+                source=current_source.get(),
+            )
         elif customer.name != customer_name and customer_name:
+            old_name = customer.name
             customer.name = customer_name
+            log.info(
+                "db.customer.update",
+                business_id=business_id,
+                customer_id=str(customer.id),
+                old_name=old_name,
+                name=customer.name,
+                phone=customer.phone,
+                address=customer.address,
+                source=current_source.get(),
+            )
+        else:
+            log.info(
+                "db.customer.reuse",
+                business_id=business_id,
+                customer_id=str(customer.id),
+                name=customer.name,
+                phone=customer.phone,
+                address=customer.address,
+                source=current_source.get(),
+            )
 
         # Resolve service_type to a ServiceCatalogItem if possible.
         svc_result = await db.execute(
@@ -115,6 +145,17 @@ async def create_lead(
         db.add(lead)
         await db.flush()
         await db.refresh(lead)
+        log.info(
+            "db.lead.insert",
+            business_id=business_id,
+            lead_id=str(lead.id),
+            customer_id=str(customer.id),
+            stage=lead.stage,
+            service_id=str(service.id) if service else None,
+            service_name=service.name if service else None,
+            source=lead.source,
+            intake_json=lead.intake_json,
+        )
 
         # Link conversation to the lead.
         if conversation_id:
@@ -122,6 +163,12 @@ async def create_lead(
             if conv:
                 conv.lead_id = lead.id
                 conv.customer_id = customer.id
+                log.info(
+                    "db.conversation.link_lead",
+                    conversation_id=conversation_id,
+                    lead_id=str(lead.id),
+                    customer_id=str(customer.id),
+                )
 
         await write_tool_log(
             db=db,

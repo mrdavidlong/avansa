@@ -127,7 +127,7 @@ export default async function BookingsPage() {
                     {b.lead_id && live ? (
                       <Link
                         href={`/leads/${b.lead_id}`}
-                        className="hover:text-slate-800 hover:underline"
+                        className="underline underline-offset-2 hover:text-slate-800"
                       >
                         {b.lead_id.slice(0, 8)}
                       </Link>

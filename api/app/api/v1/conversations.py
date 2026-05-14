@@ -31,7 +31,11 @@ async def list_conversations(
     stmt = select(Conversation).where(Conversation.business_id == user.business_id)
     if lead_id is not None:
         stmt = stmt.where(Conversation.lead_id == lead_id)
-    stmt = stmt.order_by(Conversation.updated_at.desc()).limit(limit)
+    stmt = (
+        stmt.options(selectinload(Conversation.customer), selectinload(Conversation.messages))
+        .order_by(Conversation.updated_at.desc())
+        .limit(limit)
+    )
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
@@ -49,7 +53,7 @@ async def get_conversation(
             Conversation.id == conversation_id,
             Conversation.business_id == user.business_id,
         )
-        .options(selectinload(Conversation.messages))
+        .options(selectinload(Conversation.customer), selectinload(Conversation.messages))
     )
     result = await db.execute(stmt)
     conversation = result.scalar_one_or_none()

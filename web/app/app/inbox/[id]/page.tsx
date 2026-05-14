@@ -1,0 +1,215 @@
+import Link from "next/link";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-header";
+import { api, type ConversationWithMessages } from "@/lib/api";
+
+const channelBadgeClass: Record<string, string> = {
+  chat: "bg-violet-50 text-violet-700",
+  phone: "bg-sky-50 text-sky-700",
+  sms: "bg-amber-50 text-amber-700",
+};
+
+const statusBadgeClass: Record<string, string> = {
+  open: "bg-blue-50 text-blue-700",
+  closed: "bg-slate-100 text-slate-600",
+  escalated: "bg-amber-50 text-amber-700",
+};
+
+function formatDate(iso: string) {
+  return new Date(iso).toLocaleString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function formatTime(iso: string) {
+  return new Date(iso).toLocaleString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function conversationTitle(conversation: ConversationWithMessages) {
+  return (
+    conversation.customer_name ??
+    conversation.customer_phone ??
+    (conversation.lead_id ? `Lead ${conversation.lead_id.slice(0, 8)}` : "Unknown customer")
+  );
+}
+
+export default async function InboxConversationPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+
+  let conversation: ConversationWithMessages;
+  try {
+    conversation = await api.getConversation(id);
+  } catch {
+    return (
+      <div>
+        <PageHeader
+          title="Conversation not found"
+          description="This conversation does not exist or could not be loaded."
+          action={
+            <Link
+              href="/inbox"
+              className="text-sm text-slate-500 hover:text-slate-800"
+            >
+              ← Inbox
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={conversationTitle(conversation)}
+        description={`Updated ${formatDate(conversation.updated_at)}`}
+        action={
+          <Link
+            href="/inbox"
+            className="text-sm text-slate-500 hover:text-slate-800"
+          >
+            ← Inbox
+          </Link>
+        }
+      />
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Transcript
+              </h2>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                  channelBadgeClass[conversation.channel] ?? "bg-slate-100 text-slate-600"
+                }`}
+              >
+                {conversation.channel}
+              </span>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {conversation.messages.length === 0 ? (
+              <p className="py-8 text-center text-sm text-slate-400">
+                {conversation.channel === "phone"
+                  ? "Transcript still processing..."
+                  : "Conversation exists but has no messages yet."}
+              </p>
+            ) : (
+              <div className="flex max-h-[680px] flex-col gap-3 overflow-y-auto py-1 pr-1">
+                {conversation.messages.map((msg) => {
+                  const isOutbound = msg.direction === "out";
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`flex flex-col gap-0.5 ${
+                        isOutbound ? "items-end" : "items-start"
+                      }`}
+                    >
+                      <span className="px-1 text-[10px] text-slate-400">
+                        {msg.sender_type === "ai"
+                          ? "AI"
+                          : msg.sender_type === "owner"
+                            ? "Owner"
+                            : "Customer"}{" "}
+                        · {formatTime(msg.created_at)}
+                      </span>
+                      <div
+                        className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                          isOutbound
+                            ? "rounded-br-sm bg-slate-800 text-white"
+                            : "rounded-bl-sm bg-slate-100 text-slate-800"
+                        }`}
+                      >
+                        {msg.body}
+                      </div>
+                      {msg.tool_calls_json && (
+                        <span className="px-1 text-[10px] text-slate-400">
+                          tool call
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <h2 className="text-sm font-semibold text-slate-900">
+              Conversation Details
+            </h2>
+          </CardHeader>
+          <CardContent>
+            <dl className="divide-y divide-slate-100 text-sm">
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-slate-500">Status</dt>
+                <dd>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                      statusBadgeClass[conversation.status] ?? "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {conversation.status}
+                  </span>
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-slate-500">Customer</dt>
+                <dd className="text-right font-medium text-slate-800">
+                  {conversation.customer_name ?? "—"}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-slate-500">Phone</dt>
+                <dd className="text-slate-700">{conversation.customer_phone ?? "—"}</dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-slate-500">Lead ID</dt>
+                <dd className="font-mono text-xs text-slate-500">
+                  {conversation.lead_id ? (
+                    <Link
+                      href={`/leads/${conversation.lead_id}`}
+                      className="underline underline-offset-2 hover:text-slate-800"
+                    >
+                      {conversation.lead_id.slice(0, 8)}
+                    </Link>
+                  ) : (
+                    "—"
+                  )}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-slate-500">Created</dt>
+                <dd className="text-right text-slate-700">
+                  {formatDate(conversation.created_at)}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-slate-500">Updated</dt>
+                <dd className="text-right text-slate-700">
+                  {formatDate(conversation.updated_at)}
+                </dd>
+              </div>
+            </dl>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
