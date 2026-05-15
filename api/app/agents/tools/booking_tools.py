@@ -27,6 +27,22 @@ def _dedupe_slots_by_time(slots):
     return deduped
 
 
+def _filter_slots_by_time_preference(slots, preference: str, local_tz):
+    """Narrow slots when the customer asks for a time of day."""
+    preference_lower = preference.lower()
+    if "morning" in preference_lower:
+        return [slot for slot in slots if slot.start.astimezone(local_tz).hour < 12]
+    if "afternoon" in preference_lower:
+        return [
+            slot
+            for slot in slots
+            if 12 <= slot.start.astimezone(local_tz).hour < 17
+        ]
+    if "evening" in preference_lower:
+        return [slot for slot in slots if slot.start.astimezone(local_tz).hour >= 17]
+    return slots
+
+
 async def _save_last_offered_slots(
     *,
     conversation_id: str | None,
@@ -113,8 +129,9 @@ def _parse_date_preference(preference: str) -> tuple["date", "date"]:
     for idx, day_name in enumerate(_day_names):
         if day_name in preference_lower:
             days_ahead = (idx - today.weekday()) % 7
-            # "next <day>" or same day → push to following week; otherwise nearest upcoming day
-            if days_ahead == 0 or "next" in preference_lower:
+            # Same day means the next occurrence is one week out. For phrases
+            # like "next Thursday", use the nearest upcoming Thursday.
+            if days_ahead == 0:
                 days_ahead += 7
             d = today + timedelta(days=days_ahead)
             return d, d
@@ -188,11 +205,11 @@ async def get_availability(
                 date_range_end=date_end,
             )
         )
-        raw_slots = sorted(raw_slots, key=lambda slot: (slot.start, slot.provider_name))
-        slots = _dedupe_slots_by_time(raw_slots)
-
         business = await db.get(Business, biz_uuid)
         local_tz = pytz.timezone(business.timezone if business else "America/Los_Angeles")
+        raw_slots = sorted(raw_slots, key=lambda slot: (slot.start, slot.provider_name))
+        raw_slots = _filter_slots_by_time_preference(raw_slots, date_preference, local_tz)
+        slots = _dedupe_slots_by_time(raw_slots)
 
         await write_tool_log(
             db=db,

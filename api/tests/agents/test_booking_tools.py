@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.context import current_business_id, current_conversation_id, db_session
-from app.agents.tools.booking_tools import create_booking, get_availability
+from app.agents.tools.booking_tools import _parse_date_preference, create_booking, get_availability
 from app.models import (
     Booking,
     Business,
@@ -22,6 +22,14 @@ from app.models import (
 )
 
 pytestmark = pytest.mark.asyncio
+
+
+async def test_parse_next_weekday_uses_nearest_upcoming_day() -> None:
+    start, end = _parse_date_preference("next Thursday")
+
+    assert start == end
+    assert start.weekday() == 3
+    assert 1 <= (start - date.today()).days <= 7
 
 
 async def test_get_availability_lists_unavailable_weekend_day(
@@ -251,6 +259,72 @@ async def test_get_availability_persists_last_offered_slots(
     assert offered_slots[0]["provider"] == "Carlos Reyes"
     assert offered_slots[0]["provider_id"] == str(provider_id)
     assert offered_slots[0]["start_time"].endswith("+00:00")
+
+
+async def test_get_availability_honors_afternoon_preference(
+    db: AsyncSession,
+) -> None:
+    business_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    target_day = date.today() + timedelta(days=7)
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="Furnace Repair",
+            duration_min=90,
+        )
+    )
+    db.add(
+        Provider(
+            id=provider_id,
+            business_id=business_id,
+            name="Carlos Reyes",
+            skills_json=[],
+        )
+    )
+    db.add(
+        ProviderAvailability(
+            provider_id=provider_id,
+            weekday=target_day.weekday(),
+            start_time=time(8, 0),
+            end_time=time(18, 0),
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": "Furnace Repair",
+                "date_preference": f"{target_day.isoformat()} afternoon",
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    slot_lines = [
+        line
+        for line in result.splitlines()
+        if line.strip().startswith(("1.", "2.", "3.", "4.", "5.", "6."))
+    ]
+    assert slot_lines
+    assert all(("AM" not in line or "12:" in line) for line in slot_lines)
+    assert any("1:00 PM" in line or "12:00 PM" in line for line in slot_lines)
 
 
 async def test_create_booking_uses_conversation_lead_when_argument_is_stale(
