@@ -32,7 +32,9 @@ class NativeCalendarAdapter(BookingAdapter):
         - For each day in the range, find providers with availability on that weekday.
         - Generate candidate start times every 30 minutes within their window.
         - Exclude any slot that overlaps an existing booking for that provider.
-        - Cap results at 6 slots so the agent's reply stays concise.
+        - Cap at 1000 slots as a safety net; the tool layer shows only 6 to the agent.
+          The cap must be high enough that every day in the date range is fully generated
+          so no_slot_dates (in booking_tools) never incorrectly marks a day as unavailable.
         """
         db = self._db
 
@@ -135,7 +137,7 @@ class NativeCalendarAdapter(BookingAdapter):
         now_utc = datetime.now(timezone.utc)
 
         current_day = request.date_range_start
-        while current_day <= request.date_range_end and len(slots) < 100:
+        while current_day <= request.date_range_end and len(slots) < 1000:
             weekday = current_day.weekday()  # 0=Mon, 6=Sun
 
             for provider in providers:
@@ -199,14 +201,14 @@ class NativeCalendarAdapter(BookingAdapter):
                                     tz=tz.zone,
                                 )
                             )
-                            if len(slots) >= 100:
+                            if len(slots) >= 1000:
                                 break
 
                         slot_start_local += timedelta(minutes=30)
 
-                    if len(slots) >= 100:
+                    if len(slots) >= 1000:
                         break
-                if len(slots) >= 100:
+                if len(slots) >= 1000:
                     break
 
             current_day += timedelta(days=1)

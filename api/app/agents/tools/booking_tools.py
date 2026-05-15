@@ -91,7 +91,7 @@ def _parse_date_preference(preference: str) -> tuple["date", "date"]:
     """Convert a human date preference string to a (start, end) date range.
 
     Handles: "tomorrow", "today", "this week", "next week", "weekend",
-    day names ("Thursday", "this Friday"), YYYY-MM-DD.
+    "May 30th", "May 30", "30th of May", YYYY-MM-DD, day names ("Thursday").
     Falls back to next 3 business days if parsing fails.
     """
     from datetime import date, timedelta
@@ -124,19 +124,50 @@ def _parse_date_preference(preference: str) -> tuple["date", "date"]:
         except ValueError:
             pass
 
+    # Try "Month Day" / "Day Month" patterns: "May 30th", "May 30", "30 May", "30th of May".
+    _month_map = {
+        "january": 1, "jan": 1, "february": 2, "feb": 2,
+        "march": 3, "mar": 3, "april": 4, "apr": 4, "may": 5,
+        "june": 6, "jun": 6, "july": 7, "jul": 7, "august": 8, "aug": 8,
+        "september": 9, "sep": 9, "sept": 9, "october": 10, "oct": 10,
+        "november": 11, "nov": 11, "december": 12, "dec": 12,
+    }
+    _mp = "|".join(sorted(_month_map, key=len, reverse=True))  # longest-first avoids partial matches
+    _ord = r"(?:st|nd|rd|th)?"
+    parsed_month: int | None = None
+    parsed_day: int | None = None
+    # "May 30th" / "May 30"
+    m2 = re.search(rf"\b({_mp})\s+(\d{{1,2}}){_ord}\b", preference_lower)
+    if m2:
+        parsed_month = _month_map[m2.group(1)]
+        parsed_day = int(m2.group(2))
+    else:
+        # "30th of May" / "30 May"
+        m2 = re.search(rf"\b(\d{{1,2}}){_ord}(?:\s+of)?\s+({_mp})\b", preference_lower)
+        if m2:
+            parsed_day = int(m2.group(1))
+            parsed_month = _month_map[m2.group(2)]
+    if parsed_month and parsed_day:
+        try:
+            d = date(today.year, parsed_month, parsed_day)
+            if d < today:
+                d = date(today.year + 1, parsed_month, parsed_day)
+            return d, d
+        except ValueError:
+            pass
+
     # Handle day names: "Thursday", "this Thursday", "next Friday", etc.
     _day_names = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
     for idx, day_name in enumerate(_day_names):
         if day_name in preference_lower:
             days_ahead = (idx - today.weekday()) % 7
-            # Same day means the next occurrence is one week out. For phrases
-            # like "next Thursday", use the nearest upcoming Thursday.
             if days_ahead == 0:
                 days_ahead += 7
             d = today + timedelta(days=days_ahead)
             return d, d
 
-    # Default: next 3 business days.
+    # Default: next 3 business days (logs a warning so we can see parse failures).
+    log.warning("date_preference.parse_failed", preference=preference)
     return today + timedelta(days=1), today + timedelta(days=4)
 
 
