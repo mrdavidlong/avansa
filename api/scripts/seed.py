@@ -66,6 +66,25 @@ BOOKING_TODAY_A_ID = UUID("77777777-7777-7777-7777-777777777702")
 BOOKING_TODAY_B_ID = UUID("77777777-7777-7777-7777-777777777703")
 BOOKING_SYNC_ERR_ID = UUID("77777777-7777-7777-7777-777777777704")
 
+# Vision Pro Optometry (Bellevue, WA) — business ID must match optometry_demo.html widget
+VISION_PRO_ID           = UUID("22222222-2222-2222-2222-222222222224")
+VP_PROVIDER_WONG_ID      = UUID("33333333-3333-3333-3333-333333333336")
+VP_PROVIDER_LEE_ID       = UUID("33333333-3333-3333-3333-333333333337")
+VP_SERVICE_EXAM_ID       = UUID("44444444-4444-4444-4444-444444444421")
+VP_SERVICE_DRY_EYE_ID    = UUID("44444444-4444-4444-4444-444444444422")
+VP_SERVICE_CL_FIT_ID     = UUID("44444444-4444-4444-4444-444444444423")
+VP_SERVICE_PEDIATRIC_ID  = UUID("44444444-4444-4444-4444-444444444424")
+VP_CUSTOMER_1_ID         = UUID("55555555-5555-5555-5555-555555555561")
+VP_CUSTOMER_2_ID         = UUID("55555555-5555-5555-5555-555555555562")
+VP_CUSTOMER_3_ID         = UUID("55555555-5555-5555-5555-555555555563")
+VP_CUSTOMER_4_ID         = UUID("55555555-5555-5555-5555-555555555564")
+VP_LEAD_1_ID             = UUID("66666666-6666-6666-6666-666666666671")
+VP_LEAD_2_ID             = UUID("66666666-6666-6666-6666-666666666672")
+VP_LEAD_3_ID             = UUID("66666666-6666-6666-6666-666666666673")
+VP_LEAD_4_ID             = UUID("66666666-6666-6666-6666-666666666674")
+VP_BOOKING_1_ID          = UUID("77777777-7777-7777-7777-777777777781")
+VP_BOOKING_2_ID          = UUID("77777777-7777-7777-7777-777777777782")
+
 
 async def upsert(session: AsyncSession, model, pk_value, defaults: dict):
     """Get-or-create by primary key. Returns the row."""
@@ -554,11 +573,237 @@ async def seed(session: AsyncSession) -> None:
                 )
             )
 
+    # ── Vision Pro Optometry ──────────────────────────────────────────────
+    await upsert(
+        session,
+        Business,
+        VISION_PRO_ID,
+        dict(
+            name="Vision Pro",
+            timezone="America/Los_Angeles",
+            vertical="optometry",
+            business_phone="+14252289900",
+            plan="pilot",
+            settings_json={
+                **default_business_settings(),
+                "address": "Bellevue, WA",
+                "service_area_radius_miles": 10,
+            },
+        ),
+    )
+
+    # Providers (Dr. Wong and Dr. Amy)
+    await upsert(
+        session,
+        Provider,
+        VP_PROVIDER_WONG_ID,
+        dict(
+            business_id=VISION_PRO_ID,
+            name="Dr. Wong",
+            skills_json=["comprehensive_exam", "dry_eye", "specialty_contacts", "glaucoma"],
+            home_base_address="Bellevue, WA",
+        ),
+    )
+    await upsert(
+        session,
+        Provider,
+        VP_PROVIDER_LEE_ID,
+        dict(
+            business_id=VISION_PRO_ID,
+            name="Dr. Lee",
+            skills_json=["comprehensive_exam", "pediatric_eye_care", "vision_therapy"],
+            home_base_address="Bellevue, WA",
+        ),
+    )
+    # Mon–Fri 9a–5:30p, Sat 9a–1p for both providers
+    for vp_provider_id in (VP_PROVIDER_WONG_ID, VP_PROVIDER_LEE_ID):
+        for weekday in range(0, 5):  # Mon–Fri
+            session.add(
+                ProviderAvailability(
+                    provider_id=vp_provider_id,
+                    weekday=weekday,
+                    start_time=time(9, 0),
+                    end_time=time(17, 30),
+                )
+            )
+        session.add(
+            ProviderAvailability(
+                provider_id=vp_provider_id,
+                weekday=5,  # Sat
+                start_time=time(9, 0),
+                end_time=time(13, 0),
+            )
+        )
+
+    # Service catalog — prices match optometry_demo.html
+    vp_services = [
+        (
+            VP_SERVICE_EXAM_ID,
+            "Comprehensive Eye Exam",
+            30,
+            Decimal("200.00"),
+            Decimal("200.00"),
+            {"questions": ["last_exam_year", "insurance_carrier", "prescription_change", "symptoms"]},
+        ),
+        (
+            VP_SERVICE_DRY_EYE_ID,
+            "RF Dry Eye Treatment",
+            30,
+            Decimal("150.00"),
+            Decimal("150.00"),
+            {"questions": ["dry_eye_symptoms_duration", "prior_treatment", "contact_lens_wearer"]},
+        ),
+        (
+            VP_SERVICE_CL_FIT_ID,
+            "Contact Lens Fitting",
+            45,
+            Decimal("100.00"),
+            Decimal("100.00"),
+            {"questions": ["current_lens_type", "prescription_change", "comfort_issues"]},
+        ),
+        (
+            VP_SERVICE_PEDIATRIC_ID,
+            "Pediatric Eye Care",
+            40,
+            Decimal("200.00"),
+            Decimal("200.00"),
+            {"questions": ["child_age", "school_vision_concerns", "family_history", "insurance_carrier"]},
+        ),
+    ]
+    for sid, name, duration, pmin, pmax, schema in vp_services:
+        await upsert(
+            session,
+            ServiceCatalogItem,
+            sid,
+            dict(
+                business_id=VISION_PRO_ID,
+                name=name,
+                duration_min=duration,
+                price_range_min=pmin,
+                price_range_max=pmax,
+                intake_schema_json=schema,
+                resources_required_json=["doctor"],
+            ),
+        )
+
+    # Patients
+    await upsert(
+        session, Customer, VP_CUSTOMER_1_ID,
+        dict(business_id=VISION_PRO_ID, name="Linda Nguyen", phone="+14255560101",
+             email="lnguyen@example.com", address="510 Bellevue Way NE, Bellevue, WA 98004",
+             preferences_json={"insurance": "VSP", "contact_method": "sms"}),
+    )
+    await upsert(
+        session, Customer, VP_CUSTOMER_2_ID,
+        dict(business_id=VISION_PRO_ID, name="James Okafor", phone="+14255560202",
+             email="jokafor@example.com", address="800 112th Ave NE, Bellevue, WA 98004"),
+    )
+    await upsert(
+        session, Customer, VP_CUSTOMER_3_ID,
+        dict(business_id=VISION_PRO_ID, name="Maria Delgado", phone="+14255560303",
+             email="mdelgado@example.com", address="1200 156th Ave NE, Bellevue, WA 98007",
+             preferences_json={"insurance": "EyeMed"}),
+    )
+    await upsert(
+        session, Customer, VP_CUSTOMER_4_ID,
+        dict(business_id=VISION_PRO_ID, name="Kevin Park", phone="+14255560404",
+             email="kpark@example.com", address="200 106th Ave NE, Bellevue, WA 98004"),
+    )
+
+    # Leads
+    await upsert(
+        session, Lead, VP_LEAD_1_ID,
+        dict(business_id=VISION_PRO_ID, customer_id=VP_CUSTOMER_1_ID,
+             stage="booked", service_id=VP_SERVICE_EXAM_ID, source="vapi_inbound",
+             intake_json={"last_exam_year": 2023, "insurance_carrier": "VSP", "prescription_change": True},
+             score=85),
+    )
+    await upsert(
+        session, Lead, VP_LEAD_2_ID,
+        dict(business_id=VISION_PRO_ID, customer_id=VP_CUSTOMER_2_ID,
+             stage="qualified", service_id=VP_SERVICE_DRY_EYE_ID, source="vapi_inbound",
+             intake_json={"dry_eye_symptoms_duration": "6 months", "prior_treatment": False, "contact_lens_wearer": True},
+             score=78),
+    )
+    await upsert(
+        session, Lead, VP_LEAD_3_ID,
+        dict(business_id=VISION_PRO_ID, customer_id=VP_CUSTOMER_3_ID,
+             stage="booked", service_id=VP_SERVICE_PEDIATRIC_ID, source="missed_call",
+             intake_json={"child_age": 7, "school_vision_concerns": True, "insurance_carrier": "EyeMed"},
+             score=90),
+    )
+    await upsert(
+        session, Lead, VP_LEAD_4_ID,
+        dict(business_id=VISION_PRO_ID, customer_id=VP_CUSTOMER_4_ID,
+             stage="new", service_id=VP_SERVICE_CL_FIT_ID, source="missed_call",
+             intake_json={"current_lens_type": "soft daily", "comfort_issues": "dryness"},
+             score=60),
+    )
+
+    # Upcoming bookings (2026-05-19 and 2026-05-20, morning slots PDT)
+    vp_booking_1_start = datetime(2026, 5, 19, 16, 0, 0, tzinfo=timezone.utc)  # 9am PDT
+    await try_upsert(
+        session, Booking, VP_BOOKING_1_ID,
+        dict(business_id=VISION_PRO_ID, lead_id=VP_LEAD_1_ID, customer_id=VP_CUSTOMER_1_ID,
+             service_id=VP_SERVICE_EXAM_ID, provider_id=VP_PROVIDER_WONG_ID,
+             start_time=vp_booking_1_start,
+             end_time=vp_booking_1_start + timedelta(minutes=30),
+             status="scheduled", external_system="google_calendar", sync_status="synced"),
+    )
+    vp_booking_2_start = datetime(2026, 5, 20, 17, 0, 0, tzinfo=timezone.utc)  # 10am PDT
+    await try_upsert(
+        session, Booking, VP_BOOKING_2_ID,
+        dict(business_id=VISION_PRO_ID, lead_id=VP_LEAD_3_ID, customer_id=VP_CUSTOMER_3_ID,
+             service_id=VP_SERVICE_PEDIATRIC_ID, provider_id=VP_PROVIDER_LEE_ID,
+             start_time=vp_booking_2_start,
+             end_time=vp_booking_2_start + timedelta(minutes=40),
+             status="scheduled", external_system="google_calendar", sync_status="synced"),
+    )
+
+    # Follow-ups
+    vp_reminder_due = datetime(2026, 5, 19, 15, 0, 0, tzinfo=timezone.utc)  # 1h before exam
+    async with session.begin_nested():
+        session.add(Followup(
+            business_id=VISION_PRO_ID, lead_id=VP_LEAD_1_ID,
+            trigger_type="appointment_reminder", channel="sms",
+            due_at=vp_reminder_due, status="pending",
+            payload_json={"message": "Reminder: your Vision Pro eye exam is tomorrow at 9am. Reply CONFIRM to confirm."},
+        ))
+    vp_overdue_due = datetime(2026, 5, 14, 17, 0, 0, tzinfo=timezone.utc)  # 10am PDT yesterday
+    async with session.begin_nested():
+        session.add(Followup(
+            business_id=VISION_PRO_ID, lead_id=VP_LEAD_4_ID,
+            trigger_type="missed_call_recovery", channel="sms",
+            due_at=vp_overdue_due, status="pending",
+            payload_json={"message": "Hi! We missed your call — still need help with contact lens fitting? We have same-week openings."},
+        ))
+
+    # Agents
+    for agent_type in ("concierge", "qualification", "booking", "followup"):
+        existing_vp_agent = (
+            await session.execute(
+                select(Agent).where(Agent.business_id == VISION_PRO_ID, Agent.type == agent_type)
+            )
+        ).scalar_one_or_none()
+        if existing_vp_agent is None:
+            session.add(Agent(
+                business_id=VISION_PRO_ID,
+                type=agent_type,
+                instructions=None,
+                opening_message=None,
+                use_knowledge=True,
+                tone="friendly_concise",
+                voice_agent_enabled=True,
+            ))
+
     print("✓ seeded Mike's HVAC")
     print(f"   business_id:        {BUSINESS_ID}")
     print(f"   owner_id:           {OWNER_ID}")
     print(f"   second_business_id: {SECOND_BUSINESS_ID} (Glow Med Spa)")
     print(f"   admin_user_id:      {ADMIN_USER_ID} (david@avansa.ai)")
+    print(f"✓ seeded Vision Pro Optometry")
+    print(f"   business_id:        {VISION_PRO_ID}")
+    print(f"   widget data-business-id matches: {VISION_PRO_ID}")
 
 
 async def main() -> None:
