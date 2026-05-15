@@ -91,38 +91,51 @@ async def _build_conversation_state_prompt(
         return None
 
     conversation = await db.get(Conversation, conversation_uuid)
-    if conversation is None or conversation.lead_id is None:
+    if conversation is None:
         return None
 
-    stmt = (
-        select(Booking)
-        .where(
-            Booking.business_id == business_uuid,
-            Booking.lead_id == conversation.lead_id,
-            Booking.status.in_(["scheduled", "rescheduled"]),
-        )
-        .options(selectinload(Booking.service), selectinload(Booking.provider))
-        .order_by(Booking.start_time.desc())
-        .limit(1)
-    )
-    booking = (await db.execute(stmt)).scalar_one_or_none()
-    if booking is None:
-        return None
+    prompt_lines = ["# Current conversation state"]
 
     business = await db.get(Business, business_uuid)
     tz_name = business.timezone if business else "America/Los_Angeles"
-    local_start = booking.start_time.astimezone(ZoneInfo(tz_name))
-    service_name = booking.service.name if booking.service else "the requested service"
-    provider_name = booking.provider.name if booking.provider else "the assigned provider"
 
-    return (
-        "# Current conversation state\n"
-        f"- This conversation already has a confirmed booking: booking_id={booking.id}.\n"
-        f"- Appointment: {service_name} on {local_start.strftime('%A %B %-d at %-I:%M %p')} "
-        f"with {provider_name}.\n"
-        "- If the customer says okay/thanks after this, acknowledge briefly. "
-        "Do not say there was a booking issue unless a new tool call actually fails."
-    )
+    if conversation.lead_id is not None:
+        stmt = (
+            select(Booking)
+            .where(
+                Booking.business_id == business_uuid,
+                Booking.lead_id == conversation.lead_id,
+                Booking.status.in_(["scheduled", "rescheduled"]),
+            )
+            .options(selectinload(Booking.service), selectinload(Booking.provider))
+            .order_by(Booking.start_time.desc())
+            .limit(1)
+        )
+        booking = (await db.execute(stmt)).scalar_one_or_none()
+        if booking is not None:
+            local_start = booking.start_time.astimezone(ZoneInfo(tz_name))
+            service_name = booking.service.name if booking.service else "the requested service"
+            provider_name = booking.provider.name if booking.provider else "the assigned provider"
+            prompt_lines.extend(
+                [
+                    f"- This conversation already has a confirmed booking: booking_id={booking.id}.",
+                    f"- Appointment: {service_name} on {local_start.strftime('%A %B %-d at %-I:%M %p')} with {provider_name}.",
+                    "- If the customer says okay/thanks after this, acknowledge briefly. Do not say there was a booking issue unless a new tool call actually fails.",
+                ]
+            )
+
+    last_offered_slots = (conversation.state_json or {}).get("last_offered_slots") or []
+    if last_offered_slots:
+        prompt_lines.append("- Last offered availability slots. If the customer accepts one, call create_booking using the exact provider_id and start_time below:")
+        for idx, slot in enumerate(last_offered_slots[:6], 1):
+            prompt_lines.append(
+                f"  {idx}. {slot.get('label')} | service_type={slot.get('service_name')} | "
+                f"provider_id={slot.get('provider_id')} | start_time={slot.get('start_time')}"
+            )
+
+    if len(prompt_lines) == 1:
+        return None
+    return "\n".join(prompt_lines)
 
 
 async def run_chat_turn(

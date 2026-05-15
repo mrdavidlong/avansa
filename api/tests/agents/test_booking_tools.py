@@ -175,6 +175,84 @@ async def test_get_availability_hides_duplicate_provider_times(
     assert sum("8:30 AM" in line for line in slot_lines) == 1
 
 
+async def test_get_availability_persists_last_offered_slots(
+    db: AsyncSession,
+) -> None:
+    business_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    target_day = date.today() + timedelta(days=7)
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        Conversation(
+            id=conversation_id,
+            business_id=business_id,
+            channel="chat",
+            status="open",
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="Furnace Repair",
+            duration_min=90,
+        )
+    )
+    db.add(
+        Provider(
+            id=provider_id,
+            business_id=business_id,
+            name="Carlos Reyes",
+            skills_json=[],
+        )
+    )
+    db.add(
+        ProviderAvailability(
+            provider_id=provider_id,
+            weekday=target_day.weekday(),
+            start_time=time(8, 0),
+            end_time=time(10, 0),
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation_id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": "Furnace Repair",
+                "date_preference": target_day.isoformat(),
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    assert "Wednesday" in result or target_day.strftime("%A") in result
+
+    conversation = await db.get(Conversation, conversation_id)
+    assert conversation is not None
+    offered_slots = conversation.state_json["last_offered_slots"]
+    assert offered_slots[0]["service_name"] == "Furnace Repair"
+    assert offered_slots[0]["provider"] == "Carlos Reyes"
+    assert offered_slots[0]["provider_id"] == str(provider_id)
+    assert offered_slots[0]["start_time"].endswith("+00:00")
+
+
 async def test_create_booking_uses_conversation_lead_when_argument_is_stale(
     db: AsyncSession,
 ) -> None:

@@ -134,6 +134,7 @@ class ConversationRead(ORMSchema):
 
 class ConversationWithMessages(ConversationRead):
     system_prompt: str | None = None
+    state_json: dict[str, Any] = Field(default_factory=dict)
     messages: list[MessageRead] = Field(default_factory=list)
 
 

@@ -26,6 +26,12 @@ def upgrade() -> None:
     )
     op.execute(
         """
+        ALTER TABLE conversations
+        ADD COLUMN IF NOT EXISTS state_json JSONB NOT NULL DEFAULT '{}'::jsonb
+        """
+    )
+    op.execute(
+        """
         WITH prompt_messages AS (
             SELECT DISTINCT ON (conversation_id)
                 id,
@@ -61,6 +67,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(
+        """
+        ALTER TABLE conversations
+        DROP COLUMN IF EXISTS state_json
+        """
+    )
     op.execute(
         """
         ALTER TABLE conversations

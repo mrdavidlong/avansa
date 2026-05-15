@@ -27,6 +27,50 @@ def _dedupe_slots_by_time(slots):
     return deduped
 
 
+async def _save_last_offered_slots(
+    *,
+    conversation_id: str | None,
+    service_name: str,
+    date_preference: str,
+    slots,
+    local_tz,
+) -> None:
+    """Store raw slot metadata on the conversation for the next turn."""
+    if not conversation_id:
+        return
+
+    from uuid import UUID
+
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        return
+
+    db = db_session.get()
+    conversation = await db.get(Conversation, conv_uuid)
+    if conversation is None:
+        return
+
+    state = dict(conversation.state_json or {})
+    state["last_offered_slots"] = [
+        {
+            "label": slot.label(),
+            "service_name": service_name,
+            "date_preference": date_preference,
+            "provider": slot.provider_name,
+            "provider_id": slot.provider_id,
+            "start_time": slot.start.isoformat(),
+            "end_time": slot.end.isoformat(),
+            "local_date": slot.start.astimezone(local_tz).date().isoformat(),
+            "local_start_time": slot.start.astimezone(local_tz).strftime("%-I:%M %p"),
+            "local_end_time": slot.end.astimezone(local_tz).strftime("%-I:%M %p"),
+        }
+        for slot in slots
+    ]
+    conversation.state_json = state
+    await db.flush()
+
+
 def _parse_date_preference(preference: str) -> tuple["date", "date"]:
     """Convert a human date preference string to a (start, end) date range.
 
@@ -178,6 +222,13 @@ async def get_availability(
         slots_by_date = {slot.start.astimezone(local_tz).date() for slot in slots}
         no_slot_dates = [day for day in requested_dates if day not in slots_by_date]
         visible_slots = slots[:MAX_AVAILABILITY_SLOTS]
+        await _save_last_offered_slots(
+            conversation_id=current_conversation_id.get(None),
+            service_name=service.name,
+            date_preference=date_preference,
+            slots=visible_slots,
+            local_tz=local_tz,
+        )
 
         # Include provider_id and ISO start_time so the agent can pass them
         # directly to create_booking without having to guess or invent values.
