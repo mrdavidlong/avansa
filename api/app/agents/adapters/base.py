@@ -24,7 +24,8 @@ class Slot:
     tz: str = "UTC"  # business timezone name, e.g. "America/Los_Angeles"
 
     def label(self) -> str:
-        """Human-readable label for the slot, e.g. 'Wednesday May 13, 10:00–11:30 AM'."""
+        """Human-readable label for the slot, e.g. 'Wednesday May 13, 10:00 AM to 11:30 AM'.
+        Uses 'to' instead of an en-dash so TTS reads it naturally as a range."""
         import pytz
         local_tz = pytz.timezone(self.tz)
         local_start = self.start.astimezone(local_tz)
@@ -32,7 +33,7 @@ class Slot:
         day = local_start.strftime("%A %B %-d")
         t_start = local_start.strftime("%-I:%M %p")
         t_end = local_end.strftime("%-I:%M %p")
-        return f"{day}, {t_start}–{t_end}"
+        return f"{day}, {t_start} to {t_end}"
 
 
 @dataclass

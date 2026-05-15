@@ -350,7 +350,7 @@ async def vapi_webhook(
                 call_id=call_id,
                 tool_call_id=tool_call_id,
                 tool_name=tool_name,
-                result_preview=result_str[:240],
+                result_preview=result_str[:1500],
             )
             results.append({"toolCallId": tool_call_id, "result": result_str})
 
