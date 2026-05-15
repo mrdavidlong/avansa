@@ -39,6 +39,9 @@ function formatDate(iso: string) {
 
 function formatTime(iso: string) {
   return new Date(iso).toLocaleString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
     hour: "numeric",
     minute: "2-digit",
   });
@@ -320,8 +323,7 @@ export default async function LeadDetailPage({
                         ? "AI"
                         : msg.sender_type === "owner"
                           ? "Owner"
-                          : "Customer"}{" "}
-                      · {formatTime(msg.created_at)}
+                          : "Customer"}
                     </span>
                     <div
                       className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
@@ -332,6 +334,9 @@ export default async function LeadDetailPage({
                     >
                       {msg.body}
                     </div>
+                    <span className="text-[10px] text-slate-400 px-1">
+                      {formatTime(msg.created_at)}
+                    </span>
                     {msg.tool_calls_json && (
                       <span className="text-[10px] text-slate-400 px-1">
                         🔧 tool call
