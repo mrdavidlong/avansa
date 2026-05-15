@@ -218,5 +218,3 @@ V1 phone number: Vapi-provisioned. V1.5: port owner's existing business number.
 - Website builder
 - Payment processing
 - Per-user permissions on knowledge base
-
-All of these are GoHighLevel features. We are not GoHighLevel.

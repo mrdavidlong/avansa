@@ -13,12 +13,14 @@ from app.api.v1 import (
     followups,
     leads,
     me,
+    overview,
     providers,
     services,
     vapi,
 )
 
 api_v1 = APIRouter()
+api_v1.include_router(overview.router, prefix="/overview", tags=["overview"])
 api_v1.include_router(business.router, prefix="/business", tags=["business"])
 api_v1.include_router(conversations.router, prefix="/conversations", tags=["conversations"])
 api_v1.include_router(leads.router, prefix="/leads", tags=["leads"])

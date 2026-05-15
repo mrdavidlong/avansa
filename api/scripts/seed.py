@@ -26,6 +26,7 @@ from app.models import (
     Business,
     Customer,
     default_business_settings,
+    Followup,
     KnowledgeSource,
     Lead,
     Provider,
@@ -52,9 +53,18 @@ SERVICE_FURNACE_TUNEUP_ID = UUID("44444444-4444-4444-4444-444444444404")
 SERVICE_FURNACE_REPAIR_ID = UUID("44444444-4444-4444-4444-444444444405")
 CUSTOMER_A_ID = UUID("55555555-5555-5555-5555-555555555501")
 CUSTOMER_B_ID = UUID("55555555-5555-5555-5555-555555555502")
+CUSTOMER_C_ID = UUID("55555555-5555-5555-5555-555555555503")
+CUSTOMER_D_ID = UUID("55555555-5555-5555-5555-555555555504")
+CUSTOMER_E_ID = UUID("55555555-5555-5555-5555-555555555505")
 LEAD_A_ID = UUID("66666666-6666-6666-6666-666666666601")
 LEAD_B_ID = UUID("66666666-6666-6666-6666-666666666602")
+LEAD_C_ID = UUID("66666666-6666-6666-6666-666666666603")
+LEAD_D_ID = UUID("66666666-6666-6666-6666-666666666604")
+LEAD_E_ID = UUID("66666666-6666-6666-6666-666666666605")
 BOOKING_ID = UUID("77777777-7777-7777-7777-777777777701")
+BOOKING_TODAY_A_ID = UUID("77777777-7777-7777-7777-777777777702")
+BOOKING_TODAY_B_ID = UUID("77777777-7777-7777-7777-777777777703")
+BOOKING_SYNC_ERR_ID = UUID("77777777-7777-7777-7777-777777777704")
 
 
 async def upsert(session: AsyncSession, model, pk_value, defaults: dict):
@@ -65,6 +75,15 @@ async def upsert(session: AsyncSession, model, pk_value, defaults: dict):
         session.add(obj)
         await session.flush()
     return obj
+
+
+async def try_upsert(session: AsyncSession, model, pk_value, defaults: dict):
+    """Upsert inside a savepoint; silently skips on any constraint violation."""
+    try:
+        async with session.begin_nested():
+            await upsert(session, model, pk_value, defaults)
+    except Exception:
+        pass
 
 
 async def seed(session: AsyncSession) -> None:
@@ -261,6 +280,43 @@ async def seed(session: AsyncSession) -> None:
             address="5678 Oak Ave, Kirkland, WA 98033",
         ),
     )
+    await upsert(
+        session,
+        Customer,
+        CUSTOMER_C_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            name="Sarah Chen",
+            phone="+12065553001",
+            email="schen@example.com",
+            address="900 Bellevue Way NE, Bellevue, WA 98004",
+            preferences_json={"contact_method": "sms"},
+        ),
+    )
+    await upsert(
+        session,
+        Customer,
+        CUSTOMER_D_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            name="Mike Rodriguez",
+            phone="+12065554002",
+            email="mrodriguez@example.com",
+            address="1420 5th Ave, Seattle, WA 98101",
+        ),
+    )
+    await upsert(
+        session,
+        Customer,
+        CUSTOMER_E_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            name="Tom Hayes",
+            phone="+12065555003",
+            email="thayes@example.com",
+            address="222 Mercer St, Seattle, WA 98109",
+        ),
+    )
 
     # ── Leads ──────────────────────────────────────────────────────────────
     await upsert(
@@ -295,9 +351,52 @@ async def seed(session: AsyncSession) -> None:
             score=90,
         ),
     )
+    # Missed-call recovery leads — these power the "Recovered leads" KPI
+    await upsert(
+        session,
+        Lead,
+        LEAD_C_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            customer_id=CUSTOMER_C_ID,
+            stage="booked",
+            service_id=SERVICE_AC_TUNEUP_ID,
+            source="missed_call",
+            intake_json={"system_age_years": 4, "last_service_year": 2024},
+            score=80,
+        ),
+    )
+    await upsert(
+        session,
+        Lead,
+        LEAD_D_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            customer_id=CUSTOMER_D_ID,
+            stage="qualified",
+            service_id=SERVICE_FURNACE_REPAIR_ID,
+            source="missed_call",
+            intake_json={"symptom": "won't start", "system_age_years": 8},
+            score=65,
+        ),
+    )
+    await upsert(
+        session,
+        Lead,
+        LEAD_E_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            customer_id=CUSTOMER_E_ID,
+            stage="new",
+            service_id=SERVICE_FURNACE_TUNEUP_ID,
+            source="missed_call",
+            intake_json={"system_age_years": 3},
+            score=55,
+        ),
+    )
 
     # ── Bookings ───────────────────────────────────────────────────────────
-    # Fixed datetime (2026-05-15 10am PT = 17:00 UTC) so re-runs upsert, not duplicate.
+    # Existing booking: 2026-05-15 10am PT = 17:00 UTC
     booking_start = datetime(2026, 5, 15, 17, 0, 0, tzinfo=timezone.utc)
     await upsert(
         session,
@@ -313,43 +412,147 @@ async def seed(session: AsyncSession) -> None:
             end_time=booking_start + timedelta(minutes=90),
             status="scheduled",
             external_system="google_calendar",
-            sync_status="pending",
+            sync_status="synced",
+        ),
+    )
+    # Today's bookings (2026-05-14 in PDT = UTC-7)
+    # 10am PDT = 17:00 UTC; 2pm PDT = 21:00 UTC
+    today_10am_utc = datetime(2026, 5, 14, 17, 0, 0, tzinfo=timezone.utc)
+    today_2pm_utc = datetime(2026, 5, 14, 21, 0, 0, tzinfo=timezone.utc)
+    # Use try_upsert so a re-run on a live DB skips on overlap constraint
+    await try_upsert(
+        session,
+        Booking,
+        BOOKING_TODAY_A_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            lead_id=LEAD_C_ID,
+            customer_id=CUSTOMER_C_ID,
+            service_id=SERVICE_AC_TUNEUP_ID,
+            provider_id=PROVIDER_CARLOS_ID,  # Carlos handles 10am slot
+            start_time=today_10am_utc,
+            end_time=today_10am_utc + timedelta(minutes=60),
+            status="scheduled",
+            external_system="google_calendar",
+            sync_status="synced",
+        ),
+    )
+    await try_upsert(
+        session,
+        Booking,
+        BOOKING_TODAY_B_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            lead_id=LEAD_E_ID,
+            customer_id=CUSTOMER_E_ID,
+            service_id=SERVICE_FURNACE_TUNEUP_ID,
+            provider_id=PROVIDER_CARLOS_ID,
+            start_time=today_2pm_utc,
+            end_time=today_2pm_utc + timedelta(minutes=60),
+            status="scheduled",
+            external_system="google_calendar",
+            sync_status="synced",
+        ),
+    )
+    # Booking with sync error — populates the "Needs attention" alert
+    sync_err_start = datetime(2026, 5, 14, 22, 0, 0, tzinfo=timezone.utc)  # 3pm PDT
+    await try_upsert(
+        session,
+        Booking,
+        BOOKING_SYNC_ERR_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            lead_id=LEAD_D_ID,
+            customer_id=CUSTOMER_D_ID,
+            service_id=SERVICE_FURNACE_REPAIR_ID,
+            provider_id=PROVIDER_MIKE_ID,
+            start_time=sync_err_start,
+            end_time=sync_err_start + timedelta(minutes=90),
+            status="scheduled",
+            external_system="google_calendar",
+            sync_status="error",
         ),
     )
 
+    # ── Follow-ups ─────────────────────────────────────────────────────────
+    # Overdue: due yesterday, still pending (fires "Needs attention")
+    yesterday_10am = datetime(2026, 5, 13, 17, 0, 0, tzinfo=timezone.utc)  # 10am PDT
+    async with session.begin_nested():
+        session.add(
+            Followup(
+                business_id=BUSINESS_ID,
+                lead_id=LEAD_D_ID,
+                trigger_type="missed_call_recovery",
+                channel="sms",
+                due_at=yesterday_10am,
+                status="pending",
+                payload_json={"message": "Hi! We missed your call — still need help with your furnace?"},
+            )
+        )
+    async with session.begin_nested():
+        session.add(
+            Followup(
+                business_id=BUSINESS_ID,
+                lead_id=LEAD_A_ID,
+                trigger_type="quote_followup",
+                channel="sms",
+                due_at=today_2pm_utc,
+                status="pending",
+                payload_json={"message": "Following up on your AC tune-up quote — any questions?"},
+            )
+        )
+    async with session.begin_nested():
+        session.add(
+            Followup(
+                business_id=BUSINESS_ID,
+                trigger_type="appointment_reminder",
+                channel="sms",
+                due_at=today_10am_utc - timedelta(hours=1),  # 1h before appointment
+                status="pending",
+                payload_json={"message": "Reminder: Mike's HVAC arrives today at 10am for your AC tune-up."},
+            )
+        )
+
     # ── Knowledge sources ──────────────────────────────────────────────────
-    session.add(
-        KnowledgeSource(
-            business_id=BUSINESS_ID,
-            source_type="text",
-            name="Service area & dispatch rules",
-            status="pending",
-            source_uri=None,
-        )
-    )
-    session.add(
-        KnowledgeSource(
-            business_id=BUSINESS_ID,
-            source_type="text",
-            name="Pricing sheet — 2026",
-            status="pending",
-            source_uri=None,
-        )
-    )
+    for ks_name in ("Service area & dispatch rules", "Pricing sheet — 2026"):
+        existing_ks = (
+            await session.execute(
+                select(KnowledgeSource).where(
+                    KnowledgeSource.business_id == BUSINESS_ID,
+                    KnowledgeSource.name == ks_name,
+                ).limit(1)
+            )
+        ).scalars().first()
+        if existing_ks is None:
+            session.add(
+                KnowledgeSource(
+                    business_id=BUSINESS_ID,
+                    source_type="text",
+                    name=ks_name,
+                    status="pending",
+                    source_uri=None,
+                )
+            )
 
     # ── Agents (default config for a new business) ─────────────────────────
     for agent_type in ("concierge", "qualification", "booking", "followup"):
-        session.add(
-            Agent(
-                business_id=BUSINESS_ID,
-                type=agent_type,
-                instructions=None,  # falls back to defaults in code
-                opening_message=None,
-                use_knowledge=True,
-                tone="friendly_concise",
-                voice_agent_enabled=True,
+        existing_agent = (
+            await session.execute(
+                select(Agent).where(Agent.business_id == BUSINESS_ID, Agent.type == agent_type)
             )
-        )
+        ).scalar_one_or_none()
+        if existing_agent is None:
+            session.add(
+                Agent(
+                    business_id=BUSINESS_ID,
+                    type=agent_type,
+                    instructions=None,
+                    opening_message=None,
+                    use_knowledge=True,
+                    tone="friendly_concise",
+                    voice_agent_enabled=True,
+                )
+            )
 
     print("✓ seeded Mike's HVAC")
     print(f"   business_id:        {BUSINESS_ID}")

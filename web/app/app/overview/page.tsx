@@ -1,24 +1,72 @@
 import { Card, CardHeader, CardTitle, CardValue, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
+import { api, type OverviewData } from "@/lib/api";
 
-// TODO: replace these with live data from /api/v1/* once the dashboard is
-// wired to the seed business. For now the page renders deterministic numbers
-// so we can ship the skeleton today.
-const kpis = [
-  { label: "Recovered leads", value: "14", note: "+9 this week" },
-  { label: "Bookings today", value: "6", note: "3 from missed-call recovery" },
-  { label: "First-response time", value: "8s", note: "median" },
-  { label: "Follow-ups due", value: "11", note: "4 overdue" },
-];
+function formatRelativeTime(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
 
-const recentActivity = [
-  { time: "just now", text: "Booked: Sarah Chen — AC tune-up, Thu 2:00 PM" },
-  { time: "3 min ago", text: "New lead: Mike Rodriguez — Drain cleaning" },
-  { time: "7 min ago", text: "Recovered: Jen Park — Missed call → SMS reply" },
-  { time: "12 min ago", text: "Booked: Tom Hayes — Furnace inspection, Fri 10:00 AM" },
-];
+export default async function OverviewPage() {
+  let data: OverviewData | null = null;
+  try {
+    data = await api.getOverview();
+  } catch {
+    // API unavailable — page renders with placeholder dashes
+  }
 
-export default function OverviewPage() {
+  const kpis = [
+    {
+      label: "Recovered leads",
+      value: data ? String(data.recovered_leads_total) : "—",
+      note: data ? `+${data.recovered_leads_this_week} this week` : "",
+    },
+    {
+      label: "Bookings today",
+      value: data ? String(data.bookings_today) : "—",
+      note: data && data.bookings_from_recovery_today > 0
+        ? `${data.bookings_from_recovery_today} from missed-call recovery`
+        : "scheduled today",
+    },
+    {
+      label: "Follow-ups due",
+      value: data ? String(data.followups_pending) : "—",
+      note: data && data.followups_overdue > 0
+        ? `${data.followups_overdue} overdue`
+        : "pending",
+    },
+    {
+      label: "Sync errors",
+      value: data ? String(data.sync_errors) : "—",
+      note: data && data.sync_errors === 0 ? "all clear" : "need review",
+    },
+  ];
+
+  const attentionItems = data
+    ? [
+        data.followups_overdue > 0 && {
+          text: `${data.followups_overdue} overdue follow-up${data.followups_overdue !== 1 ? "s" : ""} from qualified leads`,
+          badge: "Overdue",
+          color: "rose",
+        },
+        data.sync_errors > 0 && {
+          text: `${data.sync_errors} booking${data.sync_errors !== 1 ? "s" : ""} failed to sync to Google Calendar`,
+          badge: "Review",
+          color: "amber",
+        },
+        data.bookings_from_recovery_today > 0 && {
+          text: `${data.bookings_from_recovery_today} missed-call lead${data.bookings_from_recovery_today !== 1 ? "s" : ""} converted to bookings today`,
+          badge: "Win",
+          color: "emerald",
+        },
+      ].filter(Boolean)
+    : [];
+
   return (
     <div>
       <PageHeader
@@ -49,15 +97,21 @@ export default function OverviewPage() {
           </CardHeader>
           <CardContent>
             <ul className="divide-y divide-slate-100">
-              {recentActivity.map((a, i) => (
-                <li
-                  key={i}
-                  className="flex items-center justify-between py-3 text-sm"
-                >
-                  <span className="text-slate-700">{a.text}</span>
-                  <span className="text-xs text-slate-400">{a.time}</span>
-                </li>
-              ))}
+              {data && data.recent_activity.length > 0 ? (
+                data.recent_activity.map((a, i) => (
+                  <li
+                    key={i}
+                    className="flex items-center justify-between py-3 text-sm"
+                  >
+                    <span className="text-slate-700">{a.text}</span>
+                    <span className="text-xs text-slate-400">
+                      {formatRelativeTime(a.occurred_at)}
+                    </span>
+                  </li>
+                ))
+              ) : (
+                <li className="py-3 text-sm text-slate-400">No recent activity</li>
+              )}
             </ul>
           </CardContent>
         </Card>
@@ -69,32 +123,30 @@ export default function OverviewPage() {
             </h2>
           </CardHeader>
           <CardContent>
-            <ul className="space-y-3 text-sm">
-              <li className="flex items-center justify-between">
-                <span className="text-slate-700">
-                  3 missed-call leads asked for same-day service
-                </span>
-                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
-                  Urgent
-                </span>
-              </li>
-              <li className="flex items-center justify-between">
-                <span className="text-slate-700">
-                  4 overdue follow-ups from yesterday's qualified leads
-                </span>
-                <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">
-                  Overdue
-                </span>
-              </li>
-              <li className="flex items-center justify-between">
-                <span className="text-slate-700">
-                  1 booking failed to sync to Google Calendar
-                </span>
-                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
-                  Review
-                </span>
-              </li>
-            </ul>
+            {attentionItems.length > 0 ? (
+              <ul className="space-y-3 text-sm">
+                {attentionItems.map((item, i) => {
+                  if (!item) return null;
+                  const colorMap: Record<string, string> = {
+                    rose: "bg-rose-50 text-rose-700",
+                    amber: "bg-amber-50 text-amber-700",
+                    emerald: "bg-emerald-50 text-emerald-700",
+                  };
+                  return (
+                    <li key={i} className="flex items-center justify-between">
+                      <span className="text-slate-700">{item.text}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-xs font-medium ${colorMap[item.color] ?? "bg-slate-100 text-slate-600"}`}
+                      >
+                        {item.badge}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="text-sm text-slate-400">All clear — nothing urgent right now.</p>
+            )}
           </CardContent>
         </Card>
       </div>

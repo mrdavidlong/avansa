@@ -364,6 +364,26 @@ class ChatMessageResponse(BaseModel):
     conversation_id: str
 
 
+# ── Overview ─────────────────────────────────────────────────────
+
+
+class ActivityItem(BaseModel):
+    kind: Literal["booking", "lead", "recovery", "followup"]
+    text: str
+    occurred_at: datetime
+
+
+class OverviewResponse(BaseModel):
+    recovered_leads_total: int
+    recovered_leads_this_week: int
+    bookings_today: int
+    bookings_from_recovery_today: int
+    followups_pending: int
+    followups_overdue: int
+    sync_errors: int
+    recent_activity: list[ActivityItem]
+
+
 # ── Generic ──────────────────────────────────────────────────────
 
 
@@ -375,6 +395,7 @@ class Health(BaseModel):
 
 
 __all__ = [
+    "ActivityItem",
     "AgentRead",
     "AgentUpdate",
     "BookingCreate",
@@ -400,6 +421,7 @@ __all__ = [
     "MeRead",
     "MessageCreate",
     "MessageRead",
+    "OverviewResponse",
     "PaginatedBusinesses",
     "AvailabilitySlotInput",
     "ProviderAvailabilityRead",
