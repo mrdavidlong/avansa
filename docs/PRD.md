@@ -49,7 +49,7 @@ Answer → qualify → book → follow up → sync. Live in an hour. Visible rec
 | Area | Purpose | V1 contents |
 |---|---|---|
 | Home | Public marketing + waitlist + demo | Hero, problem, how-it-works, stats, founder, voice demos, waitlist |
-| Overview | Daily operating dashboard | Recovered leads, today's bookings, needs attention, recent activity |
+| Overview | Daily operating dashboard | Total leads (all-time + 30d), total bookings (30d + today), revenue recovered ($450 × AI-sourced leads), needs attention, recent activity |
 | Inbox | Unified conversation workbench | Chat / phone summary / SMS / missed calls; human takeover; quick reply |
 | Leads | Pipeline of opportunities | List, stage, intake, customer history, suggested booking |
 | Bookings | Appointment operations | List, edit, reschedule, cancel, reassign, sync state, setup |
@@ -64,16 +64,137 @@ Answer → qualify → book → follow up → sync. Live in an hour. Visible rec
 Customer opens chat → Avansa asks intake questions using shared knowledge → creates lead → checks calendar → books valid slot → sends confirmation → logs everything.
 
 ### 8.2 Missed call recovery
-Call rings the business and goes unanswered → Avansa detects missed call → sends SMS within 60 seconds: "Hi, this is [Business]. We missed your call. What service do you need?" → conducts SMS conversation → books or schedules callback.
+
+#### Intended end-to-end flow (V1 design)
+
+```
+1. Customer calls the owner's business number
+2. Owner doesn't answer (on a job, busy, after-hours)
+3. Twilio detects the missed call and fires a webhook to our API
+4. API creates:
+     - Customer row (phone number from caller ID)
+     - Lead row (source="missed_call", stage="new")
+     - Followup row (trigger_type="missed_call_recovery", due_at=now+60s, status="pending")
+5. Background worker (Inngest) fires the SMS at due_at:
+     "Hi, this is [Business Name]. We missed your call — what can we help you with?"
+6. Customer replies → AI conducts intake over SMS → creates booking
+7. Lead appears in owner's Inbox with full SMS transcript
+8. Lead stage advances: new → qualified → booked as the conversation progresses
+```
+
+The SMS conversation is AI-driven text (not a link to call back). The same intake tools used by voice and chat handle the SMS thread.
+
+#### Current implementation status
+
+The **data model** for this flow exists and is fully wired: `Lead`, `Followup`, `Conversation`, and `Message` rows all support missed-call leads. The Vapi webhook handler (`api/app/api/v1/vapi.py`) handles live AI voice calls end-to-end.
+
+**Not yet built (V1 implementation items):**
+- Twilio missed-call webhook receiver (endpoint that creates the Lead + Followup when a call goes unanswered)
+- Follow-up background worker (Inngest job that reads `status="pending"` rows and fires them via Twilio SMS at `due_at`)
+- Inbound SMS reply handler (Twilio webhook that routes a customer's SMS reply into the AI conversation loop)
+
+#### Demo story (a16z May 17)
+
+The three missed-call leads in the demo (`David Chen / Furnace repair`, `Emma Wilson / Furnace tune-up`, and the booked `Carlos Ramirez / AC tune-up`) are **manually seeded** rows that represent what the system will create automatically once the Twilio webhook is wired. They are tagged `source="missed_call"` and show as "Recovered" leads in the KPI and in the Overview page's Recent Activity feed.
+
+If these leads are not visible on the Leads page, run `make seed` from the `api/` directory to re-apply the seed data.
+
+#### Why missed calls still happen even with AI voice
+
+Avansa voice (§8.3) only answers calls forwarded to the AI line. Forwarding requires the owner to configure their existing business number — a one-time setup that may not happen on day one. Additionally, if the owner is already on a call (busy), conditional forwarding may not trigger. Missed-call SMS recovery is the **zero-setup complement**: it requires only a Twilio webhook and works regardless of whether voice AI is active.
+
+**Lead source tagging:** `source=missed_call` for SMS recovery leads, `source=vapi_inbound` for AI-answered voice calls. Both count toward the "Revenue Recovered" KPI.
+
+#### Detecting missed calls on AT&T / T-Mobile numbers (not Twilio)
+
+Most small service business owners use a personal AT&T or T-Mobile cell as their business number. Twilio has no visibility into calls that never touch Twilio infrastructure. There are three patterns, in order of V1 priority:
+
+**Pattern A — Twilio-provisioned business line (best, V1 default for new signups)**
+Owner uses a Twilio/Vapi-provisioned local number as their advertised business line. All calls flow through Twilio, so Twilio detects no-answers natively and fires our webhook. The owner's personal cell is never the customer-facing number. This is the cleanest path and the onboarding default for new Avansa customers.
+
+**Pattern B — Proxy routing through Twilio (V1, for owners keeping their existing number)**
+Owner keeps their AT&T/T-Mobile number but sets up unconditional forwarding to a Twilio "tracking" number. Twilio rings the owner's real cell via a bridge (simultaneous ring). If the owner answers: Twilio bridges the call transparently. If no answer: Twilio detects the miss and fires our webhook. The customer calls the AT&T number; everything else flows through Twilio. This requires a one-time Twilio number provision and a forwarding code on the owner's carrier.
+
+**Pattern C — Number porting (V1.1)**
+Owner ports their existing AT&T/T-Mobile number to Twilio. Avansa handles the port-in request. After porting, full call-event visibility without any forwarding setup. Best long-term UX, but porting has a 1–3 week carrier delay and some owners resist giving up a personal number.
+
+**What we cannot do:** detect missed calls on a carrier number that *never* routes through Twilio at any point. If an owner's AT&T number goes straight to AT&T voicemail without forwarding, we have no signal. Pattern A or B is a prerequisite.
+
+For the a16z demo: Pattern A is assumed (Mike's HVAC has a Twilio/Vapi number provisioned during onboarding).
 
 ### 8.3 AI-answered phone call (after-hours or fallback)
-Phone rings → Vapi assistant answers → conducts intake → books → texts customer a confirmation → owner sees full transcript and booking in dashboard next morning.
+Phone rings → owner doesn't pick up within N rings → call forwards to Vapi AI line → AI assistant answers, conducts intake → books → texts customer a confirmation → owner sees full transcript and booking in dashboard next morning.
 
 ### 8.4 Owner edit / cancel / reschedule
 Owner opens booking → edits in Avansa → syncs to Google Calendar → notifies customer → timeline event logged.
 
 ### 8.5 Follow-up
-For qualified-but-unbooked leads: configurable sequence (24h, 72h, 1 week). Stops on book, decline, or unsubscribe.
+
+Follow-ups are **proactive, scheduled outreach** that Avansa sends on behalf of the business. They are not reactive (like inbox replies) — they are queued actions created by system events and executed by a background worker (Inngest job in V1).
+
+**Why follow-ups matter:** Most revenue loss in service businesses is not from bad calls — it's from silence after the call ends. A technician misses a call while on the job. A customer gets a quote but doesn't hear back for three days. A completed job gets no review request. Follow-ups close those gaps automatically.
+
+#### Four follow-up types
+
+| Trigger type | What creates it | Default timing | Channel |
+|---|---|---|---|
+| `missed_call_recovery` | Call rings the business, owner doesn't answer | 60 seconds after missed call | SMS |
+| `quote_followup` | Lead created (stage: new or qualified) but no booking made | 24h, then 72h, then 7 days | SMS |
+| `appointment_reminder` | Booking created in `scheduled` state | 24h before appointment start | SMS |
+| `review_request` | Booking moves to `completed` | 24h after appointment end | SMS |
+
+#### How a follow-up is created
+
+System events (missed call webhook, lead creation, booking state change) trigger follow-up row creation in the `followups` table:
+
+```
+Event occurs (e.g., missed call detected via Vapi/Twilio webhook)
+  → INSERT Followup(
+       trigger_type = "missed_call_recovery",
+       lead_id      = <linked lead if one exists>,
+       channel      = "sms",
+       due_at       = now() + 60 seconds,
+       status       = "pending",
+       payload_json = { customer_phone, business_name, message_text }
+    )
+```
+
+For multi-step sequences (quote_followup), all three rows are created upfront with staggered `due_at` values. The sequence is cancelled as a group if the lead books before a later step fires.
+
+#### Follow-up status lifecycle
+
+```
+pending → sent          (auto-sent by background worker at due_at)
+pending → dismissed     (owner cancels, or lead books, or customer replies "stop")
+sent    → (resolved)    (no further action needed)
+pending → failed        (Twilio delivery failure)
+```
+
+- **`pending`**: queued, not yet sent. Owner can see the message in the dashboard and dismiss it before it fires.
+- **`sent`**: delivered; `sent_at` timestamp recorded. No further action unless customer replies.
+- **`dismissed`**: owner cancelled it, or system auto-dismissed because the lead booked.
+- **`failed`**: delivery error; shown in dashboard for owner awareness.
+
+Follow-ups fire automatically at `due_at` — no approval step required. The owner's control is **dismiss before it sends**, not approve before it sends. This keeps the workflow simple and low-friction; owners don't need to babysit a queue to get value.
+
+**Future consideration (V1.5):** Owner approval mode — hold follow-ups in `pending` until explicitly approved, for pilots that want tighter control before trusting the system.
+
+#### How a follow-up is resolved
+
+A follow-up is "resolved" when it reaches a terminal status (`sent`, `dismissed`, `failed`). Three resolution paths:
+
+1. **Auto-sent by background worker.** The Inngest job checks for `status="pending"` rows with `due_at ≤ now()` and fires them via Twilio. Sets `status="sent"`, `sent_at=now()`.
+
+2. **Owner-dismissed.** Owner opens the Follow-ups tab, previews the queued message, clicks Dismiss. Sets `status="dismissed"`. Cannot be undone.
+
+3. **Auto-dismissed by system.** If a lead books (stage moves to "booked"), all `pending` follow-ups linked to that `lead_id` are set to `dismissed`. Same if a customer replies with "stop" or "no thanks" — that reply triggers a dismissal of all remaining steps in the sequence.
+
+#### Owner dashboard view (Follow-ups tab)
+
+- **Overdue**: `status="pending"`, `due_at` in the past — shown with a red badge; something failed to fire or needs attention.
+- **Due**: `status="pending"`, `due_at` is today — ready to send.
+- **Scheduled**: `status="pending"`, `due_at` is in the future — upcoming in the queue.
+- **Sent / Dismissed**: history view; filterable.
 
 ### 8.6 Phone integration via call forwarding (V1 default)
 Most service businesses don't want to switch phone numbers. Avansa accommodates this with conditional call forwarding:
@@ -125,8 +246,12 @@ Port-in (full number takeover) deferred to V1.1.
 | Booking | Create from lead | P0 |
 | Booking | Edit, reschedule, cancel, reassign | P0 |
 | Booking | Two-way sync with Google Calendar | P0 |
-| Follow-up | Due / overdue / scheduled queue | P0 |
-| Follow-up | Missed-call recovery template + qualified-lead follow-up template | P0 |
+| Follow-up | Due / overdue / scheduled queue in dashboard | P0 |
+| Follow-up | Missed-call recovery: SMS within 60s, created by missed-call webhook | P0 |
+| Follow-up | Quote follow-up: 3-step sequence (24h / 72h / 7d) created when lead is unbooked | P0 |
+| Follow-up | Appointment reminder: SMS 24h before booking start, created on booking creation | P0 |
+| Follow-up | Review request: SMS 24h after booking completion, created on booking status → completed | P0 |
+| Follow-up | Owner can dismiss any pending follow-up before it fires; system auto-dismisses on lead.stage → booked (no approval gate in V1) | P0 |
 | Knowledge | Shared business knowledge base with RAG | P0 |
 | Knowledge | Upload PDF / paste text / paste URL → indexed | P0 |
 | Settings | Service catalog with duration + intake questions | P0 |

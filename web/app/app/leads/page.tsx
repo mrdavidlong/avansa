@@ -3,15 +3,30 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { api, type Booking, type Lead } from "@/lib/api";
 
-function formatDate(iso: string | undefined) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("en-US", {
+function formatDatePart(date: Date) {
+  return date.toLocaleDateString("en-US", {
     weekday: "short",
     month: "short",
     day: "numeric",
+  });
+}
+
+function formatTimePart(date: Date) {
+  return date.toLocaleTimeString("en-US", {
     hour: "numeric",
     minute: "2-digit",
   });
+}
+
+function renderDateTime(iso: string | undefined) {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  return (
+    <span className="inline-flex flex-wrap gap-x-1.5 gap-y-0.5">
+      <span className="whitespace-nowrap">{formatDatePart(date)},</span>
+      <span className="whitespace-nowrap">{formatTimePart(date)}</span>
+    </span>
+  );
 }
 
 const stageBadgeClass: Record<string, string> = {
@@ -120,7 +135,8 @@ export default async function LeadsPage() {
           </h2>
         </CardHeader>
         <CardContent className="p-0">
-          <table className="w-full text-sm">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[860px] text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-5 py-3 font-medium">Customer</th>
@@ -180,7 +196,7 @@ export default async function LeadsPage() {
                       )}
                     </td>
                     <td className="px-5 py-3 text-xs text-slate-500">
-                      {formatDate(lead.created_at)}
+                      {renderDateTime(lead.created_at)}
                     </td>
                     <td className="px-5 py-3">
                       <Link
@@ -195,6 +211,7 @@ export default async function LeadsPage() {
               })}
             </tbody>
           </table>
+          </div>
         </CardContent>
       </Card>
     </div>

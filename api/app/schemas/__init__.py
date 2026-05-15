@@ -299,7 +299,10 @@ class FollowupRead(ORMSchema):
     trigger_type: str
     channel: Literal["sms", "email", "phone"]
     due_at: datetime
-    status: Literal["scheduled", "sent", "completed", "cancelled"]
+    status: Literal["pending", "approved", "sent", "dismissed", "failed"]
+    message_template_id: str | None
+    payload_json: dict[str, Any]
+    sent_at: datetime | None
 
 
 # ── Knowledge ────────────────────────────────────────────────────
@@ -371,16 +374,25 @@ class ActivityItem(BaseModel):
     kind: Literal["booking", "lead", "recovery", "followup"]
     text: str
     occurred_at: datetime
+    lead_id: UUID | None = None
+    booking_id: UUID | None = None
+    lead_stage: str | None = None
 
 
 class OverviewResponse(BaseModel):
-    recovered_leads_total: int
-    recovered_leads_this_week: int
+    # KPI cards
+    total_leads: int
+    leads_last_30d: int
+    bookings_total: int
+    bookings_last_30d: int
+    bookings_future: int
     bookings_today: int
-    bookings_from_recovery_today: int
-    followups_pending: int
+    recovered_revenue_total: int   # recovered leads × AVG_TICKET_USD
+    recovered_revenue_30d: int
+    # Needs attention (shown only when > 0)
     followups_overdue: int
     sync_errors: int
+    bookings_from_recovery_today: int
     recent_activity: list[ActivityItem]
 
 

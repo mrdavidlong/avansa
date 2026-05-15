@@ -63,6 +63,8 @@
 
 All tables have `business_id` FK and indexed for tenant isolation.
 
+→ Full ER + field notes: [ARCHITECTURE_DETAILS.md — Data Model](ARCHITECTURE_DETAILS.md#data-model)
+
 ## 4. Booking integration adapter
 
 One Python ABC interface, multiple implementations. 
@@ -88,6 +90,8 @@ class BookingAdapter(ABC):
 ```
 
 V1: `GoogleCalendarAdapter`. V1.5: `HousecallProAdapter`. V2: `BoulevardAdapter`, `MindbodyAdapter`.
+
+→ Algorithm walkthrough + code: [ARCHITECTURE_DETAILS.md — Availability Algorithm](ARCHITECTURE_DETAILS.md#availability-algorithm)
 
 ## 5. Scheduling logic (V1)
 
@@ -133,6 +137,8 @@ Every tool call writes to `tool_logs` via `write_tool_log()`.
 
 **Multi-agent story**: Four independently-configurable agent types in the `agents` table (concierge, qualification, booking, followup). The concierge config is active for all live conversations. Other types are loaded by their respective nodes in future iterations (V1.5+) or background Inngest jobs (followup agent).
 
+→ Deep-dive: [ARCHITECTURE_DETAILS.md — Agent Runtime](ARCHITECTURE_DETAILS.md#agent-runtime)
+
 ## 7. RAG and knowledge
 
 - One shared knowledge base per business under Settings
@@ -155,6 +161,8 @@ V1 modes:
 | Human takeover mid-call | Conversation flag set | Vapi transfers call to owner; conversation thread continues |
 
 V1 phone number: Vapi-provisioned. V1.5: port owner's existing business number.
+
+→ Webhook flow + sequence diagrams: [ARCHITECTURE_DETAILS.md — Vapi Webhook Flow](ARCHITECTURE_DETAILS.md#vapi-webhook-flow)
 
 ## 9. API surface (FastAPI)
 
