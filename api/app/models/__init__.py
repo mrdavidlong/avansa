@@ -121,6 +121,7 @@ class Conversation(Base, UUIDPKMixin, TimestampMixin):
     channel: Mapped[str] = mapped_column(String(16), nullable=False)  # chat | phone | sms
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="open")
     external_thread_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    system_prompt: Mapped[str | None] = mapped_column(Text)
 
     messages: Mapped[list["Message"]] = relationship(
         back_populates="conversation",

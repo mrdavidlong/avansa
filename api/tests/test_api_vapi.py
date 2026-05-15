@@ -88,6 +88,7 @@ async def test_end_of_call_persists_transcript(
         {
             "artifact": {
                 "messages": [
+                    {"role": "system", "content": "Use the business timezone when interpreting dates."},
                     {"role": "user", "content": "I need AC repair"},
                     {"role": "assistant", "content": "I can help with that. What's your address?"},
                     {"role": "user", "content": "123 Main St, Bellevue"},
@@ -106,6 +107,7 @@ async def test_end_of_call_persists_transcript(
     assert conv is not None
     assert conv.channel == "phone"
     assert conv.status == "closed"
+    assert conv.system_prompt == "Use the business timezone when interpreting dates."
 
     # Verify 3 message rows were persisted.
     msg_result = await db.execute(

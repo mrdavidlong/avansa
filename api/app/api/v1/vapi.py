@@ -387,10 +387,14 @@ async def vapi_webhook(
         artifact = message.get("artifact", {})
         transcript_messages = artifact.get("messages", [])
 
+        persisted_messages_count = 0
         for tm in transcript_messages:
             role = tm.get("role", "")
             content = tm.get("content", "") or tm.get("message", "")
             if not content:
+                continue
+            if role == "system":
+                conv.system_prompt = content
                 continue
             sender_type = "customer" if role == "user" else "ai"
             direction = "in" if role == "user" else "out"
@@ -402,6 +406,7 @@ async def vapi_webhook(
                     body=content,
                 )
             )
+            persisted_messages_count += 1
 
         await db.flush()
         log.info(
@@ -409,7 +414,8 @@ async def vapi_webhook(
             call_id=call_id,
             business_id=business_id_str,
             conversation_id=str(conv.id),
-            messages_count=len(transcript_messages),
+            transcript_messages_count=len(transcript_messages),
+            persisted_messages_count=persisted_messages_count,
         )
         return {"status": "ok"}
 

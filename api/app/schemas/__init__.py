@@ -133,6 +133,7 @@ class ConversationRead(ORMSchema):
 
 
 class ConversationWithMessages(ConversationRead):
+    system_prompt: str | None = None
     messages: list[MessageRead] = Field(default_factory=list)
 
 

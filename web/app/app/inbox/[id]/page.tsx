@@ -206,6 +206,21 @@ export default async function InboxConversationPage({
                   {formatDate(conversation.updated_at)}
                 </dd>
               </div>
+              {conversation.system_prompt && (
+                <div className="py-2">
+                  <dt className="text-slate-500">System Prompt</dt>
+                  <dd className="mt-2">
+                    <details>
+                      <summary className="cursor-pointer text-right text-sm font-medium text-slate-700">
+                        View prompt
+                      </summary>
+                      <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
+                        {conversation.system_prompt}
+                      </pre>
+                    </details>
+                  </dd>
+                </div>
+              )}
             </dl>
           </CardContent>
         </Card>

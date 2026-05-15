@@ -85,6 +85,7 @@ async def test_get_availability_lists_unavailable_weekend_day(
 
     assert "Only the slots listed below are currently bookable" in result
     assert "Saturday" in result
+    assert "Friday" not in result
     assert f"No slots are available on {sunday.strftime('%A %B %-d')}" in result
     assert "Sunday" not in "\n".join(
         line for line in result.splitlines() if line.strip().startswith(("1.", "2.", "3.", "4.", "5.", "6."))

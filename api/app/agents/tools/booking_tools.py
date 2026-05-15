@@ -45,15 +45,15 @@ def _parse_date_preference(preference: str) -> tuple["date", "date"]:
         return d, d
     if "today" in preference_lower:
         return today, today
+    if "weekend" in preference_lower:
+        days_to_sat = (5 - today.weekday()) % 7 or 7
+        sat = today + timedelta(days=days_to_sat)
+        return sat, sat + timedelta(days=1)
     if "this week" in preference_lower:
         return today, today + timedelta(days=5)
     if "next week" in preference_lower:
         start = today + timedelta(days=7 - today.weekday())
         return start, start + timedelta(days=4)
-    if "weekend" in preference_lower:
-        days_to_sat = (5 - today.weekday()) % 7 or 7
-        sat = today + timedelta(days=days_to_sat)
-        return sat, sat + timedelta(days=1)
 
     # Try YYYY-MM-DD.
     m = re.search(r"\d{4}-\d{2}-\d{2}", preference)

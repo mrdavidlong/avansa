@@ -342,6 +342,16 @@ export default async function LeadDetailPage({
               })}
             </div>
           )}
+          {conversation?.system_prompt && (
+            <details className="mt-4 border-t border-slate-100 pt-4 text-sm">
+              <summary className="cursor-pointer font-medium text-slate-700">
+                System Prompt
+              </summary>
+              <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
+                {conversation.system_prompt}
+              </pre>
+            </details>
+          )}
         </CardContent>
       </Card>
     </div>

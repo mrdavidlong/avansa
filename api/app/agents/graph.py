@@ -7,6 +7,7 @@ The difference is how messages arrive and how results are persisted.
 from __future__ import annotations
 
 import structlog
+from uuid import UUID
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langgraph.prebuilt import create_react_agent
@@ -157,6 +158,16 @@ async def run_chat_turn(
     )
     if state_prompt:
         system_prompt = f"{system_prompt}\n\n{state_prompt}"
+
+    try:
+        conversation_uuid = UUID(conversation_id)
+    except ValueError:
+        conversation_uuid = None
+
+    conversation = await db.get(Conversation, conversation_uuid) if conversation_uuid else None
+    if conversation is not None:
+        conversation.system_prompt = system_prompt
+        await db.flush()
 
     # Set context variables so tools can access the DB session and IDs.
     token_db = db_session.set(db)
