@@ -29,6 +29,7 @@ from app.adapters.booking.base import (
     Slot,
 )
 from app.adapters.booking.native import NativeCalendarAdapter
+from app.core.config import settings
 from app.models import Booking, Integration
 
 log = logging.getLogger(__name__)
@@ -42,8 +43,8 @@ def _build_service(integration: Integration):
         token=integration.access_token,
         refresh_token=integration.refresh_token,
         token_uri="https://oauth2.googleapis.com/token",
-        client_id=None,  # filled from env at OAuth time; refresh uses the stored refresh_token
-        client_secret=None,
+        client_id=settings.google_client_id,
+        client_secret=settings.google_client_secret,
     )
     if integration.token_expiry and integration.token_expiry < datetime.now(timezone.utc):
         try:

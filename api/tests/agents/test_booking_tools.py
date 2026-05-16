@@ -15,6 +15,7 @@ from app.models import (
     Booking,
     Business,
     Conversation,
+    Integration,
     Lead,
     Provider,
     ProviderAvailability,
@@ -108,6 +109,69 @@ async def test_get_availability_lists_unavailable_weekend_day(
     assert "Sunday" not in "\n".join(
         line for line in result.splitlines() if line.strip().startswith(("1.", "2.", "3.", "4.", "5.", "6."))
     )
+
+
+async def test_get_availability_offers_next_slots_when_requested_day_is_empty(
+    db: AsyncSession,
+) -> None:
+    business_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    tomorrow = date.today() + timedelta(days=1)
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="AC Repair",
+            duration_min=90,
+        )
+    )
+    db.add(
+        Provider(
+            id=provider_id,
+            business_id=business_id,
+            name="Mike Patterson",
+            skills_json=[],
+        )
+    )
+    db.add(
+        ProviderAvailability(
+            provider_id=provider_id,
+            weekday=tomorrow.weekday(),
+            start_time=time(9, 0),
+            end_time=time(12, 0),
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": "AC Repair",
+                "date_preference": "today",
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    assert f"No slots are available on {date.today().strftime('%A %B %-d')}." in result
+    assert "Here are the next available slots instead:" in result
+    assert tomorrow.strftime("%A %B %-d") in result
+    assert "provider_id=" in result
+    assert "start_time=" in result
 
 
 async def test_get_availability_hides_duplicate_provider_times(
@@ -522,3 +586,94 @@ async def test_create_booking_rejects_time_outside_provider_availability(
     assert "not currently available" in result
     bookings = (await db.execute(select(Booking))).scalars().all()
     assert bookings == []
+
+
+async def test_create_booking_uses_native_adapter_without_google_integration(
+    db: AsyncSession,
+) -> None:
+    """Without a google_calendar integration row, bookings must land as external_system='native'."""
+    business_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    lead_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+
+    db.add(Business(id=business_id, name="Test HVAC", timezone="America/Los_Angeles", vertical="hvac", plan="standard"))
+    db.add(ServiceCatalogItem(id=service_id, business_id=business_id, name="Furnace Repair", duration_min=90))
+    db.add(Provider(id=provider_id, business_id=business_id, name="Mike", skills_json=[]))
+    db.add(ProviderAvailability(provider_id=provider_id, weekday=3, start_time=time(8, 0), end_time=time(17, 0)))
+    db.add(Lead(id=lead_id, business_id=business_id, stage="new", service_id=service_id))
+    db.add(Conversation(id=conversation_id, business_id=business_id, lead_id=lead_id, channel="chat", status="open"))
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation_id))
+    try:
+        result = await create_booking.ainvoke({
+            "lead_id": str(lead_id),
+            "provider_id": str(provider_id),
+            "service_type": "Furnace Repair",
+            "start_time": datetime(2026, 5, 21, 20, 0, tzinfo=timezone.utc).isoformat(),
+        })
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    assert "Booking confirmed" in result
+    booking = (await db.execute(select(Booking))).scalar_one()
+    assert booking.external_system == "native"
+
+
+async def test_create_booking_routes_to_google_calendar_when_integration_exists(
+    db: AsyncSession,
+) -> None:
+    """With a google_calendar Integration row, create_booking must use GoogleCalendarAdapter
+    and stamp external_system='google_calendar' with the GCal event ID on the booking row."""
+    from unittest.mock import MagicMock, patch
+
+    business_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    lead_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+
+    db.add(Business(id=business_id, name="Test HVAC", timezone="America/Los_Angeles", vertical="hvac", plan="standard"))
+    db.add(ServiceCatalogItem(id=service_id, business_id=business_id, name="Furnace Repair", duration_min=90))
+    db.add(Provider(id=provider_id, business_id=business_id, name="Mike", skills_json=[]))
+    db.add(ProviderAvailability(provider_id=provider_id, weekday=3, start_time=time(8, 0), end_time=time(17, 0)))
+    db.add(Lead(id=lead_id, business_id=business_id, stage="new", service_id=service_id))
+    db.add(Conversation(id=conversation_id, business_id=business_id, lead_id=lead_id, channel="chat", status="open"))
+    db.add(Integration(
+        business_id=business_id,
+        provider="google_calendar",
+        access_token="fake-token",
+        refresh_token="fake-refresh",
+    ))
+    await db.flush()
+
+    mock_service = MagicMock()
+    mock_service.events.return_value.insert.return_value.execute.return_value = {"id": "gcal-event-123"}
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation_id))
+    try:
+        with patch("app.adapters.booking.google_calendar._build_service", return_value=mock_service):
+            result = await create_booking.ainvoke({
+                "lead_id": str(lead_id),
+                "provider_id": str(provider_id),
+                "service_type": "Furnace Repair",
+                "start_time": datetime(2026, 5, 21, 20, 0, tzinfo=timezone.utc).isoformat(),
+            })
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    assert "Booking confirmed" in result
+    booking = (await db.execute(select(Booking))).scalar_one()
+    assert booking.external_system == "google_calendar"
+    assert booking.external_booking_id == "gcal-event-123"
+    assert booking.sync_status == "synced"

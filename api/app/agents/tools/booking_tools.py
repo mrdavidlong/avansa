@@ -267,6 +267,33 @@ async def get_availability(
         raw_slots = _filter_slots_by_time_preference(raw_slots, date_preference, local_tz)
         slots = _dedupe_slots_by_time(raw_slots)
 
+        fallback_date_start = None
+        fallback_date_end = None
+        fallback_raw_slots = []
+        fallback_slots = []
+        if not slots and date_start == date_end:
+            fallback_date_start = date_start + timedelta(days=1)
+            fallback_date_end = date_start + timedelta(days=7)
+            fallback_raw_slots = await adapter.get_availability(
+                AvailabilityRequest(
+                    business_id=business_id,
+                    service_id=str(service.id),
+                    date_range_start=fallback_date_start,
+                    date_range_end=fallback_date_end,
+                )
+            )
+            fallback_raw_slots = sorted(
+                fallback_raw_slots,
+                key=lambda slot: (slot.start, slot.provider_name),
+            )
+            fallback_raw_slots = _filter_slots_by_time_preference(
+                fallback_raw_slots,
+                date_preference,
+                local_tz,
+            )
+            fallback_slots = _dedupe_slots_by_time(fallback_raw_slots)
+
+        offered_slots = slots or fallback_slots
         await write_tool_log(
             db=db,
             business_id=business_id,
@@ -276,7 +303,11 @@ async def get_availability(
                 "slots_found": len(slots),
                 "provider_options_found": len(raw_slots),
                 "duplicate_provider_options_hidden": len(raw_slots) - len(slots),
-                "slots_returned": min(len(slots), MAX_AVAILABILITY_SLOTS),
+                "fallback_date_start": str(fallback_date_start) if fallback_date_start else None,
+                "fallback_date_end": str(fallback_date_end) if fallback_date_end else None,
+                "fallback_slots_found": len(fallback_slots),
+                "fallback_provider_options_found": len(fallback_raw_slots),
+                "slots_returned": min(len(offered_slots), MAX_AVAILABILITY_SLOTS),
                 "slot_labels": [
                     {
                         "label": slot.label(),
@@ -284,17 +315,17 @@ async def get_availability(
                         "provider_id": slot.provider_id,
                         "start_time": slot.start.isoformat(),
                     }
-                    for slot in slots[:MAX_AVAILABILITY_SLOTS]
+                    for slot in offered_slots[:MAX_AVAILABILITY_SLOTS]
                 ],
             },
         )
 
-        if not slots:
+        if not offered_slots:
             return f"No open slots found for {service.name} {date_preference}. Try a different time range or let the customer know you'll call back to schedule."
 
-        slots_by_date = {slot.start.astimezone(local_tz).date() for slot in slots}
+        slots_by_date = {slot.start.astimezone(local_tz).date() for slot in offered_slots}
         no_slot_dates = [day for day in requested_dates if day not in slots_by_date]
-        visible_slots = slots[:MAX_AVAILABILITY_SLOTS]
+        visible_slots = offered_slots[:MAX_AVAILABILITY_SLOTS]
         await _save_last_offered_slots(
             conversation_id=current_conversation_id.get(None),
             service_name=service.name,
@@ -311,15 +342,17 @@ async def get_availability(
         ]
         for day in no_slot_dates:
             lines.append(f"No slots are available on {day.strftime('%A %B %-d')}.")
+        if fallback_slots:
+            lines.append("Here are the next available slots instead:")
         for i, slot in enumerate(visible_slots, 1):
             lines.append(
                 f"  {i}. {slot.label()} with {slot.provider_name}"
                 f" | provider_id={slot.provider_id}"
                 f" | start_time={slot.start.isoformat()}"
             )
-        if len(slots) > len(visible_slots):
+        if len(offered_slots) > len(visible_slots):
             lines.append(
-                f"{len(slots) - len(visible_slots)} additional slots exist. "
+                f"{len(offered_slots) - len(visible_slots)} additional slots exist. "
                 "Offer the listed slots first; call get_availability again if the customer asks for more options."
             )
         return "\n".join(lines)
@@ -496,11 +529,13 @@ async def create_booking(
         customer_id = str(lead.customer_id) if lead and lead.customer_id else None
 
         from app.agents.adapters.native import NativeCalendarAdapter
-        from app.agents.adapters.base import AvailabilityRequest, BookingPayload
+        from app.agents.adapters.base import AvailabilityRequest
+        from app.adapters.booking.factory import get_booking_adapter
+        from app.adapters.booking.base import BookingPayload as AdapterBookingPayload
 
-        adapter = NativeCalendarAdapter(db)
+        native_adapter = NativeCalendarAdapter(db)
         local_start = start_dt.astimezone(local_tz)
-        valid_slots = await adapter.get_availability(
+        valid_slots = await native_adapter.get_availability(
             AvailabilityRequest(
                 business_id=business_id,
                 service_id=str(service.id),
@@ -530,15 +565,16 @@ async def create_booking(
                 "Please call get_availability again and offer one of the returned slots."
             )
 
-        result = await adapter.create_booking(
-            BookingPayload(
-                business_id=business_id,
-                lead_id=lead_id,
-                customer_id=customer_id,
-                service_id=str(service.id) if service else "",
-                provider_id=provider_id,
-                start=start_dt,
-                end=end_dt,
+        booking_adapter = await get_booking_adapter(db, biz_uuid)
+        result = await booking_adapter.create_booking(
+            AdapterBookingPayload(
+                business_id=biz_uuid,
+                lead_id=UUID(lead_id) if lead_id else None,
+                customer_id=UUID(customer_id) if customer_id else None,
+                service_id=service.id,
+                provider_id=UUID(provider_id),
+                start_time=start_dt,
+                end_time=end_dt,
             )
         )
         log.info(
@@ -573,7 +609,7 @@ async def create_booking(
             business_id=business_id,
             tool_name="create_booking",
             input_data=inputs,
-            output_data={"booking_id": result.booking_id},
+            output_data={"booking_id": str(result.booking_id)},
         )
 
         # Format confirmation in business local time so the agent quotes the
