@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { type Agent } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
@@ -33,13 +34,15 @@ export default async function SettingsPage() {
           Could not reach API — start the backend to enable editing.
         </div>
       )}
-      <SettingsTabs
-        initialBusiness={business}
-        initialServices={services}
-        initialProviders={providers}
-        initialAgent={concierge}
-        live={live}
-      />
+      <Suspense>
+        <SettingsTabs
+          initialBusiness={business}
+          initialServices={services}
+          initialProviders={providers}
+          initialAgent={concierge}
+          live={live}
+        />
+      </Suspense>
     </div>
   );
 }

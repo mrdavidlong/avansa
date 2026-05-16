@@ -10,13 +10,13 @@ Flow:
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+import urllib.parse
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
-from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import Flow
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,7 +30,9 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
-FRONTEND_SETTINGS_URL = "http://localhost:3000/app/settings?tab=integrations"
+_GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/v2/auth"
+_GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+FRONTEND_SETTINGS_URL = "http://localhost:3000/settings?tab=integrations"
 
 
 def _require_google_config() -> None:
@@ -39,22 +41,6 @@ def _require_google_config() -> None:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Google Calendar integration is not configured on this server.",
         )
-
-
-def _build_flow() -> Flow:
-    return Flow.from_client_config(
-        {
-            "web": {
-                "client_id": settings.google_client_id,
-                "client_secret": settings.google_client_secret,
-                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-                "token_uri": "https://oauth2.googleapis.com/token",
-                "redirect_uris": [settings.google_redirect_uri],
-            }
-        },
-        scopes=SCOPES,
-        redirect_uri=settings.google_redirect_uri,
-    )
 
 
 # ── List integrations ────────────────────────────────────────────
@@ -79,14 +65,17 @@ async def google_auth_url(
     user: AuthUser = Depends(get_current_user),
 ) -> dict[str, str]:
     _require_google_config()
-    flow = _build_flow()
-    auth_url, _ = flow.authorization_url(
-        access_type="offline",
-        include_granted_scopes="true",
-        prompt="consent",
-        state=str(user.business_id),
-    )
-    return {"url": auth_url}
+    params = {
+        "client_id": settings.google_client_id,
+        "redirect_uri": settings.google_redirect_uri,
+        "response_type": "code",
+        "scope": " ".join(SCOPES),
+        "access_type": "offline",
+        "prompt": "consent",
+        "include_granted_scopes": "true",
+        "state": str(user.business_id),
+    }
+    return {"url": f"{_GOOGLE_AUTH_URI}?{urllib.parse.urlencode(params)}"}
 
 
 # ── Connect: OAuth callback ──────────────────────────────────────
@@ -105,14 +94,29 @@ async def google_callback(
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid state parameter.")
 
-    flow = _build_flow()
-    try:
-        flow.fetch_token(code=code)
-    except Exception as exc:
-        log.error("Google OAuth token exchange failed: %s", exc)
+    async with httpx.AsyncClient() as client:
+        token_resp = await client.post(
+            _GOOGLE_TOKEN_URI,
+            data={
+                "code": code,
+                "client_id": settings.google_client_id,
+                "client_secret": settings.google_client_secret,
+                "redirect_uri": settings.google_redirect_uri,
+                "grant_type": "authorization_code",
+            },
+        )
+
+    if token_resp.status_code != 200:
+        log.error("Google OAuth token exchange failed: %s", token_resp.text)
         raise HTTPException(status_code=400, detail="Failed to exchange OAuth code.")
 
-    creds: Credentials = flow.credentials
+    token_data = token_resp.json()
+    expiry: datetime | None = None
+    if "expires_in" in token_data:
+        expiry = datetime.now(timezone.utc) + timedelta(seconds=int(token_data["expires_in"]))
+
+    access_token: str = token_data["access_token"]
+    refresh_token: str | None = token_data.get("refresh_token")
 
     existing = await db.scalar(
         select(Integration).where(
@@ -121,19 +125,17 @@ async def google_callback(
         )
     )
 
-    expiry = creds.expiry.replace(tzinfo=timezone.utc) if creds.expiry else None
-
     if existing:
-        existing.access_token = creds.token
-        existing.refresh_token = creds.refresh_token or existing.refresh_token
+        existing.access_token = access_token
+        existing.refresh_token = refresh_token or existing.refresh_token
         existing.token_expiry = expiry
     else:
         db.add(
             Integration(
                 business_id=business_id,
                 provider="google_calendar",
-                access_token=creds.token,
-                refresh_token=creds.refresh_token,
+                access_token=access_token,
+                refresh_token=refresh_token,
                 token_expiry=expiry,
             )
         )

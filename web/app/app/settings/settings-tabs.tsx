@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useSearchParams } from "next/navigation";
 
 function formatPhone(e164: string): string {
   const digits = e164.replace(/\D/g, "");
@@ -55,6 +56,8 @@ interface Props {
   live: boolean;
 }
 
+const VALID_TABS = ["services", "availability", "profile", "concierge", "integrations"];
+
 export function SettingsTabs({
   initialBusiness,
   initialServices,
@@ -62,6 +65,10 @@ export function SettingsTabs({
   initialAgent,
   live,
 }: Props) {
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab") ?? "";
+  const defaultTab = VALID_TABS.includes(tabParam) ? tabParam : "services";
+
   const [business, setBusiness] = useState<Business | null>(initialBusiness);
   const [services, setServices] = useState<ServiceCatalogItem[]>(initialServices);
   const [providers, setProviders] = useState<Provider[]>(initialProviders);
@@ -69,7 +76,7 @@ export function SettingsTabs({
   const [voiceAgentEnabled, setVoiceAgentEnabled] = useState(initialAgent?.voice_agent_enabled ?? false);
 
   return (
-    <Tabs defaultValue="services">
+    <Tabs defaultValue={defaultTab}>
       <TabsList>
         <TabsTrigger value="services">Services &amp; Pricing</TabsTrigger>
         <TabsTrigger value="availability">Availability</TabsTrigger>
