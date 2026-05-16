@@ -515,7 +515,8 @@ All tables have `business_id` FK + index for tenant isolation.
 ```
 Business (22222222-...)
  ├── settings_json: { address, description, hours, booking_adapter,
- │                    vapi_assistant_id, vapi_deployed_at, vapi_voice }
+ │                    vapi_assistant_id, vapi_deployed_at, vapi_voice,
+ │                    vapi_phone_number (E.164), vapi_phone_number_id }
  ├── Users  (role: owner | staff)
  ├── Agents (type: concierge | qualification | booking | followup)
  │    └── tone, instructions, opening_message, voice_agent_enabled, use_knowledge
@@ -532,9 +533,9 @@ Business (22222222-...)
  │    ├── lead_id FK  → Leads
  │    ├── customer_id FK → Customers
  │    └── Messages  (direction: in|out, sender_type: customer|ai|owner)
- ├── Leads  (stage: new → booked; source: phone | web_chat)
+ ├── Leads  (stage: new | qualified | booked; source: phone | web_chat)
  │    ├── intake_json  { service_type, urgency, address }
- │    └── Bookings  (status: scheduled | rescheduled | completed | cancelled)
+ │    └── Bookings  (status: scheduled | completed | cancelled | no_show)
  │         ├── external_system: native | google_calendar
  │         └── sync_status: pending | synced | error
  ├── KnowledgeSources  (pdf | url | text; status: indexed | pending | failed)

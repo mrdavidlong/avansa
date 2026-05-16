@@ -105,7 +105,7 @@ async def _build_conversation_state_prompt(
             .where(
                 Booking.business_id == business_uuid,
                 Booking.lead_id == conversation.lead_id,
-                Booking.status.in_(["scheduled", "rescheduled"]),
+                Booking.status == "scheduled",
             )
             .options(selectinload(Booking.service), selectinload(Booking.provider))
             .order_by(Booking.start_time.desc())

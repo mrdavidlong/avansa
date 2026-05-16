@@ -167,7 +167,7 @@ async def test_reschedule_booking(client):
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["status"] == "rescheduled"
+    assert body["status"] == "scheduled"
     assert body["start_time"].startswith(new_start.isoformat()[:19])
 
 

@@ -245,9 +245,9 @@ class NativeCalendarAdapter(BookingAdapter):
             end_time=payload.end,
             status="scheduled",
             external_system="native",
-            sync_status="pending",
+            sync_status="synced",
         )
         self._db.add(booking)
         await self._db.flush()
         await self._db.refresh(booking)
-        return BookingResult(booking_id=str(booking.id), sync_status="pending")
+        return BookingResult(booking_id=str(booking.id), sync_status="synced")

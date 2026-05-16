@@ -270,7 +270,7 @@ class Booking(Base, UUIDPKMixin, TimestampMixin):
     start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     end_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="scheduled")
-    # scheduled | completed | cancelled | rescheduled | no_show
+    # scheduled | completed | cancelled | no_show
     external_system: Mapped[str | None] = mapped_column(String(64))  # google_calendar, etc.
     external_booking_id: Mapped[str | None] = mapped_column(String(255), index=True)
     sync_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")

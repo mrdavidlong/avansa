@@ -218,7 +218,6 @@ class NativeCalendarAdapter(BookingAdapter):
 
         booking.start_time = payload.start_time
         booking.end_time = payload.end_time
-        booking.status = "rescheduled"
         try:
             await self.session.flush()
         except IntegrityError as e:

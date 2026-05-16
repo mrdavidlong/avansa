@@ -58,7 +58,7 @@ class BookingPayload:
 @dataclass
 class BookingResult:
     booking_id: str
-    sync_status: str  # "pending" | "synced"
+    sync_status: str  # "pending" | "synced" | "error"
 
 
 class BookingAdapter(ABC):

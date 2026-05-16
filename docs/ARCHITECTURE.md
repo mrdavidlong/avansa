@@ -50,11 +50,11 @@
 | `customers` | id, business_id, name, phone, email, address, preferences_json, external_ids_json |
 | `conversations` | id, business_id, customer_id, lead_id, channel (chat/phone/sms), status, external_thread_id |
 | `messages` | id, conversation_id, direction (in/out), sender_type (customer/ai/owner), body, timestamp, tool_calls_json |
-| `leads` | id, business_id, customer_id, stage, service_id, source, intake_json, score, created_at |
+| `leads` | id, business_id, customer_id, stage (`new\|qualified\|booked`), service_id, source, intake_json, score, created_at |
 | `service_catalog_items` | id, business_id, name, duration_min, price_range_min, price_range_max, intake_schema_json, resources_required_json |
 | `providers` | id, business_id, name, calendar_external_id, skills_json, home_base_address |
 | `provider_availability` | id, provider_id, weekday, start_time, end_time, exceptions_json |
-| `bookings` | id, business_id, lead_id, customer_id, service_id, provider_id, start_time, end_time, status, external_system, external_booking_id, sync_status, owner_approved_at |
+| `bookings` | id, business_id, lead_id, customer_id, service_id, provider_id, start_time, end_time, status (`scheduled\|completed\|cancelled\|no_show`), external_system, external_booking_id, sync_status, owner_approved_at |
 | `followups` | id, business_id, lead_id, booking_id, trigger_type, channel, due_at, status, message_template_id |
 | `agents` | id, business_id, type (concierge/qualification/booking/followup), instructions, use_knowledge, tone |
 | `knowledge_sources` | id, business_id, source_type (pdf/url/text), name, status (indexed/pending/failed), source_uri |
@@ -160,7 +160,7 @@ V1 modes:
 | Missed-call recovery | Owner declined or didn't pick up | Vapi/Twilio webhook fires "missed call" event → Avansa queues SMS recovery job |
 | Human takeover mid-call | Conversation flag set | Vapi transfers call to owner; conversation thread continues |
 
-V1 phone number: Vapi-provisioned. V1.5: port owner's existing business number.
+V1 phone number: Vapi-provisioned via `POST /api/v1/agents/provision-phone` (uses `numberDesiredAreaCode` param if owner specifies one). Number is stored as E.164 (`+14255551234`) in `business.settings_json.vapi_phone_number`; UI formats to `(425) 555-1234` for display only. V1.5: port owner's existing business number.
 
 → Webhook flow + sequence diagrams: [ARCHITECTURE_DETAILS.md — Vapi Webhook Flow](ARCHITECTURE_DETAILS.md#vapi-webhook-flow)
 
@@ -172,7 +172,7 @@ V1 phone number: Vapi-provisioned. V1.5: port owner's existing business number.
 | Business | `GET /business`, `PATCH /business`, `GET /business/settings` |
 | Inbox | `GET /conversations`, `GET /conversations/{id}`, `POST /conversations/{id}/messages` |
 | Leads | `GET /leads`, `POST /leads`, `PATCH /leads/{id}` |
-| Bookings | `GET /bookings`, `POST /bookings`, `PATCH /bookings/{id}`, `POST /bookings/{id}/cancel`, `POST /bookings/{id}/reschedule` |
+| Bookings | `GET /bookings`, `POST /bookings`, `GET /bookings/{id}`, `PATCH /bookings/{id}`, `POST /bookings/{id}/cancel`, `POST /bookings/{id}/reschedule` |
 | Followups | `GET /followups`, `POST /followups/{id}/send`, `PATCH /followups/{id}` |
 | Knowledge | `POST /knowledge-sources`, `GET /knowledge-sources`, `POST /knowledge-sources/{id}/reindex` |
 | Integrations | `POST /integrations/google-calendar/connect`, `POST /webhooks/{provider}` |

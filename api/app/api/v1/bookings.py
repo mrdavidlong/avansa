@@ -6,7 +6,7 @@ selected for the business (default: native). Adapter lookup is per-request:
 runs.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -23,7 +23,7 @@ from app.adapters.booking import (
 from app.core.auth import AuthUser, get_current_user
 from app.core.database import get_db
 from app.models import Booking
-from app.schemas import BookingCreate, BookingRead, BookingReschedule
+from app.schemas import BookingCreate, BookingRead, BookingReschedule, BookingUpdate
 
 router = APIRouter()
 
@@ -116,6 +116,51 @@ async def get_booking(
     if booking is None or booking.business_id != user.business_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
     return booking
+
+
+@router.patch("/{booking_id}", response_model=BookingRead)
+async def update_booking(
+    booking_id: UUID,
+    payload: BookingUpdate,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Booking:
+    booking = (await db.execute(select(Booking).where(Booking.id == booking_id))).scalar_one_or_none()
+    if booking is None or booking.business_id != user.business_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+
+    if (payload.start_time or payload.end_time) and booking.provider_id is not None:
+        new_start = payload.start_time or booking.start_time
+        new_end = payload.end_time or booking.end_time
+        conflict = (await db.execute(
+            select(Booking.id).where(
+                Booking.id != booking_id,
+                Booking.provider_id == booking.provider_id,
+                Booking.business_id == user.business_id,
+                Booking.status == "scheduled",
+                Booking.start_time < new_end + timedelta(minutes=20),
+                Booking.end_time > new_start - timedelta(minutes=20),
+            )
+        )).scalar_one_or_none()
+        if conflict:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="That time slot overlaps an existing booking. Please choose a different time.",
+            )
+
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(booking, field, value)
+    await db.flush()
+    result = (await db.execute(
+        select(Booking)
+        .where(Booking.id == booking_id)
+        .options(
+            selectinload(Booking.customer),
+            selectinload(Booking.service),
+            selectinload(Booking.provider),
+        )
+    )).scalar_one()
+    return result
 
 
 @router.post("/{booking_id}/reschedule", response_model=BookingRead)

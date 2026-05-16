@@ -196,7 +196,31 @@ A follow-up is "resolved" when it reaches a terminal status (`sent`, `dismissed`
 - **Scheduled**: `status="pending"`, `due_at` is in the future — upcoming in the queue.
 - **Sent / Dismissed**: history view; filterable.
 
-### 8.6 Phone integration via call forwarding (V1 default)
+### 8.6 Booking status lifecycle
+
+Every booking moves through a well-defined set of statuses that determine downstream automation (follow-ups, lead stage sync, calendar sync):
+
+```
+scheduled → completed      (job done; triggers review-request follow-up)
+scheduled → cancelled      (soft delete; keeps record for audit; timeslot freed)
+scheduled → rescheduled    (time updated in-place; old time freed; triggers reschedule notification)
+scheduled → no_show        (customer didn't show; triggers no-show follow-up in future)
+```
+
+**Status definitions:**
+
+| Status | Meaning | Owner action |
+|---|---|---|
+| `scheduled` | Booked and confirmed; appointment is upcoming | Default state on creation |
+| `completed` | Appointment occurred successfully | Mark after job is done — this is the "lead won" signal (triggers review-request follow-up) |
+| `cancelled` | Appointment cancelled; record kept for audit history | Owner cancels via booking detail page |
+| `no_show` | Customer missed the appointment | Mark manually |
+
+**Lead stage sync:** Lead stages (`new → qualified → booked`) are independent from booking status. `booked` is set when a booking is created. The `completed` booking status is the win signal — it triggers the review-request follow-up. No manual lead stage update is required.
+
+**Rescheduling (V1):** Owner edits the start/end time directly on the booking detail page. The booking stays in `scheduled` status. Calendar picker with availability-dot UI is planned for V1.5.
+
+### 8.7 Phone integration via call forwarding (V1 default)
 Most service businesses don't want to switch phone numbers. Avansa accommodates this with conditional call forwarding:
 
 Avansa provisions a Vapi phone number for the business (the "AI line")
@@ -241,10 +265,12 @@ Port-in (full number takeover) deferred to V1.1.
 | Inbox | Human takeover with one click | P0 |
 | Inbox | Owner quick-reply | P0 |
 | Lead | Create / update lead from any conversation | P0 |
-| Lead | Stages: New → Qualified → Booked → Closed Won → Closed Lost | P0 |
+| Lead | Stages: New → Qualified → Booked | P0 |
 | Booking | List bookings with sync state | P0 |
 | Booking | Create from lead | P0 |
-| Booking | Edit, reschedule, cancel, reassign | P0 |
+| Booking | Edit status, cancel (soft), reassign provider | P0 |
+| Booking | Reschedule (update time in-place; owner updates lead stage manually) | P0 |
+| Booking | Booking detail page — view full details, change status, update linked lead stage | P0 |
 | Booking | Two-way sync with Google Calendar | P0 |
 | Follow-up | Due / overdue / scheduled queue in dashboard | P0 |
 | Follow-up | Missed-call recovery: SMS within 60s, created by missed-call webhook | P0 |

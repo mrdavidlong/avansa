@@ -1,0 +1,275 @@
+import { redirect } from "next/navigation";
+import Link from "next/link";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-header";
+import { type BookingStatus } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
+
+const statusBadgeClass: Record<BookingStatus, string> = {
+  scheduled: "bg-blue-50 text-blue-700",
+  completed: "bg-emerald-50 text-emerald-700",
+  cancelled: "bg-slate-100 text-slate-500",
+  no_show: "bg-rose-50 text-rose-700",
+};
+
+const statusLabels: Record<BookingStatus, string> = {
+  scheduled: "Scheduled",
+  completed: "Completed",
+  cancelled: "Cancelled",
+  no_show: "No Show",
+};
+
+function formatDate(iso: string) {
+  return new Date(iso).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function formatBookingRange(start: string, end: string) {
+  const s = new Date(start);
+  const e = new Date(end);
+  const day = s.toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  const time = (d: Date) =>
+    d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return `${day} · ${time(s)}–${time(e)}`;
+}
+
+function toDatetimeLocal(iso: string) {
+  // datetime-local input requires "YYYY-MM-DDTHH:mm" in local time
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export default async function BookingDetailPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ error?: string }>;
+}) {
+  const { id } = await params;
+  const { error } = await searchParams;
+
+  async function saveBooking(formData: FormData) {
+    "use server";
+    const newStatus = formData.get("status") as BookingStatus;
+    const startRaw = formData.get("start_time") as string | null;
+    const endRaw = formData.get("end_time") as string | null;
+
+    const patch: { status?: BookingStatus; start_time?: string; end_time?: string } = {};
+    if (newStatus) patch.status = newStatus;
+    if (startRaw) patch.start_time = new Date(startRaw).toISOString();
+    if (endRaw) patch.end_time = new Date(endRaw).toISOString();
+
+    try {
+      await serverApi().updateBooking(id, patch);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("409")) {
+        redirect(`/bookings/${id}?error=overlap`);
+      }
+      redirect(`/bookings/${id}?error=save`);
+    }
+    redirect(`/bookings/${id}`);
+  }
+
+  let booking;
+
+  try {
+    booking = await serverApi().getBooking(id);
+  } catch {
+    return (
+      <div>
+        <PageHeader
+          title="Booking not found"
+          description="This booking does not exist or could not be loaded."
+          action={
+            <Link href="/bookings" className="text-sm text-slate-500 hover:text-slate-800">
+              ← All Bookings
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={booking.customer_name ?? `Booking ${id.slice(0, 8)}`}
+        description={`${booking.service_name ?? "Service"} · ${formatBookingRange(booking.start_time, booking.end_time)}`}
+        action={
+          <Link href="/bookings" className="text-sm text-slate-500 hover:text-slate-800">
+            ← All Bookings
+          </Link>
+        }
+      />
+
+      {error && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          {error === "overlap"
+            ? "That time slot is already booked. Please choose a different date or time."
+            : "Could not save changes. Please try again."}
+        </div>
+      )}
+
+      <div className="grid grid-cols-3 gap-6">
+        {/* Booking details */}
+        <div className="col-span-2">
+          <Card>
+            <CardHeader>
+              <h2 className="text-sm font-semibold text-slate-900">Booking Details</h2>
+            </CardHeader>
+            <CardContent>
+              <dl className="divide-y divide-slate-100 text-sm">
+                <div className="flex justify-between py-2.5">
+                  <dt className="text-slate-500">Status</dt>
+                  <dd>
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${statusBadgeClass[booking.status]}`}>
+                      {statusLabels[booking.status]}
+                    </span>
+                  </dd>
+                </div>
+                <div className="flex justify-between py-2.5">
+                  <dt className="text-slate-500">Customer</dt>
+                  <dd className="text-right text-slate-700">
+                    {booking.customer_name ?? "—"}
+                    {booking.customer_phone && (
+                      <div className="text-xs text-slate-400">{booking.customer_phone}</div>
+                    )}
+                  </dd>
+                </div>
+                {booking.customer_address && (
+                  <div className="flex justify-between py-2.5">
+                    <dt className="text-slate-500">Address</dt>
+                    <dd className="text-right text-slate-700">{booking.customer_address}</dd>
+                  </div>
+                )}
+                <div className="flex justify-between py-2.5">
+                  <dt className="text-slate-500">Service</dt>
+                  <dd className="text-slate-700">{booking.service_name ?? "—"}</dd>
+                </div>
+                <div className="flex justify-between py-2.5">
+                  <dt className="text-slate-500">Provider</dt>
+                  <dd className="text-slate-700">{booking.provider_name ?? "—"}</dd>
+                </div>
+                <div className="flex justify-between py-2.5">
+                  <dt className="text-slate-500">When</dt>
+                  <dd className="text-slate-700">{formatBookingRange(booking.start_time, booking.end_time)}</dd>
+                </div>
+                {booking.lead_id && (
+                  <div className="flex justify-between py-2.5">
+                    <dt className="text-slate-500">Lead</dt>
+                    <dd>
+                      <Link
+                        href={`/leads/${booking.lead_id}`}
+                        className="font-mono text-xs underline underline-offset-2 hover:text-slate-900 text-slate-700"
+                      >
+                        {booking.lead_id.slice(0, 8)}
+                      </Link>
+                    </dd>
+                  </div>
+                )}
+                {booking.external_system && (
+                  <div className="flex justify-between py-2.5">
+                    <dt className="text-slate-500">External</dt>
+                    <dd className="text-slate-700">
+                      {booking.external_system}
+                      {booking.external_booking_id && (
+                        <span className="ml-2 font-mono text-xs text-slate-400">{booking.external_booking_id}</span>
+                      )}
+                    </dd>
+                  </div>
+                )}
+                <div className="flex justify-between py-2.5">
+                  <dt className="text-slate-500">Sync</dt>
+                  <dd>
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                      booking.sync_status === "synced"
+                        ? "bg-emerald-50 text-emerald-700"
+                        : booking.sync_status === "error"
+                        ? "bg-rose-50 text-rose-700"
+                        : "bg-slate-100 text-slate-500"
+                    }`}>
+                      {booking.sync_status}
+                    </span>
+                  </dd>
+                </div>
+                <div className="flex justify-between py-2.5">
+                  <dt className="text-slate-500">Created</dt>
+                  <dd className="text-slate-700">{formatDate(booking.created_at)}</dd>
+                </div>
+                <div className="flex justify-between py-2.5">
+                  <dt className="text-slate-500">Updated</dt>
+                  <dd className="text-slate-700">{formatDate(booking.updated_at)}</dd>
+                </div>
+              </dl>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Edit sidebar */}
+        <div className="col-span-1">
+          <Card>
+            <CardHeader>
+              <h2 className="text-sm font-semibold text-slate-900">Edit Booking</h2>
+            </CardHeader>
+            <CardContent>
+              {/* No overlap check on manual time edits — owner's discretion (V1) */}
+              <form action={saveBooking} className="flex flex-col gap-4">
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-slate-500">Status</label>
+                  <select
+                    name="status"
+                    defaultValue={booking.status}
+                    className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-300"
+                  >
+                    {(Object.keys(statusLabels) as BookingStatus[]).map((s) => (
+                      <option key={s} value={s}>{statusLabels[s]}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-slate-500">Start</label>
+                  <input
+                    type="datetime-local"
+                    name="start_time"
+                    defaultValue={toDatetimeLocal(booking.start_time)}
+                    className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-300"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-slate-500">End</label>
+                  <input
+                    type="datetime-local"
+                    name="end_time"
+                    defaultValue={toDatetimeLocal(booking.end_time)}
+                    className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-300"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 transition-colors"
+                >
+                  Save Changes
+                </button>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}

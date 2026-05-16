@@ -10,16 +10,12 @@ const stageBadgeClass: Record<string, string> = {
   new: "bg-slate-100 text-slate-700",
   qualified: "bg-emerald-50 text-emerald-700",
   booked: "bg-blue-50 text-blue-700",
-  closed_won: "bg-emerald-50 text-emerald-700",
-  closed_lost: "bg-slate-100 text-slate-500",
 };
 
 const stageLabels: Record<string, string> = {
   new: "New",
   qualified: "Qualified",
   booked: "Booked",
-  closed_won: "Closed Won",
-  closed_lost: "Closed Lost",
 };
 
 const channelBadgeClass: Record<string, string> = {
@@ -204,7 +200,7 @@ export default async function LeadDetailPage({
                   <dd className="text-right text-slate-700">
                     {primaryBooking ? (
                       <Link
-                        href={`/bookings#booking-${primaryBooking.id}`}
+                        href={`/bookings/${primaryBooking.id}`}
                         className="font-mono text-xs underline underline-offset-2 hover:text-slate-900"
                       >
                         {primaryBooking.id.slice(0, 8)}

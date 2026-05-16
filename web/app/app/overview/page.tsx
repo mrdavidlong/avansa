@@ -135,8 +135,6 @@ export default async function OverviewPage() {
                         new: "bg-slate-100 text-slate-500",
                         qualified: "bg-indigo-50 text-indigo-600",
                         booked: "bg-emerald-50 text-emerald-700",
-                        closed_won: "bg-emerald-100 text-emerald-800",
-                        closed_lost: "bg-red-50 text-red-500",
                       }[a.lead_stage] ?? "bg-slate-100 text-slate-500"
                     : null;
                   const inner = (

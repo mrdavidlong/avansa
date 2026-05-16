@@ -96,7 +96,7 @@ async def get_overview(
         await db.execute(
             select(func.count()).where(
                 Booking.business_id == bid,
-                Booking.status.in_(["scheduled", "completed", "rescheduled"]),
+                Booking.status.in_(["scheduled", "completed"]),
             )
         )
     ).scalar_one()
@@ -106,7 +106,7 @@ async def get_overview(
             select(func.count()).where(
                 Booking.business_id == bid,
                 Booking.created_at >= thirty_days_ago,
-                Booking.status.in_(["scheduled", "completed", "rescheduled"]),
+                Booking.status.in_(["scheduled", "completed"]),
             )
         )
     ).scalar_one()
@@ -116,7 +116,7 @@ async def get_overview(
             select(func.count()).where(
                 Booking.business_id == bid,
                 Booking.start_time > now,
-                Booking.status.in_(["scheduled", "rescheduled"]),
+                Booking.status == "scheduled",
             )
         )
     ).scalar_one()

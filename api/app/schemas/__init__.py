@@ -149,7 +149,7 @@ class CustomerSummary(BaseModel):
 
 
 class LeadBase(BaseModel):
-    stage: Literal["new", "qualified", "booked", "closed_won", "closed_lost"] = "new"
+    stage: Literal["new", "qualified", "booked"] = "new"
     source: str | None = None
     intake_json: dict[str, Any] = Field(default_factory=dict)
     score: int | None = None
@@ -171,7 +171,7 @@ class LeadRead(ORMSchema, LeadBase):
 
 
 class LeadUpdate(BaseModel):
-    stage: Literal["new", "qualified", "booked", "closed_won", "closed_lost"] | None = None
+    stage: Literal["new", "qualified", "booked"] | None = None
     score: int | None = None
     intake_json: dict[str, Any] | None = None
 
@@ -243,7 +243,7 @@ class ProviderWithAvailability(ORMSchema):
 class BookingBase(BaseModel):
     start_time: datetime
     end_time: datetime
-    status: Literal["scheduled", "completed", "cancelled", "rescheduled", "no_show"] = "scheduled"
+    status: Literal["scheduled", "completed", "cancelled", "no_show"] = "scheduled"
 
 
 class BookingCreate(BookingBase):
@@ -277,6 +277,12 @@ class BookingReschedule(BaseModel):
     start_time: datetime
     end_time: datetime
     reason: str | None = None
+
+
+class BookingUpdate(BaseModel):
+    status: Literal["scheduled", "completed", "cancelled", "no_show"] | None = None
+    start_time: datetime | None = None
+    end_time: datetime | None = None
 
 
 class SlotRead(BaseModel):
@@ -416,6 +422,7 @@ __all__ = [
     "ChatMessageResponse",
     "BookingRead",
     "BookingReschedule",
+    "BookingUpdate",
     "BusinessRead",
     "BusinessUpdate",
     "ConversationRead",

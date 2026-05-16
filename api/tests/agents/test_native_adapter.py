@@ -186,11 +186,12 @@ async def test_create_booking_inserts_row(db: AsyncSession, seeded: Business) ->
     )
 
     assert result.booking_id
-    assert result.sync_status == "pending"
+    assert result.sync_status == "synced"
 
     # Verify the row exists in DB.
     row = await db.get(Booking, uuid.UUID(result.booking_id))
     assert row is not None
     assert row.status == "scheduled"
     assert row.external_system == "native"
+    assert row.sync_status == "synced"
     assert row.business_id == BUSINESS_ID

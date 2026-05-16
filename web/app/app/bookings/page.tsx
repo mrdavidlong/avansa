@@ -204,7 +204,7 @@ export default async function BookingsPage({
                   <td className="px-5 py-3 font-mono text-xs text-slate-500">
                     {b.id && live ? (
                       <Link
-                        href={`/bookings#booking-${b.id}`}
+                        href={`/bookings/${b.id}`}
                         className="underline underline-offset-2 hover:text-slate-800"
                       >
                         {String(b.id).slice(0, 8)}
