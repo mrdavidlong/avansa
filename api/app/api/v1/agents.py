@@ -7,6 +7,7 @@ configured assistant to Vapi via the Vapi Management API.
 from __future__ import annotations
 
 import json
+import re
 from uuid import UUID
 
 import httpx
@@ -161,8 +162,7 @@ async def provision_phone(
         "assistantId": vapi_assistant_id,
     }
     if body.area_code:
-        payload["areaCode"] = body.area_code.strip().lstrip("+1").strip()
-
+        payload["numberDesiredAreaCode"] = body.area_code.strip().lstrip("+1").strip()
     async with httpx.AsyncClient(timeout=30) as client:
         resp = await client.post(
             "https://api.vapi.ai/phone-number",
@@ -177,8 +177,10 @@ async def provision_phone(
             )
         data = resp.json()
 
-    # VAPI returns the number in the "number" field.
-    phone_number: str = data.get("number") or data.get("phoneNumber") or ""
+    # VAPI returns the number in the "number" field; normalize to E.164.
+    raw: str = data.get("number") or data.get("phoneNumber") or ""
+    digits = re.sub(r"\D", "", raw)
+    phone_number = f"+{digits}" if not raw.startswith("+") else f"+{digits}"
     phone_number_id: str = data.get("id", "")
 
     business.settings_json = {

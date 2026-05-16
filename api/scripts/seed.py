@@ -38,9 +38,10 @@ from app.models import (
 # Stable UUIDs so seed is idempotent and dev-auth fallback knows the business_id.
 BUSINESS_ID = UUID("22222222-2222-2222-2222-222222222222")
 OWNER_ID = UUID("11111111-1111-1111-1111-111111111111")
-# Second seeded business so the platform-admin switcher has something to
-# switch to in dev. Minimal seed — name + vertical only.
-SECOND_BUSINESS_ID = UUID("22222222-2222-2222-2222-222222222223")
+# Additional seeded businesses so the platform-admin switcher has realistic
+# tenants to switch between in dev.
+GLOW_MED_SPA_BUSINESS_ID = UUID("22222222-2222-2222-2222-222222222223")
+SMITH_PARTNERS_BUSINESS_ID = UUID("22222222-2222-2222-2222-222222222225")
 # Avansa staff user — platform_admin=True, so /admin/businesses works and the
 # sidebar renders the switcher when logged in as this user.
 ADMIN_USER_ID = UUID("11111111-1111-1111-1111-111111111112")
@@ -65,6 +66,22 @@ BOOKING_ID = UUID("77777777-7777-7777-7777-777777777701")
 BOOKING_TODAY_A_ID = UUID("77777777-7777-7777-7777-777777777702")
 BOOKING_TODAY_B_ID = UUID("77777777-7777-7777-7777-777777777703")
 BOOKING_SYNC_ERR_ID = UUID("77777777-7777-7777-7777-777777777704")
+
+# Glow Med Spa
+GLOW_PROVIDER_AVA_ID = UUID("33333333-3333-3333-3333-333333333341")
+GLOW_PROVIDER_MAYA_ID = UUID("33333333-3333-3333-3333-333333333342")
+GLOW_SERVICE_INJECTABLES_ID = UUID("44444444-4444-4444-4444-444444444431")
+GLOW_SERVICE_LASER_ID = UUID("44444444-4444-4444-4444-444444444432")
+GLOW_SERVICE_FACIAL_ID = UUID("44444444-4444-4444-4444-444444444433")
+GLOW_SERVICE_MASSAGE_ID = UUID("44444444-4444-4444-4444-444444444434")
+
+# Smith & Partners Law
+SMITH_PROVIDER_ELENA_ID = UUID("33333333-3333-3333-3333-333333333351")
+SMITH_PROVIDER_MARCUS_ID = UUID("33333333-3333-3333-3333-333333333352")
+SMITH_SERVICE_PI_CONSULT_ID = UUID("44444444-4444-4444-4444-444444444441")
+SMITH_SERVICE_FAMILY_CONSULT_ID = UUID("44444444-4444-4444-4444-444444444442")
+SMITH_SERVICE_BUSINESS_CONSULT_ID = UUID("44444444-4444-4444-4444-444444444443")
+SMITH_SERVICE_CONTRACT_REVIEW_ID = UUID("44444444-4444-4444-4444-444444444444")
 
 # Vision Pro Optometry (Bellevue, WA) — business ID must match optometry_demo.html widget
 VISION_PRO_ID           = UUID("22222222-2222-2222-2222-222222222224")
@@ -105,6 +122,54 @@ async def try_upsert(session: AsyncSession, model, pk_value, defaults: dict):
         pass
 
 
+async def ensure_default_agents(session: AsyncSession, business_id: UUID) -> None:
+    for agent_type in ("concierge", "qualification", "booking", "followup"):
+        existing_agent = (
+            await session.execute(
+                select(Agent).where(Agent.business_id == business_id, Agent.type == agent_type)
+            )
+        ).scalar_one_or_none()
+        if existing_agent is None:
+            session.add(
+                Agent(
+                    business_id=business_id,
+                    type=agent_type,
+                    instructions=None,
+                    opening_message=None,
+                    use_knowledge=True,
+                    tone="friendly_concise",
+                    voice_agent_enabled=True,
+                )
+            )
+
+
+async def ensure_provider_availability(
+    session: AsyncSession,
+    provider_id: UUID,
+    slots: list[tuple[int, time, time]],
+) -> None:
+    for weekday, start_at, end_at in slots:
+        existing_slot = (
+            await session.execute(
+                select(ProviderAvailability).where(
+                    ProviderAvailability.provider_id == provider_id,
+                    ProviderAvailability.weekday == weekday,
+                    ProviderAvailability.start_time == start_at,
+                    ProviderAvailability.end_time == end_at,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_slot is None:
+            session.add(
+                ProviderAvailability(
+                    provider_id=provider_id,
+                    weekday=weekday,
+                    start_time=start_at,
+                    end_time=end_at,
+                )
+            )
+
+
 async def seed(session: AsyncSession) -> None:
     # ── Business ───────────────────────────────────────────────────────────
     await upsert(
@@ -122,7 +187,7 @@ async def seed(session: AsyncSession) -> None:
                 "address": "Bellevue, WA",
                 "service_area_radius_miles": 25,
                 "emergency_after_hours": True,
-                "vapi_phone_number": "(425) 555-0199",
+                "vapi_phone_number": "(206) 828 9680",
             },
         ),
     )
@@ -140,20 +205,65 @@ async def seed(session: AsyncSession) -> None:
         ),
     )
 
-    # ── Second business (so the admin switcher has somewhere to go) ────────
-    await upsert(
+    # ── Glow Med Spa ──────────────────────────────────────────────────────
+    glow_business = await upsert(
         session,
         Business,
-        SECOND_BUSINESS_ID,
+        GLOW_MED_SPA_BUSINESS_ID,
         dict(
             name="Glow Med Spa",
             timezone="America/Los_Angeles",
             vertical="med_spa",
-            business_phone="+14255550101",
+            business_phone="+14255550110",
             plan="pilot",
-            settings_json={**default_business_settings(), "address": "Seattle, WA"},
+            settings_json={
+                **default_business_settings(),
+                "address": "Bellevue, WA",
+                "service_area_radius_miles": 15,
+            },
         ),
     )
+    glow_business.name = "Glow Med Spa"
+    glow_business.timezone = "America/Los_Angeles"
+    glow_business.vertical = "med_spa"
+    glow_business.business_phone = "+14255550110"
+    glow_business.plan = "pilot"
+    glow_business.settings_json = {
+        **default_business_settings(),
+        **glow_business.settings_json,
+        "address": "Bellevue, WA",
+        "service_area_radius_miles": 15,
+    }
+
+    # ── Smith & Partners Law ──────────────────────────────────────────────
+    law_business = await upsert(
+        session,
+        Business,
+        SMITH_PARTNERS_BUSINESS_ID,
+        dict(
+            name="Smith & Partners",
+            timezone="America/Los_Angeles",
+            vertical="law_firm",
+            business_phone=None,
+            plan="pilot",
+            settings_json={
+                **default_business_settings(),
+                "address": "Bellevue, WA",
+                "service_area_radius_miles": 30,
+            },
+        ),
+    )
+    law_business.name = "Smith & Partners"
+    law_business.timezone = "America/Los_Angeles"
+    law_business.vertical = "law_firm"
+    law_business.business_phone = None
+    law_business.plan = "pilot"
+    law_business.settings_json = {
+        **default_business_settings(),
+        **law_business.settings_json,
+        "address": "Bellevue, WA",
+        "service_area_radius_miles": 30,
+    }
 
     # ── Platform admin (David / Avansa staff) ──────────────────────────────
     # Attached to Mike's HVAC so login resolves to a valid business; the
@@ -555,24 +665,172 @@ async def seed(session: AsyncSession) -> None:
             )
 
     # ── Agents (default config for a new business) ─────────────────────────
-    for agent_type in ("concierge", "qualification", "booking", "followup"):
-        existing_agent = (
-            await session.execute(
-                select(Agent).where(Agent.business_id == BUSINESS_ID, Agent.type == agent_type)
-            )
-        ).scalar_one_or_none()
-        if existing_agent is None:
-            session.add(
-                Agent(
-                    business_id=BUSINESS_ID,
-                    type=agent_type,
-                    instructions=None,
-                    opening_message=None,
-                    use_knowledge=True,
-                    tone="friendly_concise",
-                    voice_agent_enabled=True,
-                )
-            )
+    await ensure_default_agents(session, BUSINESS_ID)
+
+    # ── Glow Med Spa sample operations ────────────────────────────────────
+    await upsert(
+        session,
+        Provider,
+        GLOW_PROVIDER_AVA_ID,
+        dict(
+            business_id=GLOW_MED_SPA_BUSINESS_ID,
+            name="Ava Monroe, RN",
+            skills_json=["injectables", "laser", "skin_consult"],
+            home_base_address="Bellevue, WA",
+        ),
+    )
+    await upsert(
+        session,
+        Provider,
+        GLOW_PROVIDER_MAYA_ID,
+        dict(
+            business_id=GLOW_MED_SPA_BUSINESS_ID,
+            name="Maya Chen, LME",
+            skills_json=["facials", "massage", "laser", "skin_consult"],
+            home_base_address="Bellevue, WA",
+        ),
+    )
+    glow_slots = [(weekday, time(9, 0), time(18, 0)) for weekday in range(0, 5)]
+    glow_slots.append((5, time(10, 0), time(15, 0)))
+    for glow_provider_id in (GLOW_PROVIDER_AVA_ID, GLOW_PROVIDER_MAYA_ID):
+        await ensure_provider_availability(session, glow_provider_id, glow_slots)
+
+    glow_services = [
+        (
+            GLOW_SERVICE_INJECTABLES_ID,
+            "Injectables Consultation",
+            45,
+            Decimal("250.00"),
+            Decimal("650.00"),
+            {"questions": ["treatment_area", "prior_injectables", "pregnant_or_nursing", "desired_timeline"]},
+            ["registered_nurse"],
+        ),
+        (
+            GLOW_SERVICE_LASER_ID,
+            "Laser Skin Treatment",
+            60,
+            Decimal("225.00"),
+            Decimal("750.00"),
+            {"questions": ["treatment_goal", "skin_type", "recent_sun_exposure", "prior_laser_treatments"]},
+            ["licensed_esthetician", "laser_room"],
+        ),
+        (
+            GLOW_SERVICE_FACIAL_ID,
+            "Signature Facial",
+            60,
+            Decimal("140.00"),
+            Decimal("220.00"),
+            {"questions": ["skin_concerns", "sensitivity", "current_products", "event_date"]},
+            ["licensed_esthetician"],
+        ),
+        (
+            GLOW_SERVICE_MASSAGE_ID,
+            "Therapeutic Massage",
+            60,
+            Decimal("120.00"),
+            Decimal("180.00"),
+            {"questions": ["focus_areas", "pressure_preference", "injuries_or_limitations"]},
+            ["massage_therapist"],
+        ),
+    ]
+    for sid, name, duration, pmin, pmax, schema, resources in glow_services:
+        await upsert(
+            session,
+            ServiceCatalogItem,
+            sid,
+            dict(
+                business_id=GLOW_MED_SPA_BUSINESS_ID,
+                name=name,
+                duration_min=duration,
+                price_range_min=pmin,
+                price_range_max=pmax,
+                intake_schema_json=schema,
+                resources_required_json=resources,
+            ),
+        )
+    await ensure_default_agents(session, GLOW_MED_SPA_BUSINESS_ID)
+
+    # ── Smith & Partners Law sample operations ────────────────────────────
+    await upsert(
+        session,
+        Provider,
+        SMITH_PROVIDER_ELENA_ID,
+        dict(
+            business_id=SMITH_PARTNERS_BUSINESS_ID,
+            name="Elena Smith",
+            skills_json=["personal_injury", "family_law", "civil_litigation"],
+            home_base_address="Bellevue, WA",
+        ),
+    )
+    await upsert(
+        session,
+        Provider,
+        SMITH_PROVIDER_MARCUS_ID,
+        dict(
+            business_id=SMITH_PARTNERS_BUSINESS_ID,
+            name="Marcus Patel",
+            skills_json=["business_law", "contract_review", "entity_formation"],
+            home_base_address="Bellevue, WA",
+        ),
+    )
+    law_slots = [(weekday, time(9, 0), time(17, 0)) for weekday in range(0, 5)]
+    for law_provider_id in (SMITH_PROVIDER_ELENA_ID, SMITH_PROVIDER_MARCUS_ID):
+        await ensure_provider_availability(session, law_provider_id, law_slots)
+
+    law_services = [
+        (
+            SMITH_SERVICE_PI_CONSULT_ID,
+            "Personal Injury Consultation",
+            45,
+            Decimal("0.00"),
+            Decimal("0.00"),
+            {"questions": ["incident_date", "injury_type", "insurance_claim_status", "police_report_available"]},
+            ["attorney"],
+        ),
+        (
+            SMITH_SERVICE_FAMILY_CONSULT_ID,
+            "Family Law Consultation",
+            60,
+            Decimal("250.00"),
+            Decimal("350.00"),
+            {"questions": ["matter_type", "court_date", "children_involved", "existing_orders"]},
+            ["attorney"],
+        ),
+        (
+            SMITH_SERVICE_BUSINESS_CONSULT_ID,
+            "Business Law Consultation",
+            60,
+            Decimal("300.00"),
+            Decimal("450.00"),
+            {"questions": ["business_stage", "legal_need", "entity_type", "deadline"]},
+            ["attorney"],
+        ),
+        (
+            SMITH_SERVICE_CONTRACT_REVIEW_ID,
+            "Contract Review",
+            45,
+            Decimal("350.00"),
+            Decimal("900.00"),
+            {"questions": ["contract_type", "page_count", "review_deadline", "counterparty"]},
+            ["attorney"],
+        ),
+    ]
+    for sid, name, duration, pmin, pmax, schema, resources in law_services:
+        await upsert(
+            session,
+            ServiceCatalogItem,
+            sid,
+            dict(
+                business_id=SMITH_PARTNERS_BUSINESS_ID,
+                name=name,
+                duration_min=duration,
+                price_range_min=pmin,
+                price_range_max=pmax,
+                intake_schema_json=schema,
+                resources_required_json=resources,
+            ),
+        )
+    await ensure_default_agents(session, SMITH_PARTNERS_BUSINESS_ID)
 
     # ── Vision Pro Optometry ──────────────────────────────────────────────
     await upsert(
@@ -589,7 +847,7 @@ async def seed(session: AsyncSession) -> None:
                 **default_business_settings(),
                 "address": "Bellevue, WA",
                 "service_area_radius_miles": 10,
-                "vapi_phone_number": "(425) 228-9901",
+                "vapi_phone_number": "(425) 279-6580",
             },
         ),
     )
@@ -780,28 +1038,15 @@ async def seed(session: AsyncSession) -> None:
             payload_json={"message": "Hi! We missed your call — still need help with contact lens fitting? We have same-week openings."},
         ))
 
-    # Agents
-    for agent_type in ("concierge", "qualification", "booking", "followup"):
-        existing_vp_agent = (
-            await session.execute(
-                select(Agent).where(Agent.business_id == VISION_PRO_ID, Agent.type == agent_type)
-            )
-        ).scalar_one_or_none()
-        if existing_vp_agent is None:
-            session.add(Agent(
-                business_id=VISION_PRO_ID,
-                type=agent_type,
-                instructions=None,
-                opening_message=None,
-                use_knowledge=True,
-                tone="friendly_concise",
-                voice_agent_enabled=True,
-            ))
+    await ensure_default_agents(session, VISION_PRO_ID)
 
     print("✓ seeded Mike's HVAC")
     print(f"   business_id:        {BUSINESS_ID}")
     print(f"   owner_id:           {OWNER_ID}")
-    print(f"   second_business_id: {SECOND_BUSINESS_ID} (Glow Med Spa)")
+    print(f"✓ seeded Glow Med Spa")
+    print(f"   business_id:        {GLOW_MED_SPA_BUSINESS_ID}")
+    print(f"✓ seeded Smith & Partners")
+    print(f"   business_id:        {SMITH_PARTNERS_BUSINESS_ID}")
     print(f"   admin_user_id:      {ADMIN_USER_ID} (david@avansa.ai)")
     print(f"✓ seeded Vision Pro Optometry")
     print(f"   business_id:        {VISION_PRO_ID}")
