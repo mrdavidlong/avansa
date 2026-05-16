@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { api, type Booking, type Lead } from "@/lib/api";
+import { type Booking, type Lead } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
 
 function formatDatePart(date: Date) {
   return date.toLocaleDateString("en-US", {
@@ -100,9 +101,10 @@ async function getLeads(): Promise<{
   live: boolean;
 }> {
   try {
+    const sapi = serverApi();
     const [leads, bookings] = await Promise.all([
-      api.listLeads(),
-      api.listBookings(false),
+      sapi.listLeads(),
+      sapi.listBookings(false),
     ]);
     return { leads, bookings, live: true };
   } catch {

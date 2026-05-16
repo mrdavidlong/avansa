@@ -838,6 +838,7 @@ function VoiceAgentTab({
   const [confirmPhone, setConfirmPhone] = useState(false);
   const [provisioningPhone, setProvisioningPhone] = useState(false);
   const [phoneError, setPhoneError] = useState("");
+  const [areaCode, setAreaCode] = useState("");
 
   async function handleToggle(newEnabled: boolean) {
     if (!initialAgent) return;
@@ -883,7 +884,7 @@ function VoiceAgentTab({
     setProvisioningPhone(true);
     setPhoneError("");
     try {
-      const result = await api.provisionPhone();
+      const result = await api.provisionPhone(areaCode.trim() || undefined);
       setPhoneNumber(result.phone_number);
       onBusinessChange((prev) =>
         prev
@@ -941,20 +942,36 @@ function VoiceAgentTab({
             )}
 
             {/* Phone number */}
-            <div className="flex flex-col gap-1.5 text-sm">
+            <div className="flex flex-col gap-2 text-sm">
               <span className="font-medium text-slate-600">AI Phone Number</span>
-              {phoneNumber ? (
+
+              {/* Display existing number if provisioned */}
+              {phoneNumber && (
                 <div className="flex items-center gap-3">
-                  <span className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-mono text-slate-800">
+                  <span className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-slate-800">
                     {phoneNumber}
                   </span>
-                  <span className="text-xs text-slate-400">Forward this to your business line or share with customers.</span>
+                  <span className="text-xs text-slate-400">Share this number with customers or forward your main line to it.</span>
                 </div>
-              ) : confirmPhone ? (
-                <div className="flex flex-col gap-2 rounded-md border border-amber-200 bg-amber-50 px-4 py-3">
+              )}
+
+              {/* Provision button — always visible, greyed out once a number exists */}
+              {confirmPhone && !phoneNumber ? (
+                <div className="flex flex-col gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3">
                   <p className="text-xs text-amber-800">
                     This will provision a dedicated phone number for your AI receptionist. Calls to this number will be answered by your AI.
                   </p>
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="font-medium text-slate-700">Preferred area code <span className="font-normal text-slate-400">(optional)</span></span>
+                    <input
+                      value={areaCode}
+                      onChange={(e) => setAreaCode(e.target.value.replace(/\D/g, "").slice(0, 3))}
+                      placeholder="e.g. 206"
+                      maxLength={3}
+                      className="w-24 rounded border border-slate-300 px-2 py-1.5 text-sm"
+                    />
+                    <span className="text-slate-400">We&apos;ll try to match this area code; availability varies by region.</span>
+                  </label>
                   {phoneError && <p className="text-xs text-rose-600">{phoneError}</p>}
                   <div className="flex gap-2">
                     <button
@@ -965,7 +982,7 @@ function VoiceAgentTab({
                       {provisioningPhone ? "Provisioning…" : "Confirm"}
                     </button>
                     <button
-                      onClick={() => { setConfirmPhone(false); setPhoneError(""); }}
+                      onClick={() => { setConfirmPhone(false); setPhoneError(""); setAreaCode(""); }}
                       className="rounded border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
                     >
                       Cancel
@@ -975,13 +992,16 @@ function VoiceAgentTab({
               ) : (
                 <div className="flex flex-col gap-1">
                   <button
-                    onClick={() => setConfirmPhone(true)}
-                    disabled={!live}
-                    className="w-fit rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    onClick={() => !phoneNumber && setConfirmPhone(true)}
+                    disabled={!live || !!phoneNumber}
+                    title={phoneNumber ? "A phone number is already provisioned for this business" : undefined}
+                    className="w-fit rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     Get Your AI Phone Number
                   </button>
-                  <span className="text-xs text-slate-400">A dedicated number answered by your AI receptionist.</span>
+                  <span className="text-xs text-slate-400">
+                    {phoneNumber ? "Number already provisioned above." : "A dedicated number answered by your AI receptionist."}
+                  </span>
                 </div>
               )}
             </div>

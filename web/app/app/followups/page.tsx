@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { api, type Followup } from "@/lib/api";
+import { type Followup } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
 
 const demoFollowups: Partial<Followup>[] = [
   {
@@ -31,7 +32,7 @@ async function getFollowups(): Promise<{
   live: boolean;
 }> {
   try {
-    const followups = await api.listFollowups();
+    const followups = await serverApi().listFollowups();
     return { followups, live: true };
   } catch {
     return { followups: demoFollowups, live: false };

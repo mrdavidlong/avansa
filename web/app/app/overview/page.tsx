@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { Card, CardHeader, CardTitle, CardValue, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { api, type OverviewData } from "@/lib/api";
+import { type OverviewData } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
 
 function formatRelativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
@@ -21,7 +22,7 @@ function formatDollars(amount: number): string {
 export default async function OverviewPage() {
   let data: OverviewData | null = null;
   try {
-    data = await api.getOverview();
+    data = await serverApi().getOverview();
   } catch {
     // API unavailable — page renders with placeholder dashes
   }

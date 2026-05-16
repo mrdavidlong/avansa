@@ -11,6 +11,7 @@ import {
   Settings as SettingsIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { BusinessSwitcher } from "./business-switcher";
 
 const navItems = [
   { href: "/overview", label: "Overview", icon: LayoutDashboard },
@@ -60,10 +61,9 @@ export function Sidebar() {
         })}
       </nav>
 
-      {/* Footer */}
-      <div className="border-t border-navy-800 p-4 text-xs text-slate-400">
-        <div className="font-medium text-slate-200">Mike&apos;s HVAC</div>
-        <div>Bellevue, WA</div>
+      {/* Footer — business switcher */}
+      <div className="border-t border-navy-800 p-4">
+        <BusinessSwitcher />
       </div>
     </aside>
   );

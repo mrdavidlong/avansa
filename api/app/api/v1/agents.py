@@ -12,6 +12,7 @@ from uuid import UUID
 import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel as _BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +27,10 @@ log = structlog.get_logger()
 router = APIRouter()
 
 _config_svc = AgentConfigService()
+
+
+class ProvisionPhoneRequest(_BaseModel):
+    area_code: str | None = None
 
 
 @router.get("", response_model=list[AgentRead])
@@ -107,6 +112,7 @@ async def deploy_to_vapi(
 
 @router.post("/provision-phone", status_code=status.HTTP_200_OK)
 async def provision_phone(
+    body: ProvisionPhoneRequest = ProvisionPhoneRequest(),
     user: AuthUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -149,11 +155,13 @@ async def provision_phone(
         "Authorization": f"Bearer {settings.vapi_api_key}",
         "Content-Type": "application/json",
     }
-    payload = {
+    payload: dict = {
         "provider": "vapi",
         "name": f"{business.name} AI Line",
         "assistantId": vapi_assistant_id,
     }
+    if body.area_code:
+        payload["areaCode"] = body.area_code.strip().lstrip("+1").strip()
 
     async with httpx.AsyncClient(timeout=30) as client:
         resp = await client.post(

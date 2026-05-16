@@ -1,6 +1,7 @@
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { api, type Booking } from "@/lib/api";
+import { type Booking } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
 import Link from "next/link";
 
 const demoBookings: Partial<Booking>[] = [
@@ -56,7 +57,7 @@ async function getBookings(): Promise<{
   live: boolean;
 }> {
   try {
-    const bookings = await api.listBookings(false);
+    const bookings = await serverApi().listBookings(false);
     return { bookings, live: true };
   } catch {
     return { bookings: demoBookings, live: false };

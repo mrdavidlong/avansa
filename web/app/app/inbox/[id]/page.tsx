@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { api, type ConversationWithMessages } from "@/lib/api";
+import { type ConversationWithMessages } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
 
 const channelBadgeClass: Record<string, string> = {
   chat: "bg-violet-50 text-violet-700",
@@ -53,7 +54,7 @@ export default async function InboxConversationPage({
 
   let conversation: ConversationWithMessages;
   try {
-    conversation = await api.getConversation(id);
+    conversation = await serverApi().getConversation(id);
   } catch {
     return (
       <div>

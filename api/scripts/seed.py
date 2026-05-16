@@ -122,6 +122,7 @@ async def seed(session: AsyncSession) -> None:
                 "address": "Bellevue, WA",
                 "service_area_radius_miles": 25,
                 "emergency_after_hours": True,
+                "vapi_phone_number": "(425) 555-0199",
             },
         ),
     )
@@ -588,6 +589,7 @@ async def seed(session: AsyncSession) -> None:
                 **default_business_settings(),
                 "address": "Bellevue, WA",
                 "service_area_radius_miles": 10,
+                "vapi_phone_number": "(425) 228-9901",
             },
         ),
     )

@@ -2,7 +2,8 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { api, type Booking, type Lead, type LeadStage, type ConversationWithMessages } from "@/lib/api";
+import { type Booking, type Lead, type LeadStage, type ConversationWithMessages } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
 import { TranscriptRefresh } from "./transcript-refresh";
 
 const stageBadgeClass: Record<string, string> = {
@@ -77,7 +78,7 @@ export default async function LeadDetailPage({
   async function updateStage(formData: FormData) {
     "use server";
     const stage = formData.get("stage") as LeadStage;
-    await api.updateLead(id, { stage });
+    await serverApi().updateLead(id, { stage });
     redirect(`/leads/${id}`);
   }
 
@@ -86,10 +87,11 @@ export default async function LeadDetailPage({
   let bookings: Booking[] = [];
 
   try {
+    const sapi = serverApi();
     const [fetchedLead, conversations, fetchedBookings] = await Promise.all([
-      api.getLead(id),
-      api.listConversations(id),
-      api.listBookings(false).catch(() => [] as Booking[]),
+      sapi.getLead(id),
+      sapi.listConversations(id),
+      sapi.listBookings(false).catch(() => [] as Booking[]),
     ]);
     lead = fetchedLead;
     bookings = fetchedBookings
@@ -99,7 +101,7 @@ export default async function LeadDetailPage({
           new Date(b.start_time).getTime() - new Date(a.start_time).getTime()
       );
     if (conversations[0]) {
-      conversation = await api.getConversation(conversations[0].id);
+      conversation = await sapi.getConversation(conversations[0].id);
     }
   } catch {
     return (

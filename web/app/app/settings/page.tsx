@@ -1,14 +1,16 @@
 import { PageHeader } from "@/components/ui/page-header";
-import { api, type Agent } from "@/lib/api";
+import { type Agent } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
 import { SettingsTabs } from "./settings-tabs";
 
 async function loadSettings() {
   try {
+    const sapi = serverApi();
     const [business, services, providers, agents] = await Promise.all([
-      api.getBusiness(),
-      api.listServices(),
-      api.listProviders(),
-      api.listAgents(),
+      sapi.getBusiness(),
+      sapi.listServices(),
+      sapi.listProviders(),
+      sapi.listAgents(),
     ]);
     const concierge: Agent | null = agents.find((a) => a.type === "concierge") ?? null;
     return { business, services, providers, concierge, live: true };

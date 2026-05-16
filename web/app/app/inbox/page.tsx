@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { api, type Conversation } from "@/lib/api";
+import { type Conversation } from "@/lib/api";
+import { serverApi } from "@/lib/server-api";
 
 const demoConversations: Partial<Conversation>[] = [
   {
@@ -43,7 +44,7 @@ async function getConversations(): Promise<{
   live: boolean;
 }> {
   try {
-    const conversations = await api.listConversations();
+    const conversations = await serverApi().listConversations();
     return { conversations, live: true };
   } catch {
     return { conversations: demoConversations, live: false };

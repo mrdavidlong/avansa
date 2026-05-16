@@ -345,7 +345,7 @@ class Agent(Base, UUIDPKMixin, TimestampMixin):
     opening_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     use_knowledge: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     tone: Mapped[str] = mapped_column(String(64), nullable=False, default="friendly_concise")
-    voice_agent_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    voice_agent_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 # ── Knowledge ───────────────────────────────────────────────────
