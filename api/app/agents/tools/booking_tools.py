@@ -83,8 +83,10 @@ async def _save_last_offered_slots(
         }
         for slot in slots
     ]
+    # No explicit flush — SQLAlchemy tracks the dirty object and commits it with
+    # the session at end of request. Flushing here races with concurrent tool calls
+    # that share the same session (LangGraph parallel execution).
     conversation.state_json = state
-    await db.flush()
 
 
 def _parse_date_preference(preference: str, today: "date | None" = None) -> tuple["date", "date"] | None:
