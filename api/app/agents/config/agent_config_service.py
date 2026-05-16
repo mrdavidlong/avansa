@@ -184,7 +184,11 @@ class AgentConfigService:
                 "type": "function",
                 "function": {
                     "name": "create_lead",
-                    "description": "Save a lead record once you have the customer's name, phone number, and the service they need.",
+                    "description": (
+                        "Save a lead record immediately once you have the customer's name, "
+                        "phone number, and the service they need. Do not wait until a slot "
+                        "is confirmed."
+                    ),
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -202,7 +206,11 @@ class AgentConfigService:
                 "type": "function",
                 "function": {
                     "name": "get_availability",
-                    "description": "Get open appointment slots for a service on a given date.",
+                    "description": (
+                        "Get open appointment slots for a service on a given date. Call this "
+                        "again whenever the customer asks about today, tomorrow, a specific "
+                        "date, or challenges the availability you already offered."
+                    ),
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -210,9 +218,9 @@ class AgentConfigService:
                             "date_preference": {
                                 "type": "string",
                                 "description": (
-                                    "Pass the customer's exact phrasing — e.g. 'next Friday', 'tomorrow', "
-                                    "'this week'. Do NOT resolve or compute the date yourself; the booking "
-                                    "system always knows the current date."
+                                    "Pass the customer's exact phrasing — e.g. 'today', 'next Friday', "
+                                    "'tomorrow', 'this week'. Do NOT resolve or compute the date yourself; "
+                                    "the booking system always knows the current date."
                                 ),
                             },
                         },

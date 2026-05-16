@@ -87,24 +87,35 @@ async def _save_last_offered_slots(
     await db.flush()
 
 
-def _parse_date_preference(preference: str) -> tuple["date", "date"]:
+def _parse_date_preference(preference: str, today: "date | None" = None) -> tuple["date", "date"] | None:
     """Convert a human date preference string to a (start, end) date range.
 
     Handles: "tomorrow", "today", "this week", "next week", "weekend",
     "May 30th", "May 30", "30th of May", YYYY-MM-DD, day names ("Thursday").
-    Falls back to next 3 business days if parsing fails.
+    Returns None when parsing fails so the caller can ask for clarification
+    instead of silently offering the wrong date range.
     """
     from datetime import date, timedelta
     import re
 
-    today = date.today()
+    today = today or date.today()
     preference_lower = preference.lower().strip()
 
+    today_phrases = {
+        "today",
+        "to day",
+        "good day",
+        "same day",
+        "this day",
+        "right now",
+        "as soon as possible",
+        "asap",
+    }
+    if any(phrase in preference_lower for phrase in today_phrases):
+        return today, today
     if "tomorrow" in preference_lower:
         d = today + timedelta(days=1)
         return d, d
-    if "today" in preference_lower:
-        return today, today
     if "weekend" in preference_lower:
         days_to_sat = (5 - today.weekday()) % 7 or 7
         sat = today + timedelta(days=days_to_sat)
@@ -166,9 +177,9 @@ def _parse_date_preference(preference: str) -> tuple["date", "date"]:
             d = today + timedelta(days=days_ahead)
             return d, d
 
-    # Default: next 3 business days (logs a warning so we can see parse failures).
+    # Ask for clarification rather than silently offering the wrong date range.
     log.warning("date_preference.parse_failed", preference=preference)
-    return today + timedelta(days=1), today + timedelta(days=4)
+    return None
 
 
 @tool
@@ -186,7 +197,7 @@ async def get_availability(
         date_preference: When the customer wants the appointment. Examples:
             "tomorrow", "this week", "next week", "2026-05-15".
     """
-    from datetime import timedelta
+    from datetime import datetime, timedelta
     from uuid import UUID
 
     import pytz
@@ -210,7 +221,23 @@ async def get_availability(
         if service is None:
             return f"No service matching '{service_type}' found in the catalog. Ask the customer to clarify."
 
-        date_start, date_end = _parse_date_preference(date_preference)
+        business = await db.get(Business, biz_uuid)
+        local_tz = pytz.timezone(business.timezone if business else "America/Los_Angeles")
+        local_today = datetime.now(local_tz).date()
+        parsed_dates = _parse_date_preference(date_preference, today=local_today)
+        if parsed_dates is None:
+            await write_tool_log(
+                db=db,
+                business_id=business_id,
+                tool_name="get_availability",
+                input_data=inputs,
+                error=f"Unclear date_preference: {date_preference}",
+            )
+            return (
+                f"I couldn't tell which date '{date_preference}' refers to. "
+                "Ask the customer for a specific day, such as today, tomorrow, this week, or next Monday."
+            )
+        date_start, date_end = parsed_dates
         requested_dates = [
             date_start + timedelta(days=offset)
             for offset in range((date_end - date_start).days + 1)
@@ -236,8 +263,6 @@ async def get_availability(
                 date_range_end=date_end,
             )
         )
-        business = await db.get(Business, biz_uuid)
-        local_tz = pytz.timezone(business.timezone if business else "America/Los_Angeles")
         raw_slots = sorted(raw_slots, key=lambda slot: (slot.start, slot.provider_name))
         raw_slots = _filter_slots_by_time_preference(raw_slots, date_preference, local_tz)
         slots = _dedupe_slots_by_time(raw_slots)

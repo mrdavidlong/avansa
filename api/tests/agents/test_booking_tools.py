@@ -32,6 +32,16 @@ async def test_parse_next_weekday_uses_nearest_upcoming_day() -> None:
     assert 1 <= (start - date.today()).days <= 7
 
 
+async def test_parse_misheard_today_phrase_uses_today() -> None:
+    today = date(2026, 5, 16)
+
+    assert _parse_date_preference("good day", today=today) == (today, today)
+
+
+async def test_parse_unclear_date_returns_none() -> None:
+    assert _parse_date_preference("sometime maybe") is None
+
+
 async def test_get_availability_lists_unavailable_weekend_day(
     db: AsyncSession,
 ) -> None:
