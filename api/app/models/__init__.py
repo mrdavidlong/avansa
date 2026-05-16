@@ -382,6 +382,25 @@ class KnowledgeChunk(Base, UUIDPKMixin, TimestampMixin):
     source: Mapped[KnowledgeSource] = relationship(back_populates="chunks")
 
 
+# ── Integrations ────────────────────────────────────────────────
+
+
+class Integration(Base, UUIDPKMixin, TimestampMixin):
+    """Per-business OAuth credentials for external calendar / CRM systems."""
+
+    __tablename__ = "integrations"
+    __table_args__ = (UniqueConstraint("business_id", "provider"),)
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)  # google_calendar
+    access_token: Mapped[str] = mapped_column(Text, nullable=False)
+    refresh_token: Mapped[str | None] = mapped_column(Text)
+    token_expiry: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    calendar_id: Mapped[str | None] = mapped_column(String(255))  # defaults to "primary"
+
+
 # ── Tool logs ───────────────────────────────────────────────────
 
 
@@ -405,6 +424,7 @@ __all__ = [
     "Conversation",
     "Customer",
     "Followup",
+    "Integration",
     "KnowledgeChunk",
     "KnowledgeSource",
     "Lead",

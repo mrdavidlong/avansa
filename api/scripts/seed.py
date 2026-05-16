@@ -66,6 +66,9 @@ BOOKING_ID = UUID("77777777-7777-7777-7777-777777777701")
 BOOKING_TODAY_A_ID = UUID("77777777-7777-7777-7777-777777777702")
 BOOKING_TODAY_B_ID = UUID("77777777-7777-7777-7777-777777777703")
 BOOKING_SYNC_ERR_ID = UUID("77777777-7777-7777-7777-777777777704")
+FOLLOWUP_MISSED_CALL_ID = UUID("88888888-8888-8888-8888-888888888801")
+FOLLOWUP_QUOTE_ID = UUID("88888888-8888-8888-8888-888888888802")
+FOLLOWUP_APPT_REMINDER_ID = UUID("88888888-8888-8888-8888-888888888803")
 
 # Glow Med Spa
 GLOW_PROVIDER_AVA_ID = UUID("33333333-3333-3333-3333-333333333341")
@@ -101,6 +104,8 @@ VP_LEAD_3_ID             = UUID("66666666-6666-6666-6666-666666666673")
 VP_LEAD_4_ID             = UUID("66666666-6666-6666-6666-666666666674")
 VP_BOOKING_1_ID          = UUID("77777777-7777-7777-7777-777777777781")
 VP_BOOKING_2_ID          = UUID("77777777-7777-7777-7777-777777777782")
+VP_FOLLOWUP_REMINDER_ID  = UUID("88888888-8888-8888-8888-888888888821")
+VP_FOLLOWUP_MISSED_ID    = UUID("88888888-8888-8888-8888-888888888822")
 
 
 async def upsert(session: AsyncSession, model, pk_value, defaults: dict):
@@ -607,41 +612,47 @@ async def seed(session: AsyncSession) -> None:
     # ── Follow-ups ─────────────────────────────────────────────────────────
     # Overdue: due yesterday, still pending (fires "Needs attention")
     yesterday_10am = datetime(2026, 5, 13, 17, 0, 0, tzinfo=timezone.utc)  # 10am PDT
-    async with session.begin_nested():
-        session.add(
-            Followup(
-                business_id=BUSINESS_ID,
-                lead_id=LEAD_D_ID,
-                trigger_type="missed_call_recovery",
-                channel="sms",
-                due_at=yesterday_10am,
-                status="pending",
-                payload_json={"message": "Hi! We missed your call — still need help with your furnace?"},
-            )
-        )
-    async with session.begin_nested():
-        session.add(
-            Followup(
-                business_id=BUSINESS_ID,
-                lead_id=LEAD_A_ID,
-                trigger_type="quote_followup",
-                channel="sms",
-                due_at=today_2pm_utc,
-                status="pending",
-                payload_json={"message": "Following up on your AC tune-up quote — any questions?"},
-            )
-        )
-    async with session.begin_nested():
-        session.add(
-            Followup(
-                business_id=BUSINESS_ID,
-                trigger_type="appointment_reminder",
-                channel="sms",
-                due_at=today_10am_utc - timedelta(hours=1),  # 1h before appointment
-                status="pending",
-                payload_json={"message": "Reminder: Mike's HVAC arrives today at 10am for your AC tune-up."},
-            )
-        )
+    await upsert(
+        session,
+        Followup,
+        FOLLOWUP_MISSED_CALL_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            lead_id=LEAD_D_ID,
+            trigger_type="missed_call_recovery",
+            channel="sms",
+            due_at=yesterday_10am,
+            status="pending",
+            payload_json={"message": "Hi! We missed your call — still need help with your furnace?"},
+        ),
+    )
+    await upsert(
+        session,
+        Followup,
+        FOLLOWUP_QUOTE_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            lead_id=LEAD_A_ID,
+            trigger_type="quote_followup",
+            channel="sms",
+            due_at=today_2pm_utc,
+            status="pending",
+            payload_json={"message": "Following up on your AC tune-up quote — any questions?"},
+        ),
+    )
+    await upsert(
+        session,
+        Followup,
+        FOLLOWUP_APPT_REMINDER_ID,
+        dict(
+            business_id=BUSINESS_ID,
+            trigger_type="appointment_reminder",
+            channel="sms",
+            due_at=today_10am_utc - timedelta(hours=1),  # 1h before appointment
+            status="pending",
+            payload_json={"message": "Reminder: Mike's HVAC arrives today at 10am for your AC tune-up."},
+        ),
+    )
 
     # ── Knowledge sources ──────────────────────────────────────────────────
     for ks_name in ("Service area & dispatch rules", "Pricing sheet — 2026"):
@@ -1022,21 +1033,29 @@ async def seed(session: AsyncSession) -> None:
 
     # Follow-ups
     vp_reminder_due = datetime(2026, 5, 19, 15, 0, 0, tzinfo=timezone.utc)  # 1h before exam
-    async with session.begin_nested():
-        session.add(Followup(
+    await upsert(
+        session,
+        Followup,
+        VP_FOLLOWUP_REMINDER_ID,
+        dict(
             business_id=VISION_PRO_ID, lead_id=VP_LEAD_1_ID,
             trigger_type="appointment_reminder", channel="sms",
             due_at=vp_reminder_due, status="pending",
             payload_json={"message": "Reminder: your Vision Pro eye exam is tomorrow at 9am. Reply CONFIRM to confirm."},
-        ))
+        ),
+    )
     vp_overdue_due = datetime(2026, 5, 14, 17, 0, 0, tzinfo=timezone.utc)  # 10am PDT yesterday
-    async with session.begin_nested():
-        session.add(Followup(
+    await upsert(
+        session,
+        Followup,
+        VP_FOLLOWUP_MISSED_ID,
+        dict(
             business_id=VISION_PRO_ID, lead_id=VP_LEAD_4_ID,
             trigger_type="missed_call_recovery", channel="sms",
             due_at=vp_overdue_due, status="pending",
             payload_json={"message": "Hi! We missed your call — still need help with contact lens fitting? We have same-week openings."},
-        ))
+        ),
+    )
 
     await ensure_default_agents(session, VISION_PRO_ID)
 

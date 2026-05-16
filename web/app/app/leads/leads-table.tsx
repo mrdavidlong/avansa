@@ -1,0 +1,154 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { type Booking, type Lead } from "@/lib/api";
+
+function formatDatePart(date: Date) {
+  return date.toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function formatTimePart(date: Date) {
+  return date.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function renderDateTime(iso: string | undefined) {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  return (
+    <span className="inline-flex flex-wrap gap-x-1.5 gap-y-0.5">
+      <span className="whitespace-nowrap">{formatDatePart(date)},</span>
+      <span className="whitespace-nowrap">{formatTimePart(date)}</span>
+    </span>
+  );
+}
+
+const stageBadgeClass: Record<string, string> = {
+  new: "bg-slate-100 text-slate-700",
+  qualified: "bg-emerald-50 text-emerald-700",
+  booked: "bg-blue-50 text-blue-700",
+};
+
+const SOURCE_LABELS: Record<string, string> = {
+  web_chat: "Web Chat",
+  vapi_inbound: "Voice Inbound",
+  missed_call_recovery: "Missed Call",
+};
+
+function formatSource(source: string | null | undefined): string {
+  if (!source) return "—";
+  return SOURCE_LABELS[source] ?? source.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function getLeadServiceName(lead: Partial<Lead>): string {
+  const intake = lead.intake_json as { service_type?: string; service?: string } | undefined;
+  return lead.service_name ?? intake?.service_type ?? intake?.service ?? "—";
+}
+
+function buildBookingsByLead(bookings: Partial<Booking>[]) {
+  return [...bookings]
+    .sort((a, b) => {
+      const aTime = a.start_time ? new Date(a.start_time).getTime() : 0;
+      const bTime = b.start_time ? new Date(b.start_time).getTime() : 0;
+      return bTime - aTime;
+    })
+    .reduce((byLead, booking) => {
+      if (booking.lead_id && !byLead.has(booking.lead_id)) {
+        byLead.set(booking.lead_id, booking);
+      }
+      return byLead;
+    }, new Map<string, Partial<Booking>>());
+}
+
+export function LeadsTable({
+  leads,
+  bookings,
+  live,
+}: {
+  leads: Partial<Lead>[];
+  bookings: Partial<Booking>[];
+  live: boolean;
+}) {
+  const router = useRouter();
+  const bookingsByLead = buildBookingsByLead(bookings);
+
+  return (
+    <table className="w-full min-w-[860px] text-sm">
+      <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+        <tr>
+          <th className="px-5 py-3 font-medium">Customer</th>
+          <th className="px-5 py-3 font-medium">Address</th>
+          <th className="px-5 py-3 font-medium">Stage</th>
+          <th className="px-5 py-3 font-medium">Source</th>
+          <th className="px-5 py-3 font-medium">Service</th>
+          <th className="px-5 py-3 font-medium">Booking</th>
+          <th className="px-5 py-3 font-medium">Created</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-slate-100">
+        {leads.map((lead) => {
+          const booking = lead.id ? bookingsByLead.get(lead.id) : undefined;
+          return (
+            <tr
+              key={lead.id}
+              className="cursor-pointer hover:bg-slate-50"
+              onClick={() => lead.id && live && router.push(`/leads/${lead.id}`)}
+            >
+              <td className="px-5 py-3">
+                <div className="font-medium text-slate-800">
+                  {lead.customer?.name ?? "—"}
+                </div>
+                {lead.customer?.phone && (
+                  <div className="text-xs text-slate-400 mt-0.5">
+                    {lead.customer.phone}
+                  </div>
+                )}
+              </td>
+              <td className="px-5 py-3 text-slate-600 text-sm">
+                {lead.customer?.address ?? "—"}
+              </td>
+              <td className="px-5 py-3">
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                    stageBadgeClass[lead.stage ?? "new"] ?? ""
+                  }`}
+                >
+                  {lead.stage}
+                </span>
+              </td>
+              <td className="px-5 py-3 text-slate-600">
+                {formatSource(lead.source)}
+              </td>
+              <td className="px-5 py-3 text-slate-700">
+                {getLeadServiceName(lead)}
+              </td>
+              <td className="px-5 py-3 font-mono text-xs text-slate-500">
+                {booking?.id && live ? (
+                  <Link
+                    href={`/bookings#booking-${booking.id}`}
+                    className="underline underline-offset-2 hover:text-slate-800"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {booking.id.slice(0, 8)}
+                  </Link>
+                ) : (
+                  "—"
+                )}
+              </td>
+              <td className="px-5 py-3 text-xs text-slate-500">
+                {renderDateTime(lead.created_at)}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}

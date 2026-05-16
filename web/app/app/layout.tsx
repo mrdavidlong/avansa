@@ -9,6 +9,9 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 export const metadata: Metadata = {
   title: "Avansa — Dashboard",
   description: "AI front office for service businesses.",
+  icons: {
+    icon: [{ url: "/avansa-icon.svg", type: "image/svg+xml" }],
+  },
 };
 
 export default function RootLayout({

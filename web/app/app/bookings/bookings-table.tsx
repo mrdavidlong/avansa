@@ -1,0 +1,158 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { type Booking } from "@/lib/api";
+
+function formatDatePart(date: Date) {
+  return date.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function formatTimePart(date: Date) {
+  return date.toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function renderRange(start?: string, end?: string) {
+  if (!start || !end) return "—";
+  const s = new Date(start);
+  const e = new Date(end);
+  return (
+    <span className="inline-flex flex-wrap gap-x-1.5 gap-y-0.5">
+      <span className="whitespace-nowrap">{formatDatePart(s)},</span>
+      <span className="whitespace-nowrap">
+        {formatTimePart(s)}–{formatTimePart(e)}
+      </span>
+    </span>
+  );
+}
+
+function renderCreated(iso?: string) {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  return (
+    <span className="inline-flex flex-wrap gap-x-1.5 gap-y-0.5">
+      <span className="whitespace-nowrap">{formatDatePart(date)},</span>
+      <span className="whitespace-nowrap">{formatTimePart(date)}</span>
+    </span>
+  );
+}
+
+export function BookingsTable({
+  bookings,
+  live,
+  activeView,
+}: {
+  bookings: Partial<Booking>[];
+  live: boolean;
+  activeView: string;
+}) {
+  const router = useRouter();
+
+  return (
+    <table className="w-full min-w-[1080px] text-sm">
+      <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+        <tr>
+          <th className="px-5 py-3 font-medium">Customer</th>
+          <th className="px-5 py-3 font-medium">Address</th>
+          <th className="px-5 py-3 font-medium">Service</th>
+          <th className="px-5 py-3 font-medium">Provider</th>
+          <th className="px-5 py-3 font-medium">Lead</th>
+          <th className="w-60 px-5 py-3 font-medium">When</th>
+          <th className="px-5 py-3 font-medium">Created</th>
+          <th className="px-5 py-3 font-medium">Status</th>
+          <th className="px-5 py-3 font-medium">Sync</th>
+          <th className="px-5 py-3 font-medium">System</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-slate-100">
+        {bookings.length === 0 ? (
+          <tr>
+            <td colSpan={10} className="px-5 py-8 text-center text-sm text-slate-400">
+              No {activeView} bookings.
+            </td>
+          </tr>
+        ) : bookings.map((b) => (
+          <tr
+            key={b.id}
+            id={b.id ? `booking-${b.id}` : undefined}
+            className="scroll-mt-24 cursor-pointer hover:bg-slate-50 target:bg-blue-50"
+            onClick={() => b.id && live && router.push(`/bookings/${b.id}`)}
+          >
+            <td className="px-5 py-3 text-slate-700">
+              <div className="font-medium text-slate-800">
+                {b.customer_name ?? "—"}
+              </div>
+              {b.customer_phone && (
+                <div className="mt-0.5 text-xs text-slate-400">
+                  {b.customer_phone}
+                </div>
+              )}
+            </td>
+            <td className="px-5 py-3 text-slate-600">
+              {b.customer_address ?? "—"}
+            </td>
+            <td className="px-5 py-3 text-slate-700">
+              {b.service_name ?? "—"}
+            </td>
+            <td className="px-5 py-3 text-slate-700">
+              {b.provider_name ?? "—"}
+            </td>
+            <td className="px-5 py-3 font-mono text-xs text-slate-500">
+              {b.lead_id && live ? (
+                <Link
+                  href={`/leads/${b.lead_id}`}
+                  className="underline underline-offset-2 hover:text-slate-800"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {b.lead_id.slice(0, 8)}
+                </Link>
+              ) : b.lead_id ? (
+                b.lead_id.slice(0, 8)
+              ) : (
+                "—"
+              )}
+            </td>
+            <td className="w-60 px-5 py-3 text-slate-700">
+              {renderRange(b.start_time, b.end_time)}
+            </td>
+            <td className="px-5 py-3 text-slate-600">
+              {renderCreated(b.created_at)}
+            </td>
+            <td className="px-5 py-3">
+              <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-blue-700">
+                {b.status}
+              </span>
+            </td>
+            <td className="px-5 py-3">
+              {!b.sync_status ? (
+                <span className="text-xs text-slate-400">—</span>
+              ) : (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                    b.sync_status === "synced"
+                      ? "bg-emerald-50 text-emerald-700"
+                      : b.sync_status === "error"
+                      ? "bg-rose-50 text-rose-700"
+                      : "bg-amber-50 text-amber-700"
+                  }`}
+                >
+                  {b.sync_status}
+                </span>
+              )}
+            </td>
+            <td className="px-5 py-3 text-slate-600">
+              {b.external_system ?? "—"}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}

@@ -220,7 +220,33 @@ scheduled → no_show        (customer didn't show; triggers no-show follow-up i
 
 **Rescheduling (V1):** Owner edits the start/end time directly on the booking detail page. The booking stays in `scheduled` status. Calendar picker with availability-dot UI is planned for V1.5.
 
-### 8.7 Phone integration via call forwarding (V1 default)
+### 8.7 Google Calendar integration — connect/disconnect behavior
+
+Google Calendar is opt-in per business via Settings → Integrations. The owner authenticates with OAuth; from that point, Avansa creates a Google Calendar event for every new booking and updates/deletes it on reschedule/cancel.
+
+**Turning ON Google Calendar:**
+- Only bookings created **after** the connection point sync to Google Calendar.
+- Existing bookings (created when native was active) stay as `external_system = "native"` — they are not exported retroactively.
+- The Settings UI states this explicitly: *"Existing bookings won't be exported. Only new bookings will sync."*
+- Rationale: back-syncing risks duplicates if the owner has already manually added appointments to their calendar.
+- **V1.5:** After connecting, offer an optional "Export upcoming bookings to Google Calendar" action. This is a one-time, user-triggered export — not automatic. UI would show a count of eligible bookings and let the owner confirm before exporting.
+
+**Turning OFF Google Calendar:**
+- All **upcoming** bookings that were synced to Google Calendar are re-labeled in Avansa: `external_system → "native"`, `sync_status → "synced"`, `external_booking_id → NULL`. They continue to appear in Avansa but are no longer managed via Google.
+- **Past** bookings keep their original `external_system = "google_calendar"` label (historical audit trail).
+- Google Calendar events for those bookings are **not deleted** — they remain in the owner's calendar as a read-only record.
+- The disconnect confirmation dialog states all of this before the owner confirms.
+- Rationale: "syncing back to native" has no meaning — Avansa's DB is the source of truth for all booking data regardless of `external_system`. There is nothing to import.
+
+**Sync state on the Bookings page:**
+| `external_system` | `sync_status` | Meaning |
+|---|---|---|
+| `native` | `synced` | Managed in Avansa only |
+| `google_calendar` | `synced` | In Avansa + Google Calendar, in sync |
+| `google_calendar` | `pending` | Created in Avansa, Google Calendar write in flight |
+| `google_calendar` | `error` | Google Calendar write failed; will retry |
+
+### 8.8 Phone integration via call forwarding (V1 default)
 Most service businesses don't want to switch phone numbers. Avansa accommodates this with conditional call forwarding:
 
 Avansa provisions a Vapi phone number for the business (the "AI line")

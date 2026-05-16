@@ -69,14 +69,26 @@ All tables have `business_id` FK and indexed for tenant isolation.
 
 One Python ABC interface, multiple implementations. 
 
-V1 implements two adapters from day one:
+**NativeCalendarAdapter (default):** availability and overlap-prevention enforced against `provider_availability` + `bookings` tables. No external dependency. Right for owner-operators who don't use a separate calendar app.
 
-NativeCalendarAdapter (default): availability and overlap-prevention enforced against provider_availability + bookings tables. No external dependency. This is the right default for owner-operators who don't use a calendar app today.
-GoogleCalendarAdapter: two-way sync for businesses with an existing Google Calendar setup. Opt-in via Settings.
+**GoogleCalendarAdapter (V1, opt-in):** creates a Google Calendar event when a booking is created; updates/deletes on reschedule/cancel. Opt-in via Settings → Integrations.
 
-Per-business choice stored as businesses.settings_json.booking_adapter. V1.5: HousecallPro. V2: Boulevard, Mindbody.
+**Adapter selection:** The factory (`api/app/adapters/booking/factory.py`) checks whether the business has an active `Integration` row with `provider = "google_calendar"`. If yes → `GoogleCalendarAdapter`. Otherwise → `NativeCalendarAdapter`. No per-business config in `settings_json` needed — the `Integration` table is the source of truth.
 
-Do not over-engineer the abstraction layer until adapter #2 exists.
+**`Integration` table** (added V1): stores per-business OAuth tokens for external calendar/CRM systems.
+```
+integrations: id, business_id (FK+idx), provider ("google_calendar"), access_token,
+              refresh_token, token_expiry, calendar_id, created_at, updated_at
+              UNIQUE(business_id, provider)
+```
+
+**Transition behavior (Google Calendar connect/disconnect):**
+
+*Connecting:* Forward-only. Existing `native` bookings are not back-synced. From the moment of OAuth completion, new bookings go to `GoogleCalendarAdapter`. The Settings UI makes this explicit. V1.5: add an optional one-time "Export upcoming bookings to Google Calendar" action post-connect (user-triggered, not automatic).
+
+*Disconnecting:* Upcoming bookings are re-labeled (`external_system → "native"`, `sync_status → "synced"`, `external_booking_id → NULL`). Past bookings keep their original labels for audit history. Google Calendar events are **not deleted** — they remain in the owner's calendar but Avansa stops managing them.
+
+V1.5: `HousecallProAdapter`. V2: `BoulevardAdapter`, `MindbodyAdapter`.
 
 ```python
 class BookingAdapter(ABC):

@@ -433,6 +433,7 @@ __all__ = [
     "FollowupRead",
     "Health",
     "KnowledgeSourceCreate",
+    "IntegrationOut",
     "KnowledgeSourceRead",
     "LeadCreate",
     "LeadRead",
@@ -453,3 +454,13 @@ __all__ = [
     "SlotRead",
     "UserRead",
 ]
+
+
+# ── Integrations ─────────────────────────────────────────────────
+
+
+class IntegrationOut(ORMSchema):
+    id: UUID
+    provider: str
+    calendar_id: str | None
+    created_at: datetime

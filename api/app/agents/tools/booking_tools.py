@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.agents.context import current_business_id, current_conversation_id, db_session
 from app.agents.tools.tool_logger import write_tool_log
-from app.models import Business, Conversation, ServiceCatalogItem
+from app.models import Business, Conversation, Lead, Provider, ServiceCatalogItem
 
 log = structlog.get_logger()
 MAX_AVAILABILITY_SLOTS = 6
@@ -397,6 +397,34 @@ async def create_booking(
                 "accepted get_availability slot."
             )
 
+        lead = await db.get(Lead, UUID(lead_id))
+        if lead is None or lead.business_id != biz_uuid:
+            log.warning(
+                "create_booking.invalid_lead_id",
+                raw_lead_id=raw_lead_id,
+                lead_id=lead_id,
+                business_id=business_id,
+                conversation_id=conversation_id,
+            )
+            return (
+                "Unable to create booking: lead_id must be the UUID returned by "
+                "create_lead for this customer. Call create_lead first, then pass "
+                "that returned lead_id to create_booking."
+            )
+
+        provider = await db.get(Provider, UUID(provider_id))
+        if provider is None or provider.business_id != biz_uuid:
+            log.warning(
+                "create_booking.invalid_provider_id",
+                raw_provider_id=raw_provider_id,
+                provider_id=provider_id,
+                business_id=business_id,
+            )
+            return (
+                "Unable to create booking: provider_id must be copied from the "
+                "accepted get_availability slot for this business."
+            )
+
         # Resolve service for duration.
         svc_result = await db.execute(
             select(ServiceCatalogItem).where(
@@ -440,8 +468,6 @@ async def create_booking(
             business_tz=tz_name,
         )
 
-        from app.models import Lead as LeadModel
-        lead = await db.get(LeadModel, UUID(lead_id))
         customer_id = str(lead.customer_id) if lead and lead.customer_id else None
 
         from app.agents.adapters.native import NativeCalendarAdapter

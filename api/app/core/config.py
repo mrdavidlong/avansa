@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = None
 
+    # ── Google Calendar OAuth ─────────────────────────────
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    google_redirect_uri: str = "http://localhost:8000/api/v1/integrations/google/callback"
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

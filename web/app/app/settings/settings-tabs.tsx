@@ -20,6 +20,7 @@ import {
   type Provider,
   type AvailabilitySlotInput,
 } from "@/lib/api";
+import { IntegrationsTab } from "./integrations-tab";
 
 const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -74,6 +75,7 @@ export function SettingsTabs({
         <TabsTrigger value="availability">Availability</TabsTrigger>
         <TabsTrigger value="profile">Business Profile</TabsTrigger>
         <TabsTrigger value="concierge">Concierge Agent</TabsTrigger>
+        <TabsTrigger value="integrations">Integrations</TabsTrigger>
       </TabsList>
       <TabsContent value="services">
         <ServicesTab
@@ -108,6 +110,9 @@ export function SettingsTabs({
           onBusinessChange={setBusiness}
           live={live}
         />
+      </TabsContent>
+      <TabsContent value="integrations">
+        <IntegrationsTab live={live} />
       </TabsContent>
     </Tabs>
   );

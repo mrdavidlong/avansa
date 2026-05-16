@@ -3,6 +3,8 @@ import { PageHeader } from "@/components/ui/page-header";
 import { type Followup } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 
+export const dynamic = "force-dynamic";
+
 const demoFollowups: Partial<Followup>[] = [
   {
     id: "FU-401",
@@ -73,6 +75,11 @@ function renderDue(iso?: string) {
   );
 }
 
+function shortId(id?: string) {
+  if (!id) return "—";
+  return id.length > 12 ? `${id.slice(0, 4)}…${id.slice(-4)}` : id;
+}
+
 function followupStatus(followup: Partial<Followup>) {
   if (followup.status === "pending" && followup.due_at && new Date(followup.due_at) < new Date()) {
     return {
@@ -114,7 +121,7 @@ export default async function FollowupsPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">Queue</h2>
+            <h2 className="text-sm font-semibold text-slate-900">Follow-up list</h2>
             {overdueCount > 0 && (
               <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700">
                 {overdueCount} overdue
@@ -138,7 +145,7 @@ export default async function FollowupsPage() {
               {followups.map((f) => (
                 <tr key={f.id} className="hover:bg-slate-50">
                   <td className="px-5 py-3 font-mono text-xs text-slate-500">
-                    {String(f.id).slice(0, 8)}
+                    {shortId(String(f.id))}
                   </td>
                   <td className="px-5 py-3 text-slate-700">
                     {formatTrigger(f.trigger_type)}
