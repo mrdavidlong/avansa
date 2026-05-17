@@ -42,6 +42,10 @@ class AvailabilityRequest:
     service_id: str
     date_range_start: date
     date_range_end: date
+    limit: int | None = None
+    local_start_hour: int | None = None
+    local_end_hour: int | None = None
+    after_start_time: datetime | None = None
 
 
 @dataclass

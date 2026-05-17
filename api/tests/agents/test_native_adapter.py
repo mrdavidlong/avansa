@@ -9,6 +9,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.booking.native import TRAVEL_BUFFER_MIN
 from app.agents.adapters import AvailabilityRequest, BookingPayload, NativeCalendarAdapter
 from app.models import (
     Booking,
@@ -97,6 +98,27 @@ async def test_get_availability_returns_slots(db: AsyncSession, seeded: Business
 
 
 @pytest.mark.asyncio
+async def test_get_availability_respects_request_limit(db: AsyncSession, seeded: Business) -> None:
+    """Adapter stops after the requested number of bookable slots."""
+    today = date.today()
+    days_until_monday = (7 - today.weekday()) % 7 or 7
+    monday = today + timedelta(days=days_until_monday)
+
+    adapter = NativeCalendarAdapter(db)
+    slots = await adapter.get_availability(
+        AvailabilityRequest(
+            business_id=str(BUSINESS_ID),
+            service_id=str(SERVICE_ID),
+            date_range_start=monday,
+            date_range_end=monday + timedelta(days=4),
+            limit=6,
+        )
+    )
+
+    assert len(slots) == 6
+
+
+@pytest.mark.asyncio
 async def test_get_availability_respects_existing_booking(db: AsyncSession, seeded: Business) -> None:
     """Slots that overlap an existing booking are excluded."""
     import pytz
@@ -137,6 +159,51 @@ async def test_get_availability_respects_existing_booking(db: AsyncSession, seed
     for slot in slots:
         overlaps = slot.start < booked_end and slot.end > booked_start
         assert not overlaps, f"Slot {slot.label()} overlaps existing booking"
+
+
+@pytest.mark.asyncio
+async def test_get_availability_respects_travel_buffer(db: AsyncSession, seeded: Business) -> None:
+    """Availability should not offer slots that booking creation would reject."""
+    import pytz
+
+    today = date.today()
+    days_until_monday = (7 - today.weekday()) % 7 or 7
+    monday = today + timedelta(days=days_until_monday)
+
+    tz = pytz.timezone("America/Los_Angeles")
+    booked_start = tz.localize(datetime.combine(monday, time(10, 0))).astimezone(timezone.utc)
+    booked_end = booked_start + timedelta(hours=1)
+
+    db.add(
+        Booking(
+            business_id=BUSINESS_ID,
+            service_id=SERVICE_ID,
+            provider_id=PROVIDER_ID,
+            start_time=booked_start,
+            end_time=booked_end,
+            status="scheduled",
+            sync_status="pending",
+        )
+    )
+    await db.flush()
+
+    adapter = NativeCalendarAdapter(db)
+    slots = await adapter.get_availability(
+        AvailabilityRequest(
+            business_id=str(BUSINESS_ID),
+            service_id=str(SERVICE_ID),
+            date_range_start=monday,
+            date_range_end=monday,
+        )
+    )
+
+    buffer = timedelta(minutes=TRAVEL_BUFFER_MIN)
+    busy_start = booked_start - buffer
+    busy_end = booked_end + buffer
+    for slot in slots:
+        assert not (slot.start < busy_end and slot.end > busy_start), (
+            f"Slot {slot.label()} overlaps travel buffer around existing booking"
+        )
 
 
 @pytest.mark.asyncio

@@ -105,7 +105,7 @@ async def test_get_availability_lists_unavailable_weekend_day(
     assert "Only the slots listed below are currently bookable" in result
     assert "Saturday" in result
     assert "Friday" not in result
-    assert f"No slots are available on {sunday.strftime('%A %B %-d')}" in result
+    assert f"No slots are available on {sunday.strftime('%A %B %-d')}" not in result
     assert "Sunday" not in "\n".join(
         line for line in result.splitlines() if line.strip().startswith(("1.", "2.", "3.", "4.", "5.", "6."))
     )
@@ -333,6 +333,103 @@ async def test_get_availability_persists_last_offered_slots(
     assert offered_slots[0]["provider"] == "Carlos Reyes"
     assert offered_slots[0]["provider_id"] == str(provider_id)
     assert offered_slots[0]["start_time"].endswith("+00:00")
+
+
+async def test_get_availability_uses_last_offered_slots_as_more_times_cursor(
+    db: AsyncSession,
+) -> None:
+    import pytz
+
+    business_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    target_day = date.today() + timedelta(days=7)
+    local_tz = pytz.timezone("America/Los_Angeles")
+
+    previous_start_times = [
+        local_tz.localize(datetime.combine(target_day, time(hour, minute))).astimezone(timezone.utc)
+        for hour, minute in [(8, 0), (8, 30), (9, 0), (9, 30), (10, 0), (10, 30)]
+    ]
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        Conversation(
+            id=conversation_id,
+            business_id=business_id,
+            channel="chat",
+            status="open",
+            state_json={
+                "last_offered_slots": [
+                    {
+                        "label": "previous",
+                        "service_name": "Furnace Repair",
+                        "provider": "Carlos Reyes",
+                        "provider_id": str(provider_id),
+                        "start_time": start.isoformat(),
+                        "end_time": (start + timedelta(minutes=90)).isoformat(),
+                        "local_date": target_day.isoformat(),
+                        "local_start_time": start.astimezone(local_tz).strftime("%-I:%M %p"),
+                        "local_end_time": (start + timedelta(minutes=90)).astimezone(local_tz).strftime("%-I:%M %p"),
+                    }
+                    for start in previous_start_times
+                ]
+            },
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="Furnace Repair",
+            duration_min=90,
+        )
+    )
+    db.add(
+        Provider(
+            id=provider_id,
+            business_id=business_id,
+            name="Carlos Reyes",
+            skills_json=[],
+        )
+    )
+    db.add(
+        ProviderAvailability(
+            provider_id=provider_id,
+            weekday=target_day.weekday(),
+            start_time=time(8, 0),
+            end_time=time(18, 0),
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation_id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": "Furnace Repair",
+                "date_preference": target_day.isoformat(),
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    assert "8:00 AM" not in result
+    assert "10:30 AM" not in result
+    assert "11:00 AM" in result
+    assert "11:30 AM" in result
 
 
 async def test_get_availability_honors_afternoon_preference(

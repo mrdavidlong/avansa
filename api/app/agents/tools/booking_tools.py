@@ -27,20 +27,17 @@ def _dedupe_slots_by_time(slots):
     return deduped
 
 
-def _filter_slots_by_time_preference(slots, preference: str, local_tz):
-    """Narrow slots when the customer asks for a time of day."""
+
+def _time_preference_bounds(preference: str) -> tuple[int | None, int | None]:
+    """Return local-hour bounds for broad time-of-day phrases."""
     preference_lower = preference.lower()
     if "morning" in preference_lower:
-        return [slot for slot in slots if slot.start.astimezone(local_tz).hour < 12]
+        return None, 12
     if "afternoon" in preference_lower:
-        return [
-            slot
-            for slot in slots
-            if 12 <= slot.start.astimezone(local_tz).hour < 17
-        ]
+        return 12, 17
     if "evening" in preference_lower:
-        return [slot for slot in slots if slot.start.astimezone(local_tz).hour >= 17]
-    return slots
+        return 17, None
+    return None, None
 
 
 async def _save_last_offered_slots(
@@ -87,6 +84,45 @@ async def _save_last_offered_slots(
     # the session at end of request. Flushing here races with concurrent tool calls
     # that share the same session (LangGraph parallel execution).
     conversation.state_json = state
+
+
+async def _last_offered_after_start_time(
+    *,
+    conversation_id: str | None,
+    service_name: str,
+    date_start,
+    date_end,
+    local_tz,
+):
+    """Return the latest previously offered slot start within this service/date range."""
+    if not conversation_id:
+        return None
+
+    from datetime import datetime
+    from uuid import UUID
+
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        return None
+
+    db = db_session.get()
+    conversation = await db.get(Conversation, conv_uuid)
+    if conversation is None:
+        return None
+
+    latest = None
+    for slot in (conversation.state_json or {}).get("last_offered_slots") or []:
+        if slot.get("service_name") != service_name:
+            continue
+        try:
+            start = datetime.fromisoformat(slot["start_time"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        local_date = start.astimezone(local_tz).date()
+        if date_start <= local_date <= date_end and (latest is None or start > latest):
+            latest = start
+    return latest
 
 
 def _parse_date_preference(preference: str, today: "date | None" = None) -> tuple["date", "date"] | None:
@@ -240,10 +276,6 @@ async def get_availability(
                 "Ask the customer for a specific day, such as today, tomorrow, this week, or next Monday."
             )
         date_start, date_end = parsed_dates
-        requested_dates = [
-            date_start + timedelta(days=offset)
-            for offset in range((date_end - date_start).days + 1)
-        ]
 
         log.info(
             "get_availability.date_resolved",
@@ -257,16 +289,27 @@ async def get_availability(
         from app.agents.adapters.base import AvailabilityRequest
 
         adapter = NativeCalendarAdapter(db)
+        local_start_hour, local_end_hour = _time_preference_bounds(date_preference)
+        after_start_time = await _last_offered_after_start_time(
+            conversation_id=current_conversation_id.get(None),
+            service_name=service.name,
+            date_start=date_start,
+            date_end=date_end,
+            local_tz=local_tz,
+        )
         raw_slots = await adapter.get_availability(
             AvailabilityRequest(
                 business_id=business_id,
                 service_id=str(service.id),
                 date_range_start=date_start,
                 date_range_end=date_end,
+                limit=MAX_AVAILABILITY_SLOTS,
+                local_start_hour=local_start_hour,
+                local_end_hour=local_end_hour,
+                after_start_time=after_start_time,
             )
         )
         raw_slots = sorted(raw_slots, key=lambda slot: (slot.start, slot.provider_name))
-        raw_slots = _filter_slots_by_time_preference(raw_slots, date_preference, local_tz)
         slots = _dedupe_slots_by_time(raw_slots)
 
         fallback_date_start = None
@@ -276,22 +319,28 @@ async def get_availability(
         if not slots and date_start == date_end:
             fallback_date_start = date_start + timedelta(days=1)
             fallback_date_end = date_start + timedelta(days=7)
+            fallback_after_start_time = await _last_offered_after_start_time(
+                conversation_id=current_conversation_id.get(None),
+                service_name=service.name,
+                date_start=fallback_date_start,
+                date_end=fallback_date_end,
+                local_tz=local_tz,
+            )
+            # Drop time-of-day constraint for fallback: the customer's primary request
+            # failed, so we want the nearest available slot regardless of time of day.
             fallback_raw_slots = await adapter.get_availability(
                 AvailabilityRequest(
                     business_id=business_id,
                     service_id=str(service.id),
                     date_range_start=fallback_date_start,
                     date_range_end=fallback_date_end,
+                    limit=MAX_AVAILABILITY_SLOTS,
+                    after_start_time=fallback_after_start_time,
                 )
             )
             fallback_raw_slots = sorted(
                 fallback_raw_slots,
                 key=lambda slot: (slot.start, slot.provider_name),
-            )
-            fallback_raw_slots = _filter_slots_by_time_preference(
-                fallback_raw_slots,
-                date_preference,
-                local_tz,
             )
             fallback_slots = _dedupe_slots_by_time(fallback_raw_slots)
 
@@ -305,6 +354,7 @@ async def get_availability(
                 "slots_found": len(slots),
                 "provider_options_found": len(raw_slots),
                 "duplicate_provider_options_hidden": len(raw_slots) - len(slots),
+                "after_start_time": after_start_time.isoformat() if after_start_time else None,
                 "fallback_date_start": str(fallback_date_start) if fallback_date_start else None,
                 "fallback_date_end": str(fallback_date_end) if fallback_date_end else None,
                 "fallback_slots_found": len(fallback_slots),
@@ -325,8 +375,6 @@ async def get_availability(
         if not offered_slots:
             return f"No open slots found for {service.name} {date_preference}. Try a different time range or let the customer know you'll call back to schedule."
 
-        slots_by_date = {slot.start.astimezone(local_tz).date() for slot in offered_slots}
-        no_slot_dates = [day for day in requested_dates if day not in slots_by_date]
         visible_slots = offered_slots[:MAX_AVAILABILITY_SLOTS]
         await _save_last_offered_slots(
             conversation_id=current_conversation_id.get(None),
@@ -342,20 +390,14 @@ async def get_availability(
             f"Available slots for {service.name}:",
             "Only the slots listed below are currently bookable. Do not offer or book any date/time not listed here.",
         ]
-        for day in no_slot_dates:
-            lines.append(f"No slots are available on {day.strftime('%A %B %-d')}.")
         if fallback_slots:
+            lines.append(f"No slots are available on {date_start.strftime('%A %B %-d')}.")
             lines.append("Here are the next available slots instead:")
         for i, slot in enumerate(visible_slots, 1):
             lines.append(
                 f"  {i}. {slot.label()} with {slot.provider_name}"
                 f" | provider_id={slot.provider_id}"
                 f" | start_time={slot.start.isoformat()}"
-            )
-        if len(offered_slots) > len(visible_slots):
-            lines.append(
-                f"{len(offered_slots) - len(visible_slots)} additional slots exist. "
-                "Offer the listed slots first; call get_availability again if the customer asks for more options."
             )
         return "\n".join(lines)
 

@@ -12,6 +12,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.booking.native import TRAVEL_BUFFER_MIN
 from app.models import Booking, Business, Provider, ProviderAvailability, ServiceCatalogItem
 
 from .base import AvailabilityRequest, BookingAdapter, BookingPayload, BookingResult, Slot
@@ -32,9 +33,7 @@ class NativeCalendarAdapter(BookingAdapter):
         - For each day in the range, find providers with availability on that weekday.
         - Generate candidate start times every 30 minutes within their window.
         - Exclude any slot that overlaps an existing booking for that provider.
-        - Cap at 1000 slots as a safety net; the tool layer shows only 6 to the agent.
-          The cap must be high enough that every day in the date range is fully generated
-          so no_slot_dates (in booking_tools) never incorrectly marks a day as unavailable.
+        - Stop once request.limit bookable slots have been found, when provided.
         """
         db = self._db
 
@@ -58,6 +57,10 @@ class NativeCalendarAdapter(BookingAdapter):
             date_range_start=str(request.date_range_start),
             date_range_end=str(request.date_range_end),
             business_tz=tz.zone,
+            limit=request.limit,
+            local_start_hour=request.local_start_hour,
+            local_end_hour=request.local_end_hour,
+            after_start_time=request.after_start_time.isoformat() if request.after_start_time else None,
         )
 
         # Load providers for this business.
@@ -103,13 +106,18 @@ class NativeCalendarAdapter(BookingAdapter):
         existing_bookings = bookings_result.scalars().all()
         # Group by provider_id for fast lookup.
         # Treat naive datetimes as UTC (SQLite test DB doesn't persist tzinfo).
+        # Inflate each booking with the same travel buffer enforced at booking
+        # creation time so we never offer a slot that create_booking rejects.
+        travel_buffer = timedelta(minutes=TRAVEL_BUFFER_MIN)
         def _utc(dt: datetime) -> datetime:
             return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
         booked_windows: dict[str, list[tuple[datetime, datetime]]] = {}
         for b in existing_bookings:
             pid = str(b.provider_id)
-            booked_windows.setdefault(pid, []).append((_utc(b.start_time), _utc(b.end_time)))
+            booked_windows.setdefault(pid, []).append(
+                (_utc(b.start_time) - travel_buffer, _utc(b.end_time) + travel_buffer)
+            )
 
         if existing_bookings:
             log.info(
@@ -135,9 +143,17 @@ class NativeCalendarAdapter(BookingAdapter):
         skipped_overlap: int = 0
         skipped_past: int = 0
         now_utc = datetime.now(timezone.utc)
+        limit = request.limit if request.limit and request.limit > 0 else None
+        after_start_utc = None
+        if request.after_start_time is not None:
+            after_start_utc = (
+                request.after_start_time
+                if request.after_start_time.tzinfo
+                else request.after_start_time.replace(tzinfo=timezone.utc)
+            ).astimezone(timezone.utc)
 
         current_day = request.date_range_start
-        while current_day <= request.date_range_end and len(slots) < 1000:
+        while current_day <= request.date_range_end and (limit is None or len(slots) < limit):
             weekday = current_day.weekday()  # 0=Mon, 6=Sun
 
             for provider in providers:
@@ -174,6 +190,24 @@ class NativeCalendarAdapter(BookingAdapter):
                             slot_start_local += timedelta(minutes=30)
                             continue
 
+                        if after_start_utc is not None and slot_start_utc <= after_start_utc:
+                            slot_start_local += timedelta(minutes=30)
+                            continue
+
+                        if (
+                            request.local_start_hour is not None
+                            and slot_start_local.hour < request.local_start_hour
+                        ):
+                            slot_start_local += timedelta(minutes=30)
+                            continue
+
+                        if (
+                            request.local_end_hour is not None
+                            and slot_start_local.hour >= request.local_end_hour
+                        ):
+                            slot_start_local += timedelta(minutes=30)
+                            continue
+
                         # Check overlap with existing bookings.
                         pid_str = str(provider.id)
                         overlap = any(
@@ -201,14 +235,14 @@ class NativeCalendarAdapter(BookingAdapter):
                                     tz=tz.zone,
                                 )
                             )
-                            if len(slots) >= 1000:
+                            if limit is not None and len(slots) >= limit:
                                 break
 
                         slot_start_local += timedelta(minutes=30)
 
-                    if len(slots) >= 1000:
+                    if limit is not None and len(slots) >= limit:
                         break
-                if len(slots) >= 1000:
+                if limit is not None and len(slots) >= limit:
                     break
 
             current_day += timedelta(days=1)
@@ -218,15 +252,9 @@ class NativeCalendarAdapter(BookingAdapter):
             slots_found=len(slots),
             slots_skipped_overlap=skipped_overlap,
             slots_skipped_past=skipped_past,
-            slots=[
-                {
-                    "label": s.label(),
-                    "start_utc": s.start.isoformat(),
-                    "end_utc": s.end.isoformat(),
-                    "provider": s.provider_name,
-                }
-                for s in slots
-            ],
+            limit=limit,
+            first_slot=slots[0].label() if slots else None,
+            last_slot=slots[-1].label() if slots else None,
         )
 
         return slots
