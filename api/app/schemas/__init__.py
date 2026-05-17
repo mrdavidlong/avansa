@@ -328,9 +328,23 @@ class KnowledgeSourceRead(ORMSchema):
     business_id: UUID
     source_type: Literal["pdf", "url", "text"]
     name: str
-    status: Literal["pending", "indexed", "failed"]
+    status: str  # pending | indexing | indexed | failed | crawling
     source_uri: str | None
+    content: str | None = None
+    chunk_count: int = 0
+    crawl_mode: str = "exact"
+    crawl_limit: int | None = None
     created_at: datetime
+
+
+class DiscoveredUrl(BaseModel):
+    url: str
+    title: str
+
+
+class CrawlBatchItem(BaseModel):
+    url: str
+    name: str
 
 
 # ── Agents ───────────────────────────────────────────────────────
@@ -434,6 +448,8 @@ __all__ = [
     "CustomerSummary",
     "FollowupRead",
     "Health",
+    "CrawlBatchItem",
+    "DiscoveredUrl",
     "KnowledgeSourceCreate",
     "IntegrationOut",
     "KnowledgeSourceRead",

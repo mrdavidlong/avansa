@@ -34,6 +34,7 @@ from app.models import (
     ServiceCatalogItem,
     User,
 )
+from app.services.knowledge_ingestion import ingest_source
 
 # Stable UUIDs so seed is idempotent and dev-auth fallback knows the business_id.
 BUSINESS_ID = UUID("22222222-2222-2222-2222-222222222222")
@@ -86,10 +87,10 @@ SMITH_SERVICE_FAMILY_CONSULT_ID = UUID("44444444-4444-4444-4444-444444444442")
 SMITH_SERVICE_BUSINESS_CONSULT_ID = UUID("44444444-4444-4444-4444-444444444443")
 SMITH_SERVICE_CONTRACT_REVIEW_ID = UUID("44444444-4444-4444-4444-444444444444")
 
-# Vision Pro Optometry (Bellevue, WA) — business ID must match optometry_demo.html widget
-VISION_PRO_ID           = UUID("22222222-2222-2222-2222-222222222224")
+# Vision Plus Optometry (Renton, WA) — business ID must match optometry_demo.html widget
+VISION_PLUS_ID           = UUID("22222222-2222-2222-2222-222222222224")
 VP_PROVIDER_WONG_ID      = UUID("33333333-3333-3333-3333-333333333336")
-VP_PROVIDER_LEE_ID       = UUID("33333333-3333-3333-3333-333333333337")
+VP_PROVIDER_AMY_ID       = UUID("33333333-3333-3333-3333-333333333337")
 VP_SERVICE_EXAM_ID       = UUID("44444444-4444-4444-4444-444444444421")
 VP_SERVICE_DRY_EYE_ID    = UUID("44444444-4444-4444-4444-444444444422")
 VP_SERVICE_CL_FIT_ID     = UUID("44444444-4444-4444-4444-444444444423")
@@ -655,7 +656,40 @@ async def seed(session: AsyncSession) -> None:
     )
 
     # ── Knowledge sources ──────────────────────────────────────────────────
-    for ks_name in ("Service area & dispatch rules", "Pricing sheet — 2026"):
+    # Text content goes in the `content` column; source_uri is for URLs/file paths.
+    # Ingestion is triggered after insert — requires OPENAI_API_KEY to embed.
+    _hvac_knowledge = [
+        (
+            "Service Areas & Dispatch Rules",
+            "Mike's HVAC serves the greater Bellevue area including Bellevue, Kirkland, Redmond, "
+            "Sammamish, Issaquah, and Mercer Island. We do not service areas east of Issaquah or "
+            "north of Kenmore. Emergency dispatch is available Mon-Fri 8am-6pm and Sat 9am-1pm. "
+            "After-hours emergency service has a $150 dispatch surcharge. Travel time is included "
+            "in the appointment window. We carry most common parts and refrigerants on the truck.",
+        ),
+        (
+            "Pricing & Services 2026",
+            "AC Tune-Up: $129-$179, 60 min. Includes filter inspection, coil cleaning, refrigerant "
+            "level check, electrical inspection, and thermostat calibration.\n"
+            "AC Repair: $89 trip fee + parts/labor, 90 min. Diagnostic included in trip fee.\n"
+            "AC Replacement Estimate: Free estimate, 60 min. We carry Carrier, Trane, and Lennox.\n"
+            "Furnace Tune-Up: $129-$179, 60 min. Includes heat exchanger inspection, burner cleaning, "
+            "filter replacement, and safety check.\n"
+            "Furnace Repair: $89 trip fee + parts/labor, 90 min.\n"
+            "We accept all major credit cards, checks, and offer 12-month financing through GreenSky. "
+            "Senior and military discounts: 10% off labor.",
+        ),
+        (
+            "FAQ & Booking Policies",
+            "Q: Do you offer same-day service? A: Yes, based on availability. Call or book online before 10am for best chances.\n"
+            "Q: What brands do you service? A: All major brands including Carrier, Trane, Lennox, Goodman, Rheem, York.\n"
+            "Q: How old should my system be before I replace it? A: Systems over 15 years old with frequent repairs are usually "
+            "better replaced. We'll give you an honest assessment.\n"
+            "Q: Do you pull permits? A: Yes, we pull all required permits for system replacements.\n"
+            "Booking policy: 2-hour cancellation notice required. Late cancellations incur a $50 fee.",
+        ),
+    ]
+    for ks_name, ks_content in _hvac_knowledge:
         existing_ks = (
             await session.execute(
                 select(KnowledgeSource).where(
@@ -672,6 +706,7 @@ async def seed(session: AsyncSession) -> None:
                     name=ks_name,
                     status="pending",
                     source_uri=None,
+                    content=ks_content,
                 )
             )
 
@@ -759,6 +794,45 @@ async def seed(session: AsyncSession) -> None:
                 resources_required_json=resources,
             ),
         )
+    _glow_knowledge = [
+        (
+            "Treatment Menu & Pricing 2026",
+            "Injectables Consultation: $250-$650, 45 min. Botox and filler consultations with Ava Monroe, RN. "
+            "Contraindications: pregnancy, nursing, blood thinners, active infection at treatment site.\n"
+            "Laser Skin Treatment: $225-$750, 60 min. Targets pigmentation, texture, and vascular lesions. "
+            "Avoid if: recent sun exposure, active acne, isotretinoin use in past 6 months.\n"
+            "Signature Facial: $140-$220, 60 min. Customized to skin type. Great for first-time clients.\n"
+            "Therapeutic Massage: $120-$180, 60 min. Swedish, deep tissue, or prenatal available.",
+        ),
+        (
+            "Policies & What to Expect",
+            "New clients: arrive 10 min early to complete intake paperwork. Bring a list of current medications. "
+            "Cancellation policy: 24-hour notice required; late cancellations charged 50% of service fee. "
+            "Packages: purchase 3+ sessions for 15% discount. Packages expire 12 months from purchase date. "
+            "Payment: Visa, Mastercard, Amex, HSA/FSA cards accepted. Financing via CareCredit available. "
+            "Parking: free street parking and paid garage one block north on 108th Ave NE.",
+        ),
+    ]
+    for ks_name, ks_content in _glow_knowledge:
+        existing_ks = (
+            await session.execute(
+                select(KnowledgeSource).where(
+                    KnowledgeSource.business_id == GLOW_MED_SPA_BUSINESS_ID,
+                    KnowledgeSource.name == ks_name,
+                ).limit(1)
+            )
+        ).scalars().first()
+        if existing_ks is None:
+            session.add(
+                KnowledgeSource(
+                    business_id=GLOW_MED_SPA_BUSINESS_ID,
+                    source_type="text",
+                    name=ks_name,
+                    status="pending",
+                    source_uri=None,
+                    content=ks_content,
+                )
+            )
     await ensure_default_agents(session, GLOW_MED_SPA_BUSINESS_ID)
 
     # ── Smith & Partners Law sample operations ────────────────────────────
@@ -841,22 +915,65 @@ async def seed(session: AsyncSession) -> None:
                 resources_required_json=resources,
             ),
         )
+    _smith_knowledge = [
+        (
+            "Practice Areas & Consultation Types",
+            "Personal Injury: Free initial consultation. Contingency fee (no recovery, no fee). "
+            "Handles auto accidents, slip-and-fall, workplace injuries, wrongful death. "
+            "We work with your medical providers to document injuries and negotiate with insurers.\n"
+            "Family Law: $250-$350/hr. Divorce, custody, child support, domestic violence protection orders, "
+            "prenuptial agreements. Elena Smith has 18 years of family law experience.\n"
+            "Business Law: $300-$450/hr. Entity formation (LLC, S-Corp, Partnership), contract drafting, "
+            "employment agreements, IP protection basics. Marcus Patel specializes in tech startups.\n"
+            "Contract Review: $350-$900 flat fee depending on length and complexity.",
+        ),
+        (
+            "Intake FAQ & Office Policies",
+            "Q: What should I bring to my consultation? A: Any relevant documents — police reports, "
+            "medical records, contracts, correspondence. Bring a photo ID.\n"
+            "Q: Is my consultation confidential? A: Yes, attorney-client privilege applies from first contact.\n"
+            "Q: Do you offer payment plans? A: Yes for hourly matters. Personal injury is contingency — no upfront cost.\n"
+            "Q: How quickly can I get an appointment? A: Typically 2-5 business days; urgent matters same day.\n"
+            "Office hours: Mon-Fri 9am-5pm. Evening and weekend consultations by appointment.\n"
+            "Location: 1200 Fifth Ave, Suite 1400, Seattle, WA 98101 (parking validation provided).",
+        ),
+    ]
+    for ks_name, ks_content in _smith_knowledge:
+        existing_ks = (
+            await session.execute(
+                select(KnowledgeSource).where(
+                    KnowledgeSource.business_id == SMITH_PARTNERS_BUSINESS_ID,
+                    KnowledgeSource.name == ks_name,
+                ).limit(1)
+            )
+        ).scalars().first()
+        if existing_ks is None:
+            session.add(
+                KnowledgeSource(
+                    business_id=SMITH_PARTNERS_BUSINESS_ID,
+                    source_type="text",
+                    name=ks_name,
+                    status="pending",
+                    source_uri=None,
+                    content=ks_content,
+                )
+            )
     await ensure_default_agents(session, SMITH_PARTNERS_BUSINESS_ID)
 
-    # ── Vision Pro Optometry ──────────────────────────────────────────────
+    # ── Vision Plus Optometry ──────────────────────────────────────────────
     await upsert(
         session,
         Business,
-        VISION_PRO_ID,
+        VISION_PLUS_ID,
         dict(
-            name="Vision Pro",
+            name="Vision Plus",
             timezone="America/Los_Angeles",
             vertical="optometry",
             business_phone="+14252289900",
             plan="pilot",
             settings_json={
                 **default_business_settings(),
-                "address": "Bellevue, WA",
+                "address": "321 Burnett Ave S Suite 100, Renton, WA 98057",
                 "service_area_radius_miles": 10,
                 "vapi_phone_number": "(425) 279-6580",
             },
@@ -869,25 +986,25 @@ async def seed(session: AsyncSession) -> None:
         Provider,
         VP_PROVIDER_WONG_ID,
         dict(
-            business_id=VISION_PRO_ID,
+            business_id=VISION_PLUS_ID,
             name="Dr. Wong",
             skills_json=["comprehensive_exam", "dry_eye", "specialty_contacts", "glaucoma"],
-            home_base_address="Bellevue, WA",
+            home_base_address="Renton, WA 98057",
         ),
     )
     await upsert(
         session,
         Provider,
-        VP_PROVIDER_LEE_ID,
+        VP_PROVIDER_AMY_ID,
         dict(
-            business_id=VISION_PRO_ID,
-            name="Dr. Lee",
+            business_id=VISION_PLUS_ID,
+            name="Dr. Amy",
             skills_json=["comprehensive_exam", "pediatric_eye_care", "vision_therapy"],
-            home_base_address="Bellevue, WA",
+            home_base_address="Renton, WA 98057",
         ),
     )
     # Mon–Fri 9a–5:30p, Sat 9a–1p for both providers
-    for vp_provider_id in (VP_PROVIDER_WONG_ID, VP_PROVIDER_LEE_ID):
+    for vp_provider_id in (VP_PROVIDER_WONG_ID, VP_PROVIDER_AMY_ID):
         for weekday in range(0, 5):  # Mon–Fri
             session.add(
                 ProviderAvailability(
@@ -947,7 +1064,7 @@ async def seed(session: AsyncSession) -> None:
             ServiceCatalogItem,
             sid,
             dict(
-                business_id=VISION_PRO_ID,
+                business_id=VISION_PLUS_ID,
                 name=name,
                 duration_min=duration,
                 price_range_min=pmin,
@@ -960,52 +1077,52 @@ async def seed(session: AsyncSession) -> None:
     # Patients
     await upsert(
         session, Customer, VP_CUSTOMER_1_ID,
-        dict(business_id=VISION_PRO_ID, name="Linda Nguyen", phone="+14255560101",
+        dict(business_id=VISION_PLUS_ID, name="Linda Nguyen", phone="+14255560101",
              email="lnguyen@example.com", address="510 Bellevue Way NE, Bellevue, WA 98004",
              preferences_json={"insurance": "VSP", "contact_method": "sms"}),
     )
     await upsert(
         session, Customer, VP_CUSTOMER_2_ID,
-        dict(business_id=VISION_PRO_ID, name="James Okafor", phone="+14255560202",
+        dict(business_id=VISION_PLUS_ID, name="James Okafor", phone="+14255560202",
              email="jokafor@example.com", address="800 112th Ave NE, Bellevue, WA 98004"),
     )
     await upsert(
         session, Customer, VP_CUSTOMER_3_ID,
-        dict(business_id=VISION_PRO_ID, name="Maria Delgado", phone="+14255560303",
+        dict(business_id=VISION_PLUS_ID, name="Maria Delgado", phone="+14255560303",
              email="mdelgado@example.com", address="1200 156th Ave NE, Bellevue, WA 98007",
              preferences_json={"insurance": "EyeMed"}),
     )
     await upsert(
         session, Customer, VP_CUSTOMER_4_ID,
-        dict(business_id=VISION_PRO_ID, name="Kevin Park", phone="+14255560404",
+        dict(business_id=VISION_PLUS_ID, name="Kevin Park", phone="+14255560404",
              email="kpark@example.com", address="200 106th Ave NE, Bellevue, WA 98004"),
     )
 
     # Leads
     await upsert(
         session, Lead, VP_LEAD_1_ID,
-        dict(business_id=VISION_PRO_ID, customer_id=VP_CUSTOMER_1_ID,
+        dict(business_id=VISION_PLUS_ID, customer_id=VP_CUSTOMER_1_ID,
              stage="booked", service_id=VP_SERVICE_EXAM_ID, source="vapi_inbound",
              intake_json={"last_exam_year": 2023, "insurance_carrier": "VSP", "prescription_change": True},
              score=85),
     )
     await upsert(
         session, Lead, VP_LEAD_2_ID,
-        dict(business_id=VISION_PRO_ID, customer_id=VP_CUSTOMER_2_ID,
+        dict(business_id=VISION_PLUS_ID, customer_id=VP_CUSTOMER_2_ID,
              stage="qualified", service_id=VP_SERVICE_DRY_EYE_ID, source="vapi_inbound",
              intake_json={"dry_eye_symptoms_duration": "6 months", "prior_treatment": False, "contact_lens_wearer": True},
              score=78),
     )
     await upsert(
         session, Lead, VP_LEAD_3_ID,
-        dict(business_id=VISION_PRO_ID, customer_id=VP_CUSTOMER_3_ID,
+        dict(business_id=VISION_PLUS_ID, customer_id=VP_CUSTOMER_3_ID,
              stage="booked", service_id=VP_SERVICE_PEDIATRIC_ID, source="missed_call",
              intake_json={"child_age": 7, "school_vision_concerns": True, "insurance_carrier": "EyeMed"},
              score=90),
     )
     await upsert(
         session, Lead, VP_LEAD_4_ID,
-        dict(business_id=VISION_PRO_ID, customer_id=VP_CUSTOMER_4_ID,
+        dict(business_id=VISION_PLUS_ID, customer_id=VP_CUSTOMER_4_ID,
              stage="new", service_id=VP_SERVICE_CL_FIT_ID, source="missed_call",
              intake_json={"current_lens_type": "soft daily", "comfort_issues": "dryness"},
              score=60),
@@ -1015,7 +1132,7 @@ async def seed(session: AsyncSession) -> None:
     vp_booking_1_start = datetime(2026, 5, 19, 16, 0, 0, tzinfo=timezone.utc)  # 9am PDT
     await try_upsert(
         session, Booking, VP_BOOKING_1_ID,
-        dict(business_id=VISION_PRO_ID, lead_id=VP_LEAD_1_ID, customer_id=VP_CUSTOMER_1_ID,
+        dict(business_id=VISION_PLUS_ID, lead_id=VP_LEAD_1_ID, customer_id=VP_CUSTOMER_1_ID,
              service_id=VP_SERVICE_EXAM_ID, provider_id=VP_PROVIDER_WONG_ID,
              start_time=vp_booking_1_start,
              end_time=vp_booking_1_start + timedelta(minutes=30),
@@ -1024,8 +1141,8 @@ async def seed(session: AsyncSession) -> None:
     vp_booking_2_start = datetime(2026, 5, 20, 17, 0, 0, tzinfo=timezone.utc)  # 10am PDT
     await try_upsert(
         session, Booking, VP_BOOKING_2_ID,
-        dict(business_id=VISION_PRO_ID, lead_id=VP_LEAD_3_ID, customer_id=VP_CUSTOMER_3_ID,
-             service_id=VP_SERVICE_PEDIATRIC_ID, provider_id=VP_PROVIDER_LEE_ID,
+        dict(business_id=VISION_PLUS_ID, lead_id=VP_LEAD_3_ID, customer_id=VP_CUSTOMER_3_ID,
+             service_id=VP_SERVICE_PEDIATRIC_ID, provider_id=VP_PROVIDER_AMY_ID,
              start_time=vp_booking_2_start,
              end_time=vp_booking_2_start + timedelta(minutes=40),
              status="scheduled", external_system="google_calendar", sync_status="synced"),
@@ -1038,10 +1155,10 @@ async def seed(session: AsyncSession) -> None:
         Followup,
         VP_FOLLOWUP_REMINDER_ID,
         dict(
-            business_id=VISION_PRO_ID, lead_id=VP_LEAD_1_ID,
+            business_id=VISION_PLUS_ID, lead_id=VP_LEAD_1_ID,
             trigger_type="appointment_reminder", channel="sms",
             due_at=vp_reminder_due, status="pending",
-            payload_json={"message": "Reminder: your Vision Pro eye exam is tomorrow at 9am. Reply CONFIRM to confirm."},
+            payload_json={"message": "Reminder: your Vision Plus eye exam is tomorrow at 9am. Reply CONFIRM to confirm."},
         ),
     )
     vp_overdue_due = datetime(2026, 5, 14, 17, 0, 0, tzinfo=timezone.utc)  # 10am PDT yesterday
@@ -1050,14 +1167,68 @@ async def seed(session: AsyncSession) -> None:
         Followup,
         VP_FOLLOWUP_MISSED_ID,
         dict(
-            business_id=VISION_PRO_ID, lead_id=VP_LEAD_4_ID,
+            business_id=VISION_PLUS_ID, lead_id=VP_LEAD_4_ID,
             trigger_type="missed_call_recovery", channel="sms",
             due_at=vp_overdue_due, status="pending",
             payload_json={"message": "Hi! We missed your call — still need help with contact lens fitting? We have same-week openings."},
         ),
     )
 
-    await ensure_default_agents(session, VISION_PRO_ID)
+    _vision_plus_knowledge = [
+        (
+            "About Vision Plus — Doctors & Services",
+            "Vision Plus Optometry is a family eye care practice at 321 Burnett Ave S Suite 100, Renton, WA 98057.\n"
+            "Hours: Monday–Friday 9:00 AM – 5:30 PM, Saturday 9:00 AM – 1:00 PM, Sunday Closed.\n"
+            "Phone: (425) 279-6580.\n\n"
+            "Dr. Wong, O.D. — 18+ years experience. Specializes in dry eye disease (RF treatment), "
+            "specialty contact lens fittings (scleral, orthokeratology, multifocal), glaucoma co-management, "
+            "and myopia control. He uses advanced diagnostic imaging including OCT and digital retinal photography.\n\n"
+            "Dr. Amy, O.D. — 14 years experience. Specializes in pediatric eye care, binocular vision disorders, "
+            "vision therapy, amblyopia (lazy eye) treatment, strabismus evaluation, and myopia management programs "
+            "to slow prescription progression in children.\n\n"
+            "Services:\n"
+            "- Comprehensive Eye Exam: $200, 30 min. Includes refraction, intraocular pressure, retinal health, "
+            "early detection of glaucoma and macular degeneration.\n"
+            "- RF Dry Eye Treatment: $150, 30 min. FDA-cleared radiofrequency therapy for meibomian gland "
+            "dysfunction. Non-invasive, clinically proven to restore natural tear production.\n"
+            "- Contact Lens Fitting: $100, 45 min. Soft, RGP, toric, multifocal, and specialty lenses. "
+            "Includes corneal mapping for difficult prescriptions.\n"
+            "- Pediatric Eye Care: $200, 40 min. Children's exams, amblyopia detection, myopia management.",
+        ),
+        (
+            "Insurance & Booking Policies",
+            "Accepted insurance plans: VSP, EyeMed, Regence BlueCross, Premera, Kaiser, "
+            "Medicaid/Apple Health, Medicare, Davis Vision. Most major plans accepted.\n"
+            "Patients without insurance pay out-of-pocket at the listed service rates.\n"
+            "New patients: please arrive 10 minutes early to complete paperwork. Bring your insurance card and "
+            "a list of current medications and eye drops.\n"
+            "Cancellation policy: Please provide 24 hours notice for cancellations. Late cancellations may "
+            "incur a $50 fee.\n"
+            "Same-week and same-day appointments are often available — book online or call (425) 279-6580.\n"
+            "We have an on-site optical dispensary with a wide selection of frames. We accept optical FSA/HSA cards.",
+        ),
+    ]
+    for ks_name, ks_content in _vision_plus_knowledge:
+        existing_ks = (
+            await session.execute(
+                select(KnowledgeSource).where(
+                    KnowledgeSource.business_id == VISION_PLUS_ID,
+                    KnowledgeSource.name == ks_name,
+                ).limit(1)
+            )
+        ).scalars().first()
+        if existing_ks is None:
+            session.add(
+                KnowledgeSource(
+                    business_id=VISION_PLUS_ID,
+                    source_type="text",
+                    name=ks_name,
+                    status="pending",
+                    source_uri=None,
+                    content=ks_content,
+                )
+            )
+    await ensure_default_agents(session, VISION_PLUS_ID)
 
     print("✓ seeded Mike's HVAC")
     print(f"   business_id:        {BUSINESS_ID}")
@@ -1067,15 +1238,32 @@ async def seed(session: AsyncSession) -> None:
     print(f"✓ seeded Smith & Partners")
     print(f"   business_id:        {SMITH_PARTNERS_BUSINESS_ID}")
     print(f"   admin_user_id:      {ADMIN_USER_ID} (david@avansa.ai)")
-    print(f"✓ seeded Vision Pro Optometry")
-    print(f"   business_id:        {VISION_PRO_ID}")
-    print(f"   widget data-business-id matches: {VISION_PRO_ID}")
+    print(f"✓ seeded Vision Plus Optometry")
+    print(f"   business_id:        {VISION_PLUS_ID}")
+    print(f"   widget data-business-id matches: {VISION_PLUS_ID}")
 
 
 async def main() -> None:
     async with AsyncSessionLocal() as session:
         async with session.begin():
             await seed(session)
+
+    # Ingest all pending knowledge sources created by seed.
+    # Each source gets its own session, same as the API BackgroundTask pattern.
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            select(KnowledgeSource).where(KnowledgeSource.status == "pending")
+        )
+        pending = result.scalars().all()
+
+    if pending:
+        print(f"\nIndexing {len(pending)} knowledge source(s)…")
+        for src in pending:
+            async with AsyncSessionLocal() as session:
+                async with session.begin():
+                    await ingest_source(src.id, session)
+            print(f"  ✓ {src.name}")
+        print("Done indexing.")
 
 
 if __name__ == "__main__":

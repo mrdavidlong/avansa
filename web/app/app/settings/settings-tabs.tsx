@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
 function formatPhone(e164: string): string {
@@ -17,6 +17,8 @@ import {
   api,
   type Agent,
   type Business,
+  type KnowledgeSource,
+  type DiscoveredUrl,
   type ServiceCatalogItem,
   type Provider,
   type AvailabilitySlotInput,
@@ -56,7 +58,7 @@ interface Props {
   live: boolean;
 }
 
-const VALID_TABS = ["services", "availability", "profile", "concierge", "integrations"];
+const VALID_TABS = ["services", "availability", "profile", "concierge", "integrations", "knowledge"];
 
 export function SettingsTabs({
   initialBusiness,
@@ -83,6 +85,7 @@ export function SettingsTabs({
         <TabsTrigger value="profile">Business Profile</TabsTrigger>
         <TabsTrigger value="concierge">Concierge Agent</TabsTrigger>
         <TabsTrigger value="integrations">Integrations</TabsTrigger>
+        <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
       </TabsList>
       <TabsContent value="services">
         <ServicesTab
@@ -120,6 +123,9 @@ export function SettingsTabs({
       </TabsContent>
       <TabsContent value="integrations">
         <IntegrationsTab live={live} />
+      </TabsContent>
+      <TabsContent value="knowledge">
+        <KnowledgeTab live={live} />
       </TabsContent>
     </Tabs>
   );
@@ -805,6 +811,653 @@ function ProfileTab({
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+// ── Knowledge tab ──────────────────────────────────────────────────────────
+
+type AddMode = "url" | "text" | "pdf" | null;
+type UrlStep = "form" | "discovering" | "select";
+
+const CRAWL_MODE_OPTIONS = [
+  { value: "exact", label: "Exact URL", description: "Index just this one page." },
+  { value: "path", label: "All pages with this path", description: "Discover all pages that share this URL's path prefix." },
+  { value: "domain", label: "All pages in this domain", description: "Discover all pages on the entire domain." },
+];
+
+function KnowledgeTab({ live }: { live: boolean }) {
+  const [sources, setSources] = useState<KnowledgeSource[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [addMode, setAddMode] = useState<AddMode>(null);
+  // Text/PDF add state
+  const [name, setName] = useState("");
+  const [textValue, setTextValue] = useState("");
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
+  // URL multi-step state
+  const [urlStep, setUrlStep] = useState<UrlStep>("form");
+  const [urlValue, setUrlValue] = useState("");
+  const [crawlMode, setCrawlMode] = useState<"exact" | "path" | "domain">("exact");
+  const [crawlLimit, setCrawlLimit] = useState(10);
+  const [discovering, setDiscovering] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState("");
+  const [discoveredUrls, setDiscoveredUrls] = useState<DiscoveredUrl[]>([]);
+  const [selectedUrls, setSelectedUrls] = useState<Set<string>>(new Set());
+  const [indexingBatch, setIndexingBatch] = useState(false);
+  // Inline edit state
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editContent, setEditContent] = useState("");
+  const [editUrl, setEditUrl] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
+
+  // Poll the full list every 3s while any sources are pending/crawling
+  useEffect(() => {
+    let active = true;
+
+    async function refresh() {
+      const s = await api.listKnowledgeSources();
+      if (!active) return;
+      setSources(s);
+      setLoading(false);
+      if (s.some((src) => src.status === "pending" || src.status === "crawling")) {
+        setTimeout(refresh, 3000);
+      }
+    }
+
+    refresh();
+    return () => { active = false; };
+  }, []);
+
+  function pollSource(id: string) {
+    const poll = async () => {
+      const updated = await api.getKnowledgeSource(id);
+      setSources((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      if (updated.status === "pending" || updated.status === "crawling") setTimeout(poll, 3000);
+    };
+    setTimeout(poll, 3000);
+  }
+
+  function resetForm() {
+    setAddMode(null);
+    setName("");
+    setUrlValue("");
+    setTextValue("");
+    setPdfFile(null);
+    setUrlStep("form");
+    setCrawlMode("exact");
+    setCrawlLimit(10);
+    setDiscoveredUrls([]);
+    setSelectedUrls(new Set());
+    setDiscoveryError("");
+  }
+
+  async function discoverUrls() {
+    if (!urlValue.trim()) return;
+    setDiscovering(true);
+    setDiscoveryError("");
+    try {
+      const found = await api.discoverKnowledgeUrls(urlValue.trim(), crawlMode, crawlLimit);
+      setDiscoveredUrls(found);
+      setSelectedUrls(new Set(found.map((u) => u.url)));
+      setUrlStep("select");
+    } catch (err) {
+      setDiscoveryError(err instanceof Error ? err.message : "Discovery failed");
+    } finally {
+      setDiscovering(false);
+    }
+  }
+
+  function toggleUrlSelection(url: string) {
+    setSelectedUrls((prev) => {
+      const next = new Set(prev);
+      if (next.has(url)) next.delete(url);
+      else next.add(url);
+      return next;
+    });
+  }
+
+  function toggleAllUrls() {
+    if (selectedUrls.size === discoveredUrls.length) {
+      setSelectedUrls(new Set());
+    } else {
+      setSelectedUrls(new Set(discoveredUrls.map((u) => u.url)));
+    }
+  }
+
+  async function indexSelected() {
+    const items = discoveredUrls
+      .filter((u) => selectedUrls.has(u.url))
+      .map((u) => ({ url: u.url, name: u.title || u.url }));
+    if (items.length === 0) return;
+
+    setIndexingBatch(true);
+    try {
+      const created = await api.crawlBatch(items);
+      setSources((prev) => [...created, ...prev]);
+      resetForm();
+      created.forEach((s) => pollSource(s.id));
+    } finally {
+      setIndexingBatch(false);
+    }
+  }
+
+  async function submitExactUrl() {
+    const trimmedName = name.trim();
+    const trimmedUrl = urlValue.trim();
+    if (!trimmedName || !trimmedUrl) return;
+
+    const form = new FormData();
+    form.append("source_type", "url");
+    form.append("name", trimmedName);
+    form.append("source_uri", trimmedUrl);
+    form.append("crawl_mode", "exact");
+
+    setSaving(true);
+    try {
+      const created = await api.createKnowledgeSource(form);
+      setSources((prev) => [created, ...prev]);
+      resetForm();
+      pollSource(created.id);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function submitTextOrPdf() {
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
+    if (addMode === "text" && !textValue.trim()) return;
+    if (addMode === "pdf" && !pdfFile) return;
+
+    const form = new FormData();
+    form.append("source_type", addMode!);
+    form.append("name", trimmedName);
+    if (addMode === "text") form.append("content", textValue.trim());
+    if (addMode === "pdf" && pdfFile) form.append("file", pdfFile);
+
+    setSaving(true);
+    try {
+      const created = await api.createKnowledgeSource(form);
+      setSources((prev) => [created, ...prev]);
+      resetForm();
+      pollSource(created.id);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove(id: string) {
+    await api.deleteKnowledgeSource(id);
+    setSources((prev) => prev.filter((s) => s.id !== id));
+    if (expandedId === id) setExpandedId(null);
+  }
+
+  function expand(source: KnowledgeSource) {
+    if (expandedId === source.id) {
+      setExpandedId(null);
+      return;
+    }
+    setExpandedId(source.id);
+    setEditName(source.name);
+    setEditContent(source.content ?? "");
+    setEditUrl(source.source_uri ?? "");
+  }
+
+  async function saveEdit(source: KnowledgeSource, recrawl = false) {
+    setEditSaving(true);
+    try {
+      const form = new FormData();
+      if (editName !== source.name) form.append("name", editName);
+      if (source.source_type === "text") form.append("content", editContent);
+      if (source.source_type === "url" && recrawl) {
+        // Re-crawl: send the URL so the API clears cached content and re-fetches
+        form.append("source_uri", editUrl);
+      } else if (source.source_type === "url" && !recrawl) {
+        // Content edit: user edited the crawled text directly
+        form.append("content", editContent);
+      }
+      const updated = await api.updateKnowledgeSource(source.id, form);
+      setSources((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      setExpandedId(null);
+      if (updated.status === "pending") pollSource(updated.id);
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  function statusChip(source: KnowledgeSource) {
+    if (source.status === "indexed")
+      return <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">✓ indexed · {source.chunk_count} chunks</span>;
+    if (source.status === "pending")
+      return <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">⏳ indexing…</span>;
+    if (source.status === "crawling")
+      return <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700">🕷 crawling…</span>;
+    return <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">✗ failed</span>;
+  }
+
+  function typeBadge(t: KnowledgeSource["source_type"]) {
+    const label = { url: "URL", text: "Text", pdf: "PDF" }[t];
+    return <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-500">{label}</span>;
+  }
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">Knowledge Base</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Documents and content your AI uses to answer questions. Service pricing is set in Services &amp; Pricing and always takes precedence.</p>
+            </div>
+            {live && !addMode && (
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setAddMode("url")}
+                  className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  + Add URL
+                </button>
+                <button
+                  onClick={() => setAddMode("text")}
+                  className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
+                >
+                  + Add text
+                </button>
+                <button
+                  onClick={() => setAddMode("pdf")}
+                  className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  + Upload PDF
+                </button>
+              </div>
+            )}
+          </div>
+        </CardHeader>
+
+        {/* ── URL add form ─────────────────────────────────────────── */}
+        {addMode === "url" && urlStep === "form" && (
+          <div className="border-t border-slate-100 px-6 py-4 bg-slate-50">
+            <div className="flex max-w-lg flex-col gap-4">
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="font-medium text-slate-600">URL</span>
+                <input
+                  value={urlValue}
+                  onChange={(e) => setUrlValue(e.target.value)}
+                  placeholder="https://example.com/services"
+                  className="rounded-md border border-slate-200 px-3 py-2 text-sm"
+                  autoFocus
+                />
+              </label>
+
+              <div className="flex flex-col gap-2 text-sm">
+                <span className="font-medium text-slate-600">Crawl scope</span>
+                <div className="space-y-2">
+                  {CRAWL_MODE_OPTIONS.map((opt) => (
+                    <label key={opt.value} className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 px-3 py-2.5 hover:bg-white has-[:checked]:border-slate-900 has-[:checked]:bg-white">
+                      <input
+                        type="radio"
+                        name="crawl_mode"
+                        value={opt.value}
+                        checked={crawlMode === opt.value}
+                        onChange={() => setCrawlMode(opt.value as "exact" | "path" | "domain")}
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <p className="font-medium text-slate-800">{opt.label}</p>
+                        <p className="text-xs text-slate-500">{opt.description}</p>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              {crawlMode !== "exact" && (
+                <label className="flex items-center gap-3 text-sm">
+                  <span className="font-medium text-slate-600">Page limit</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={crawlLimit}
+                    onChange={(e) => setCrawlLimit(Math.max(1, Math.min(50, parseInt(e.target.value) || 10)))}
+                    className="w-20 rounded-md border border-slate-200 px-3 py-1.5 text-sm"
+                  />
+                  <span className="text-xs text-slate-400">max pages to discover (1–50)</span>
+                </label>
+              )}
+
+              {discoveryError && <p className="text-xs text-rose-600">{discoveryError}</p>}
+
+              <div className="flex gap-2 pt-1">
+                {crawlMode === "exact" ? (
+                  <>
+                    <label className="flex flex-col gap-1 text-sm w-full">
+                      <span className="font-medium text-slate-600">Name</span>
+                      <input
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="e.g. Services page"
+                        className="rounded-md border border-slate-200 px-3 py-2 text-sm"
+                      />
+                    </label>
+                  </>
+                ) : null}
+                {crawlMode === "exact" ? (
+                  <div className="flex gap-2 pt-6 self-end">
+                    <button
+                      onClick={submitExactUrl}
+                      disabled={saving || !urlValue.trim() || !name.trim()}
+                      className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {saving ? "Indexing…" : "Fetch & Index"}
+                    </button>
+                    <button
+                      onClick={resetForm}
+                      className="rounded-md border border-slate-200 px-4 py-2 text-sm text-slate-600 hover:bg-slate-100"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex gap-2">
+                    <button
+                      onClick={discoverUrls}
+                      disabled={discovering || !urlValue.trim()}
+                      className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+                    >
+                      {discovering ? "Discovering…" : "Discover pages"}
+                    </button>
+                    <button
+                      onClick={resetForm}
+                      className="rounded-md border border-slate-200 px-4 py-2 text-sm text-slate-600 hover:bg-slate-100"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── URL discovery results ─────────────────────────────────── */}
+        {addMode === "url" && urlStep === "select" && (
+          <div className="border-t border-slate-100 px-6 py-4 bg-slate-50">
+            <div className="flex max-w-2xl flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-medium text-slate-700">
+                  Found {discoveredUrls.length} page{discoveredUrls.length !== 1 ? "s" : ""}
+                  <span className="ml-2 text-slate-400 font-normal">— select which to index</span>
+                </p>
+                <button onClick={toggleAllUrls} className="text-xs text-slate-500 hover:text-slate-800 underline">
+                  {selectedUrls.size === discoveredUrls.length ? "Deselect all" : "Select all"}
+                </button>
+              </div>
+
+              <div className="max-h-72 overflow-y-auto rounded-md border border-slate-200 bg-white divide-y divide-slate-100">
+                {discoveredUrls.map((u) => (
+                  <label key={u.url} className="flex cursor-pointer items-start gap-3 px-4 py-2.5 hover:bg-slate-50">
+                    <input
+                      type="checkbox"
+                      checked={selectedUrls.has(u.url)}
+                      onChange={() => toggleUrlSelection(u.url)}
+                      className="mt-0.5 rounded border-slate-300"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-800 truncate">{u.title || u.url}</p>
+                      <p className="text-xs text-slate-400 truncate">{u.url}</p>
+                    </div>
+                  </label>
+                ))}
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  onClick={indexSelected}
+                  disabled={indexingBatch || selectedUrls.size === 0}
+                  className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+                >
+                  {indexingBatch ? "Indexing…" : `Index ${selectedUrls.size} page${selectedUrls.size !== 1 ? "s" : ""}`}
+                </button>
+                <button
+                  onClick={() => setUrlStep("form")}
+                  className="rounded-md border border-slate-200 px-4 py-2 text-sm text-slate-600 hover:bg-slate-100"
+                >
+                  Back
+                </button>
+                <button
+                  onClick={resetForm}
+                  className="rounded-md border border-slate-200 px-4 py-2 text-sm text-slate-600 hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── Text / PDF add form ───────────────────────────────────── */}
+        {(addMode === "text" || addMode === "pdf") && (
+          <div className="border-t border-slate-100 px-6 py-4 bg-slate-50">
+            <div className="flex max-w-lg flex-col gap-3">
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="font-medium text-slate-600">Name</span>
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. FAQ & Policies"
+                  className="rounded-md border border-slate-200 px-3 py-2 text-sm"
+                  autoFocus
+                />
+              </label>
+
+              {addMode === "text" && (
+                <label className="flex flex-col gap-1 text-sm">
+                  <span className="font-medium text-slate-600">Content</span>
+                  <textarea
+                    value={textValue}
+                    onChange={(e) => setTextValue(e.target.value)}
+                    rows={6}
+                    placeholder="Paste your FAQ, policies, or any content you want the AI to know…"
+                    className="rounded-md border border-slate-200 px-3 py-2 text-sm resize-none"
+                  />
+                </label>
+              )}
+              {addMode === "pdf" && (
+                <label className="flex flex-col gap-1 text-sm">
+                  <span className="font-medium text-slate-600">PDF file</span>
+                  <input
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    onChange={(e) => setPdfFile(e.target.files?.[0] ?? null)}
+                    className="rounded-md border border-slate-200 px-3 py-2 text-sm text-slate-600 file:mr-3 file:rounded file:border-0 file:bg-slate-100 file:px-2 file:py-1 file:text-xs file:font-medium"
+                  />
+                  <span className="text-xs text-slate-400">Text is extracted on upload — the original file is not stored.</span>
+                </label>
+              )}
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  onClick={submitTextOrPdf}
+                  disabled={saving || !name.trim()}
+                  className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+                >
+                  {saving ? "Indexing…" : addMode === "pdf" ? "Upload & Index" : "Save & Index"}
+                </button>
+                <button
+                  onClick={resetForm}
+                  className="rounded-md border border-slate-200 px-4 py-2 text-sm text-slate-600 hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <CardContent className="p-0">
+          {loading ? (
+            <p className="px-6 py-8 text-sm text-slate-400">Loading…</p>
+          ) : sources.length === 0 ? (
+            <div className="px-6 py-10 text-center">
+              <p className="text-sm text-slate-400">No knowledge sources yet.</p>
+              <p className="text-xs text-slate-400 mt-1">Add a URL or paste text to train your AI.</p>
+            </div>
+          ) : (
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-5 py-3 font-medium">Name</th>
+                  <th className="px-5 py-3 font-medium">Type</th>
+                  <th className="px-5 py-3 font-medium">Status</th>
+                  <th className="px-5 py-3 font-medium"></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {sources.map((source) => (
+                  <Fragment key={source.id}>
+                    <tr
+                      className="hover:bg-slate-50 cursor-pointer"
+                      onClick={() => expand(source)}
+                    >
+                      <td className="px-5 py-3 font-medium text-slate-800">
+                        <span className="mr-1.5 text-slate-300">{expandedId === source.id ? "▾" : "▸"}</span>
+                        {source.name}
+                        {source.source_uri && (
+                          <span className="ml-2 text-xs font-normal text-slate-400 truncate max-w-[200px] inline-block align-middle">{source.source_uri}</span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3">{typeBadge(source.source_type)}</td>
+                      <td className="px-5 py-3">{statusChip(source)}</td>
+                      <td className="px-5 py-3" onClick={(e) => e.stopPropagation()}>
+                        {live && (
+                          <button
+                            onClick={() => remove(source.id)}
+                            className="text-xs text-rose-400 hover:text-rose-700 hover:underline"
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                    {expandedId === source.id && (
+                      <tr className="bg-slate-50">
+                        <td colSpan={4} className="px-6 py-4">
+                          <div className="flex flex-col gap-3 max-w-2xl">
+                            {/* Editable name for all types */}
+                            <label className="flex flex-col gap-1 text-sm">
+                              <span className="text-xs font-medium text-slate-500">Name</span>
+                              <input
+                                value={editName}
+                                onChange={(e) => setEditName(e.target.value)}
+                                className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm"
+                              />
+                            </label>
+
+                            {source.source_type === "text" && (
+                              <label className="flex flex-col gap-1 text-sm">
+                                <span className="text-xs font-medium text-slate-500">Content</span>
+                                <textarea
+                                  value={editContent}
+                                  onChange={(e) => setEditContent(e.target.value)}
+                                  rows={8}
+                                  className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm resize-y font-mono"
+                                />
+                              </label>
+                            )}
+
+                            {source.source_type === "url" && (
+                              <>
+                                <div className="flex flex-col gap-1 text-sm">
+                                  <span className="text-xs font-medium text-slate-500">URL</span>
+                                  <input
+                                    value={editUrl}
+                                    onChange={(e) => setEditUrl(e.target.value)}
+                                    className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm"
+                                  />
+                                </div>
+                                {source.content && (
+                                  <label className="flex flex-col gap-1 text-sm">
+                                    <span className="text-xs font-medium text-slate-500">Crawled content <span className="text-slate-400 font-normal">(editable)</span></span>
+                                    <textarea
+                                      value={editContent}
+                                      onChange={(e) => setEditContent(e.target.value)}
+                                      rows={10}
+                                      className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm resize-y font-mono"
+                                    />
+                                  </label>
+                                )}
+                              </>
+                            )}
+
+                            {source.source_type === "pdf" && (
+                              <>
+                                <p className="text-xs text-slate-500">
+                                  Original file: <span className="font-medium text-slate-700">{source.source_uri ?? "unknown"}</span>
+                                </p>
+                                {source.content && (
+                                  <label className="flex flex-col gap-1 text-sm">
+                                    <span className="text-xs font-medium text-slate-500">Extracted text <span className="text-slate-400 font-normal">(editable)</span></span>
+                                    <textarea
+                                      value={editContent}
+                                      onChange={(e) => setEditContent(e.target.value)}
+                                      rows={10}
+                                      className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm resize-y font-mono"
+                                    />
+                                  </label>
+                                )}
+                              </>
+                            )}
+
+                            {live && (
+                              <div className="flex gap-2">
+                                {source.source_type === "url" ? (
+                                  <>
+                                    <button
+                                      onClick={() => saveEdit(source, false)}
+                                      disabled={editSaving}
+                                      className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+                                    >
+                                      {editSaving ? "Saving…" : "Save & Re-index"}
+                                    </button>
+                                    <button
+                                      onClick={() => saveEdit(source, true)}
+                                      disabled={editSaving || !editUrl.trim()}
+                                      className="rounded-md border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                                    >
+                                      {editSaving ? "…" : "Re-crawl URL"}
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    onClick={() => saveEdit(source, false)}
+                                    disabled={editSaving}
+                                    className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+                                  >
+                                    {editSaving ? "Saving…" : "Save & Re-index"}
+                                  </button>
+                                )}
+                                <button
+                                  onClick={() => setExpandedId(null)}
+                                  className="rounded-md border border-slate-200 px-4 py-2 text-sm text-slate-600 hover:bg-slate-100"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 

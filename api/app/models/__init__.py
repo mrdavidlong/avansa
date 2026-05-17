@@ -361,8 +361,12 @@ class KnowledgeSource(Base, UUIDPKMixin, TimestampMixin):
     source_type: Mapped[str] = mapped_column(String(32), nullable=False)  # pdf | url | text
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
-    # pending | indexed | failed
-    source_uri: Mapped[str | None] = mapped_column(Text)
+    # pending | indexing | indexed | failed | crawling
+    source_uri: Mapped[str | None] = mapped_column(Text)   # URL for url type; original filename for pdf
+    content: Mapped[str | None] = mapped_column(Text)      # fetched/extracted text for all types
+    crawl_mode: Mapped[str] = mapped_column(String(32), nullable=False, server_default="exact")
+    # exact | path | domain
+    crawl_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     chunks: Mapped[list["KnowledgeChunk"]] = relationship(
         back_populates="source", cascade="all, delete-orphan"

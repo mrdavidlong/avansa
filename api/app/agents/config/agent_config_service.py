@@ -307,7 +307,7 @@ class AgentConfigService:
                 "type": "function",
                 "function": {
                     "name": "search_knowledge",
-                    "description": "Look up FAQs, pricing details, or policies from the knowledge base.",
+                    "description": "Search the knowledge base for any factual business question: service areas, cities served, past projects, case studies, pricing, policies, equipment types, warranties, or FAQs. Always call this when the customer asks about locations, service coverage, or specific business details — even if the system prompt has partial information. The knowledge base has the authoritative answer.",
                     "parameters": {
                         "type": "object",
                         "properties": {

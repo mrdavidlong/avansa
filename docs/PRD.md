@@ -14,12 +14,14 @@ Avansa is the AI front office that answers, qualifies, books, and follows up —
 
 **Investor-facing:** *"We're starting with the high-ROI AI receptionist wedge in home services, then expanding into a horizontal AI front-office platform for every appointment-driven service business."*
 
+**Vision:** *"Avansa is building AI Employees for businesses, starting with an AI front office for service businesses. Our first product answers phone calls and website chats, qualifies leads, books appointments, answers customer questions from company knowledge, and follows up automatically so businesses stop losing revenue from missed calls and slow replies. We are starting with home services, where missed calls directly mean lost jobs. Long term, Avansa expands into AI Employees across industries: hotel agents that book rooms, ecommerce agents that check orders and handle refunds, and IT agents that resolve support tickets."*
+
 ## 3. The wedge: home services
 
 V1 sells into home services (HVAC, plumbing, electrical, cleaning, landscaping, pest control). Why:
 
 - David has direct domain experience from Porch.com lead platform
-- High ticket value ($300–1200 per booking) means strong ROI math
+- High ticket value ($450 per booking) means strong ROI math
 - Buyers are operators, not enterprises — short sales cycles, low procurement friction
 - After-hours and on-job missed calls are universal, painful, quantifiable
 
@@ -310,8 +312,13 @@ Port-in (full number takeover) deferred to V1.1.
 | Follow-up | Appointment reminder: SMS 24h before booking start, created on booking creation | P0 |
 | Follow-up | Review request: SMS 24h after booking completion, created on booking status → completed | P0 |
 | Follow-up | Owner can dismiss any pending follow-up before it fires; system auto-dismisses on lead.stage → booked (no approval gate in V1) | P0 |
-| Knowledge | Shared business knowledge base with RAG | P0 |
-| Knowledge | Upload PDF / paste text / paste URL → indexed | P0 |
+| Knowledge | Shared business knowledge base with RAG (pgvector cosine similarity, top-5 chunks) | P0 — **Implemented** |
+| Knowledge | Upload PDF / paste text / crawl URL → chunked + embedded → indexed | P0 — **Implemented** |
+| Knowledge | Settings UI: source list with status chips (indexed ✓ / pending ⏳ / crawling 🕷 / failed ✗), chunk count, delete; live status polling every 3 s while pending | P0 — **Implemented** |
+| Knowledge | Editable name for all source types; editable content for text, URL, and PDF sources (re-index on save) | V1 — **Implemented** |
+| Knowledge | URL crawl modes: Exact URL, All pages with this path (BFS), All pages in domain (BFS); per-page crawl limit | V1 — **Implemented** |
+| Knowledge | URL discovery preview: discover pages, select/deselect with checkboxes, index selected pages | V1 — **Implemented** |
+| Knowledge | Each crawled page is an independent knowledge source: viewable, editable, re-crawlable, deletable | V1 — **Implemented** |
 | Settings | Service catalog with duration + intake questions | P0 |
 | Settings | Trust / fallback policy (when AI is unsure: ask clarifying Q, hand off, or refuse) | P0 |
 | Reporting | Weekly recovered-revenue email | P0 |
@@ -327,6 +334,83 @@ The product touches real customer bookings. A single wrong booking can end a pil
 - **Auto-book by default, owner-notified. Avansa auto-books when intake is complete and a valid slot is available. The owner receives an SMS notification within 30 seconds of every booking with full details. An optional owner-approval mode is available in Settings for pilots that want explicit control during onboarding (V1.1: SMS-reply-to-cancel undo within 10 minutes).
 - **Full audit trail.** Every tool call, every booking decision, every external sync logged. Owner can replay any conversation.
 - **Human takeover.** One-click hand-off; conversation continues with owner typing live; agent stops.
+
+## 11b. Knowledge Base / RAG — implementation detail
+
+**Status: V1 shipped.**
+
+### What it does
+
+The knowledge base lets business owners feed business-specific information to the AI agent, so it can answer questions that aren't derivable from the service catalog or calendar alone (pricing edge cases, FAQs, insurance policies, service area rules, etc.).
+
+### Source ingestion
+
+Three input types, all ending in the same chunked-and-embedded storage:
+
+| Input type | How content is retrieved |
+|---|---|
+| `text` | Owner pastes raw text directly in the dashboard |
+| `url` | Server fetches the URL via `httpx`, strips HTML tags via `html2text`, stores plain text |
+| `pdf` | Owner uploads a PDF file; server extracts text via `pdfplumber` |
+
+Text is split into ~500-character chunks with 50-character overlap, preferring to break at paragraph boundaries (`\n\n`) > sentence ends (`. `) > word boundaries (` `). Each chunk is embedded with OpenAI `text-embedding-3-small` (1536 dims) and stored as a pgvector column. If `OPENAI_API_KEY` is not set, chunks are stored without embeddings (graceful degradation — search still works via keyword fallback).
+
+Ingestion runs as a FastAPI `BackgroundTask` so the POST endpoint returns immediately with `status: "pending"`. The UI polls `GET /api/v1/knowledge/{id}` every 3 seconds until status flips to `indexed` or `failed`.
+
+### Retrieval (RAG)
+
+When the AI agent needs to answer a question, the `search_knowledge` tool:
+1. Embeds the query with the same model
+2. Runs cosine similarity against all chunks for the current business
+3. Returns the top 5 chunks above a 0.75 similarity threshold
+4. Injects them into the LLM context as "Relevant business knowledge"
+
+### API
+
+```
+GET    /api/v1/knowledge               — list sources with chunk_count
+POST   /api/v1/knowledge               — create source; crawl_mode=exact|path|domain
+GET    /api/v1/knowledge/{id}          — source detail + status (for polling)
+PATCH  /api/v1/knowledge/{id}          — edit name (no re-index) or content (re-index)
+DELETE /api/v1/knowledge/{id}          — delete source + cascade chunks + vectors
+
+POST   /api/v1/knowledge/discover      — BFS-discover URLs, return list without creating sources
+POST   /api/v1/knowledge/crawl-batch   — create + index a list of selected URLs
+```
+
+### URL crawl modes
+
+| Mode | Behavior |
+|---|---|
+| `exact` (default) | Fetch and index exactly the one URL given |
+| `path` | BFS-crawl all pages whose path starts with the seed URL's path prefix |
+| `domain` | BFS-crawl all pages in the seed URL's domain |
+
+For `path` and `domain`, the POST creates a placeholder source (`status="crawling"`) then runs `crawl_and_create_sources` as a background task: discovers pages, creates one `KnowledgeSource` row per page with its own name, URL, extracted text, and status, then deletes the placeholder. The UI polls every 3 seconds until all sources resolve.
+
+### Editing sources
+
+- **Name**: editable for all types; saving name-only does NOT re-index (chunks preserved).
+- **Text content**: editable in the expanded row; saving re-indexes the source.
+- **URL sources**: two save actions — "Save & Re-index" (commits edited crawled text as-is) and "Re-crawl URL" (clears cached content, re-fetches the URL, re-indexes fresh).
+- **PDF sources**: extracted text is editable; to replace the PDF, delete and re-upload.
+
+### Settings UI
+
+Settings → Knowledge tab:
+- Source list: name + URL hint, type badge (URL / Text / PDF), status chip (✓ indexed / ⏳ indexing / 🕷 crawling / ✗ failed), chunk count, delete button
+- Expanded row (click any row): editable name, editable content textarea, and type-specific actions
+- **Add URL flow (multi-step)**:
+  1. Enter URL + choose crawl scope (Exact / Path / Domain) + page limit
+  2. For path/domain: "Discover pages" → list of discovered URLs with checkboxes and titles
+  3. Select/deselect pages → "Index N pages" creates one source per selected URL
+- **Add text**: name + textarea, "Save & Index"
+- **Add PDF**: name + file picker, text extracted on upload
+- Live polling: while any source is pending or crawling, the list auto-refreshes every 3 seconds
+
+### Pricing priority
+
+Service catalog data (structured: name, duration, price range) always takes precedence over knowledge base content when the AI answers pricing questions. The knowledge base is for unstructured Q&A (FAQs, policies, service area rules, etc.).
 
 ## 12. Data objects (high level)
 

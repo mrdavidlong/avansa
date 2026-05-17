@@ -19,9 +19,14 @@ log = structlog.get_logger()
 async def _embed(query: str) -> list[float] | None:
     """Return an embedding vector, or None if the OpenAI key is missing."""
     try:
+        import os
+        from app.core.config import settings
         from openai import AsyncOpenAI
 
-        client = AsyncOpenAI()
+        api_key = settings.openai_api_key or os.getenv("OPENAI_API_KEY")
+        if not api_key:
+            return None
+        client = AsyncOpenAI(api_key=api_key)
         resp = await client.embeddings.create(
             model="text-embedding-3-small",
             input=query,
@@ -34,10 +39,12 @@ async def _embed(query: str) -> list[float] | None:
 
 @tool
 async def search_knowledge(query: str) -> str:
-    """Search the business knowledge base for FAQs, pricing details, policies, and service information.
+    """Search the business knowledge base for any business-specific information.
 
-    Use this before answering any factual question about the business, its services,
-    pricing, policies, or service area. Returns relevant text excerpts.
+    Use this whenever a customer asks about anything specific to this business:
+    projects, case studies, past work, FAQs, pricing, policies, service area,
+    team, equipment, warranties, or any other topic that may be documented.
+    When in doubt, search — the knowledge base may have the answer.
 
     Args:
         query: The search query describing what information is needed.
@@ -49,7 +56,9 @@ async def search_knowledge(query: str) -> str:
 
     try:
         if embedding is not None:
-            # pgvector cosine-distance search.
+            # pgvector cosine-distance search. Chunks with embeddings are ranked by
+            # similarity; chunks without embeddings (ingested without an API key) are
+            # appended at the end so they are never silently dropped.
             vec_str = "[" + ",".join(f"{x:.6f}" for x in embedding) + "]"
             result = await db.execute(
                 text("""
@@ -57,14 +66,17 @@ async def search_knowledge(query: str) -> str:
                     FROM knowledge_chunks kc
                     JOIN knowledge_sources ks ON kc.source_id = ks.id
                     WHERE ks.business_id = :business_id
-                      AND kc.embedding IS NOT NULL
-                    ORDER BY kc.embedding <=> CAST(:embedding AS vector)
+                    ORDER BY
+                        CASE WHEN kc.embedding IS NOT NULL THEN 0 ELSE 1 END,
+                        CASE WHEN kc.embedding IS NOT NULL
+                             THEN kc.embedding <=> CAST(:embedding AS vector)
+                             ELSE NULL END
                     LIMIT 5
                 """),
                 {"business_id": business_id, "embedding": vec_str},
             )
         else:
-            # No embeddings available — fall back to returning any chunks.
+            # No embeddings available — return any chunks.
             result = await db.execute(
                 text("""
                     SELECT kc.content

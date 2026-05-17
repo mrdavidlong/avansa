@@ -191,13 +191,70 @@ Every tool call writes to `tool_logs` via `write_tool_log()`.
 
 ## 7. RAG and knowledge
 
-- One shared knowledge base per business under Settings
-- Document types: PDF, URL (scraped), plain text paste, FAQ list
-- Chunk size: 500 tokens, 50 token overlap
-- Embeddings: OpenAI `text-embedding-3-small` or Anthropic equivalent
-- Retrieval: top-5 chunks by cosine similarity, re-ranked by Claude before answer generation
-- **Critical rule:** structured business data (hours, availability, provider skills, service durations) does NOT come from RAG. It comes from tables. RAG is for FAQs, pricing guides, policies, service descriptions, cancellation rules.
+**Status: Implemented (May 2026)**
+
+### Ingestion pipeline
+
+`api/app/services/knowledge_ingestion.py`
+
+1. Owner adds a source (URL, text paste, or PDF) via Settings → Knowledge tab or `POST /api/v1/knowledge`
+2. Source is saved with `status="pending"` and ingestion runs as a FastAPI `BackgroundTask`
+3. Text extraction:
+   - `url` → `httpx.get` → `html2text` → plain text
+   - `text` → content stored in `source_uri` (Text column, no migration needed)
+   - `pdf` → `pdfplumber` text extraction
+4. Chunking: ~500 chars, 50-char overlap, breaks at paragraph/sentence/word boundaries
+5. Embedding: OpenAI `text-embedding-3-small` (1536 dims), stored in `knowledge_chunks.embedding` (pgvector Vector column)
+6. Source `status` → `"indexed"` on success, `"failed"` on error
+
+If `OPENAI_API_KEY` is not set (local dev), chunks are stored without embeddings — the search tool falls back gracefully.
+
+### Retrieval
+
+`api/app/agents/tools/search_knowledge.py`
+
+- Embed query → cosine similarity search (`<=>` operator) on `knowledge_chunks`
+- Filter by `business_id` via join on `knowledge_sources`
+- Return top-5 chunks, injected into agent context
+
+### API endpoints
+
+`api/app/api/v1/knowledge.py`
+
+- `GET /api/v1/knowledge` — list sources with chunk count
+- `POST /api/v1/knowledge` — create source, triggers background ingestion
+- `GET /api/v1/knowledge/{id}` — get status (used for polling in the UI)
+- `DELETE /api/v1/knowledge/{id}` — delete source + all chunks (cascade)
+
+### Settings UI
+
+Settings → Knowledge tab (`web/app/app/settings/settings-tabs.tsx`)
+- List view with type badge, status chip (indexed ✓ / pending ⏳ / failed ✗), chunk count
+- Add URL or text; status chip updates live via 3s polling
+
+### Information priority model
+
+The agent draws facts from three tiers, in this order:
+
+| Tier | Source | What lives here | Why it wins |
+|---|---|---|---|
+| **1 — System prompt (authoritative)** | DB tables rendered into `concierge.j2` at conversation start | Service names, price ranges, business hours, timezone, business description | Always in context; rendered fresh from DB on every turn; owner-managed via Settings UI |
+| **2 — Knowledge base (supplementary)** | `knowledge_chunks` fetched via `search_knowledge` tool call | Detailed FAQs, project case studies, service-area detail, policies, equipment guides | Called on-demand when question needs depth the system prompt doesn't cover |
+| **3 — LLM general knowledge (never for business facts)** | Model weights | Nothing business-specific | Style rule forbids guessing: agent says "I'll check with the team and follow up" |
+
+**How the agent knows to respect this order:**
+
+- **System prompt data always wins by position.** The system prompt is injected before any user messages. The LLM sees services, hours, and pricing as ground truth before the conversation begins. When the knowledge base returns a conflicting price, the system-prompt value dominates by context position.
+- **Style rule reinforces it.** `concierge.j2` includes: *"When a customer asks about service areas, locations, specific projects, pricing specifics, or any factual business detail, always call search_knowledge first — even if the system prompt has some information. The knowledge base has the authoritative and complete answer."* This pushes the agent to search for depth without overriding structured data.
+- **Tool description scopes the knowledge base correctly.** `search_knowledge` is described as handling projects, case studies, FAQs, and location detail — not as a source for price ranges or hours. The LLM infers the knowledge base supplements rather than replaces structured config.
+
+**Known limitation — no hard enforcement.** If a knowledge base document contains pricing that contradicts the service catalog, there is no code-level enforcement that picks the system prompt value. The LLM resolves the conflict by heuristic (system prompt data usually wins by position). To avoid confusion: keep pricing and hours exclusively in Settings → Services and Settings → Hours; use the knowledge base only for content that has no structured equivalent.
+
+### Rules
+
+- **Critical:** structured business data (hours, availability, provider skills, durations) does NOT come from RAG. It comes from DB tables. RAG is for FAQs, pricing guides, policies, service descriptions, and case studies.
 - Low retrieval confidence → agent asks clarifying question rather than guessing.
+- One shared knowledge base per business; chunk_count displayed in Settings.
 
 ## 8. Voice and telephony (Vapi)
 

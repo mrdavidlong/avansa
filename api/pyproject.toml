@@ -41,6 +41,10 @@ dependencies = [
     "google-auth>=2.36",
     "google-auth-oauthlib>=1.2",
     "google-api-python-client>=2.155",
+    # Knowledge ingestion
+    "html2text>=2024.2",
+    "pdfplumber>=0.11",
+    "beautifulsoup4>=4.14.3",
 ]
 
 [project.optional-dependencies]
