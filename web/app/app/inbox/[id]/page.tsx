@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { type ConversationWithMessages } from "@/lib/api";
+import { type ConversationWithMessages, type Lead } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 
 const channelBadgeClass: Record<string, string> = {
@@ -53,8 +53,12 @@ export default async function InboxConversationPage({
   const { id } = await params;
 
   let conversation: ConversationWithMessages;
+  let lead: Lead | null = null;
   try {
     conversation = await serverApi().getConversation(id);
+    if (conversation.lead_id) {
+      lead = await serverApi().getLead(conversation.lead_id).catch(() => null);
+    }
   } catch {
     return (
       <div>
@@ -212,6 +216,14 @@ export default async function InboxConversationPage({
                   {formatDate(conversation.updated_at)}
                 </dd>
               </div>
+              {lead?.conversation_summary && (
+                <div className="py-2">
+                  <dt className="text-slate-500 mb-1">Conversation summary</dt>
+                  <dd className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
+                    {lead.conversation_summary}
+                  </dd>
+                </div>
+              )}
               {conversation.system_prompt && (
                 <div className="py-2">
                   <dt className="text-slate-500">System Prompt</dt>

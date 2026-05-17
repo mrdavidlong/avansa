@@ -152,6 +152,7 @@ class LeadBase(BaseModel):
     stage: Literal["new", "qualified", "booked"] = "new"
     source: str | None = None
     intake_json: dict[str, Any] = Field(default_factory=dict)
+    conversation_summary: str | None = None
     score: int | None = None
 
 
@@ -174,6 +175,7 @@ class LeadUpdate(BaseModel):
     stage: Literal["new", "qualified", "booked"] | None = None
     score: int | None = None
     intake_json: dict[str, Any] | None = None
+    conversation_summary: str | None = None
 
 
 # ── Service catalog & providers ─────────────────────────────────

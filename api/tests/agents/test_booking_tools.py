@@ -111,6 +111,67 @@ async def test_get_availability_lists_unavailable_weekend_day(
     )
 
 
+async def test_get_availability_does_not_mention_today_when_not_requested(
+    db: AsyncSession,
+) -> None:
+    business_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    tomorrow = date.today() + timedelta(days=1)
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="AC Repair",
+            duration_min=90,
+        )
+    )
+    db.add(
+        Provider(
+            id=provider_id,
+            business_id=business_id,
+            name="Mike Patterson",
+            skills_json=[],
+        )
+    )
+    db.add(
+        ProviderAvailability(
+            provider_id=provider_id,
+            weekday=tomorrow.weekday(),
+            start_time=time(9, 0),
+            end_time=time(12, 0),
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": "AC Repair",
+                "date_preference": date.today().isoformat(),
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    assert f"No slots are available on {date.today().strftime('%A %B %-d')}." not in result
+    assert "Here are the next available slots:" in result
+    assert tomorrow.strftime("%A %B %-d") in result
+
+
 async def test_get_availability_offers_next_slots_when_requested_day_is_empty(
     db: AsyncSession,
 ) -> None:
@@ -168,7 +229,7 @@ async def test_get_availability_offers_next_slots_when_requested_day_is_empty(
         current_business_id.reset(token_biz)
 
     assert f"No slots are available on {date.today().strftime('%A %B %-d')}." in result
-    assert "Here are the next available slots instead:" in result
+    assert "Here are the next available slots:" in result
     assert tomorrow.strftime("%A %B %-d") in result
     assert "provider_id=" in result
     assert "start_time=" in result

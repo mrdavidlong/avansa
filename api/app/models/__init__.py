@@ -186,6 +186,7 @@ class Lead(Base, UUIDPKMixin, TimestampMixin):
     )
     source: Mapped[str | None] = mapped_column(String(64))  # web_chat, phone, sms, etc.
     intake_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    conversation_summary: Mapped[str | None] = mapped_column(Text)
     score: Mapped[int | None] = mapped_column(Integer)
 
     @property

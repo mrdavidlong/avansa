@@ -30,7 +30,7 @@ from app.adapters.booking.base import (
 )
 from app.adapters.booking.native import NativeCalendarAdapter
 from app.core.config import settings
-from app.models import Booking, Integration
+from app.models import Booking, Customer, Integration, Lead, ServiceCatalogItem
 
 log = logging.getLogger(__name__)
 
@@ -57,16 +57,73 @@ def _build_service(integration: Integration):
     return build("calendar", "v3", credentials=creds, cache_discovery=False)
 
 
-def _event_body(booking: Booking, service_name: str | None, customer_name: str | None) -> dict:
-    summary = service_name or "Appointment"
+# Keys from intake_json that are shown in dedicated fields — skip them in the details block.
+_INTAKE_HEADER_KEYS = {"service_type", "urgency", "address"}
+
+
+def _event_body(
+    booking: Booking,
+    service_name: str | None,
+    customer_name: str | None,
+    customer_phone: str | None = None,
+    address: str | None = None,
+    intake_json: dict | None = None,
+    conversation_summary: str | None = None,
+) -> dict:
+    intake = intake_json or {}
+
+    title = service_name or "Appointment"
     if customer_name:
-        summary = f"{summary} – {customer_name}"
-    return {
-        "summary": summary,
+        title = f"{title} for {customer_name}"
+
+    location = address or intake.get("address") or None
+
+    lines: list[str] = []
+
+    # Header block
+    if customer_name:
+        contact = customer_name
+        if customer_phone:
+            contact += f"  |  {customer_phone}"
+        lines.append(contact)
+    urgency = intake.get("urgency")
+    service_line = service_name or ""
+    if urgency:
+        service_line += f"  |  Urgency: {urgency}" if service_line else f"Urgency: {urgency}"
+    if service_line:
+        lines.append(service_line)
+    if location:
+        lines.append(f"Address: {location}")
+
+    # Extra intake details (skip header keys, only include non-empty values)
+    extra = {k: v for k, v in intake.items() if k not in _INTAKE_HEADER_KEYS and v not in (None, "")}
+    if extra:
+        lines.append("")
+        lines.append("--- Details ---")
+        for key, value in extra.items():
+            label = key.replace("_", " ").capitalize()
+            lines.append(f"{label}: {value}")
+
+    # Conversation summary
+    if conversation_summary:
+        lines.append("")
+        lines.append("--- Summary ---")
+        lines.append(conversation_summary)
+
+    # Footer
+    lines.append("")
+    lines.append(f"Booking ID: {booking.id}")
+    lines.append("Managed by Avansa")
+
+    body: dict = {
+        "summary": title,
         "start": {"dateTime": booking.start_time.isoformat(), "timeZone": "UTC"},
         "end": {"dateTime": booking.end_time.isoformat(), "timeZone": "UTC"},
-        "description": f"Booking ID: {booking.id}\nManaged by Avansa",
+        "description": "\n".join(lines),
     }
+    if location:
+        body["location"] = location
+    return body
 
 
 class GoogleCalendarAdapter(BookingAdapter):
@@ -94,18 +151,27 @@ class GoogleCalendarAdapter(BookingAdapter):
         if booking is None:
             return native_result  # shouldn't happen
 
+        # Load related objects separately — session.get doesn't eager-load relationships.
+        customer = await self.session.get(Customer, payload.customer_id) if payload.customer_id else None
+        svc = await self.session.get(ServiceCatalogItem, payload.service_id) if payload.service_id else None
+        lead = await self.session.get(Lead, payload.lead_id) if payload.lead_id else None
+
         # Stamp as google_calendar immediately so it shows up correctly even if GCal fails.
         booking.external_system = EXTERNAL_SYSTEM
         booking.sync_status = "pending"
 
         try:
-            service = _build_service(self.integration)
+            gcal_service = _build_service(self.integration)
             body = _event_body(
                 booking,
-                service_name=booking.service_name,
-                customer_name=booking.customer_name,
+                service_name=svc.name if svc else None,
+                customer_name=customer.name if customer else None,
+                customer_phone=customer.phone if customer else None,
+                address=(lead.intake_json.get("address") if lead else None) or (customer.address if customer else None),
+                intake_json=lead.intake_json if lead else None,
+                conversation_summary=lead.conversation_summary if lead else None,
             )
-            event = service.events().insert(calendarId=self._calendar_id, body=body).execute()
+            event = gcal_service.events().insert(calendarId=self._calendar_id, body=body).execute()
             booking.external_booking_id = event["id"]
             booking.sync_status = "synced"
         except HttpError as exc:

@@ -206,6 +206,43 @@ class AgentConfigService:
             {
                 "type": "function",
                 "function": {
+                    "name": "update_lead_intake",
+                    "description": (
+                        "Internal tool: save additional intake details and a conversation summary "
+                        "after gathering specifics from the customer (equipment type, age, symptoms, "
+                        "warranty status, etc.). Call once you have the details — do not wait until "
+                        "booking. Only include keys for questions the customer actually answered."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "lead_id": {
+                                "type": "string",
+                                "description": "The lead_id returned by create_lead.",
+                            },
+                            "intake_details": {
+                                "type": "object",
+                                "description": (
+                                    "Key-value pairs of details the customer provided, e.g. "
+                                    '{\"furnace_age_years\": 10, \"symptom\": \"no heat\"}. '
+                                    "Only include keys for answers the customer actually gave."
+                                ),
+                            },
+                            "conversation_summary": {
+                                "type": "string",
+                                "description": (
+                                    "Plain-English summary of the conversation for the technician: "
+                                    "problem description, relevant details, and follow-up context."
+                                ),
+                            },
+                        },
+                        "required": ["lead_id", "intake_details"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "get_availability",
                     "description": (
                         "Get open appointment slots for a service on a given date. Call this "

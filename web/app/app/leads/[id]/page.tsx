@@ -242,6 +242,14 @@ export default async function LeadDetailPage({
                     </div>
                   </>
                 )}
+                {lead.conversation_summary && (
+                  <div className="py-2">
+                    <dt className="text-slate-500 mb-1">Conversation summary</dt>
+                    <dd className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
+                      {lead.conversation_summary}
+                    </dd>
+                  </div>
+                )}
               </dl>
             </CardContent>
           </Card>

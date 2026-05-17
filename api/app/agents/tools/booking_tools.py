@@ -40,6 +40,14 @@ def _time_preference_bounds(preference: str) -> tuple[int | None, int | None]:
     return None, None
 
 
+def _is_today_preference(preference: str) -> bool:
+    preference_lower = preference.lower()
+    return any(
+        phrase in preference_lower
+        for phrase in ("today", "to day", "good day", "same day", "this day", "right now", "as soon as possible", "asap")
+    )
+
+
 async def _save_last_offered_slots(
     *,
     conversation_id: str | None,
@@ -391,8 +399,9 @@ async def get_availability(
             "Only the slots listed below are currently bookable. Do not offer or book any date/time not listed here.",
         ]
         if fallback_slots:
-            lines.append(f"No slots are available on {date_start.strftime('%A %B %-d')}.")
-            lines.append("Here are the next available slots instead:")
+            if _is_today_preference(date_preference):
+                lines.append(f"No slots are available on {date_start.strftime('%A %B %-d')}.")
+            lines.append("Here are the next available slots:")
         for i, slot in enumerate(visible_slots, 1):
             lines.append(
                 f"  {i}. {slot.label()} with {slot.provider_name}"

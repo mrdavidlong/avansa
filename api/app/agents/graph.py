@@ -242,11 +242,13 @@ async def run_vapi_tool_call(
         get_availability,
         handoff_to_human,
         search_knowledge,
+        update_lead_intake,
     )
 
     tool_map = {
         "search_knowledge": search_knowledge,
         "create_lead": create_lead,
+        "update_lead_intake": update_lead_intake,
         "get_availability": get_availability,
         "create_booking": create_booking,
         "handoff_to_human": handoff_to_human,

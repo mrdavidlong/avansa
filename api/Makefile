@@ -27,6 +27,9 @@ downgrade:  ## Roll back one migration
 seed:  ## Seed the dev DB with sample data
 	uv run python scripts/seed.py
 
+deploy-vapi:  ## Push rendered system prompt + tools to Vapi.ai for Mike's HVAC
+	uv run python scripts/deploy_vapi_assistant.py
+
 reset-db:  ## DROP & recreate dev DB (DANGEROUS — local only)
 	@echo "Dropping and recreating dev database..."
 	uv run alembic downgrade base

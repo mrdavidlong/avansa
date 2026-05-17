@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 import structlog
 from langchain_core.tools import tool
 from sqlalchemy import select
@@ -207,3 +208,78 @@ async def create_lead(
             error=str(exc),
         )
         return f"Unable to create lead: {exc}"
+
+
+@tool
+async def update_lead_intake(
+    lead_id: str,
+    intake_details: dict[str, Any],
+    conversation_summary: str | None = None,
+) -> str:
+    """Persist additional intake details gathered during the conversation.
+
+    Call this after collecting specifics like equipment age, symptom description,
+    or warranty status. Also provide a conversation_summary at the end of the
+    intake phase to capture what was discussed.
+
+    Only include fields the customer actually provided — do not infer or assume
+    values for questions that weren't answered.
+
+    Args:
+        lead_id: UUID string returned by create_lead.
+        intake_details: Key-value pairs of details gathered, e.g.
+            {"furnace_age_years": 10, "symptom": "no heat"}.
+            Only include keys for answers the customer actually gave.
+        conversation_summary: Plain-English summary of the conversation,
+            including the problem description, relevant details, and any
+            follow-up context for the technician.
+    """
+    from uuid import UUID
+
+    db = db_session.get()
+    business_id = current_business_id.get()
+
+    inputs = {
+        "lead_id": lead_id,
+        "intake_details": intake_details,
+        "conversation_summary": conversation_summary,
+    }
+
+    try:
+        lead = await db.get(Lead, UUID(lead_id))
+        if lead is None:
+            return f"Lead {lead_id} not found."
+
+        updated_intake = {**lead.intake_json, **intake_details}
+        lead.intake_json = updated_intake
+
+        if conversation_summary:
+            lead.conversation_summary = conversation_summary
+
+        await db.flush()
+
+        log.info(
+            "agent.update_lead_intake",
+            lead_id=lead_id,
+            added_keys=list(intake_details.keys()),
+            has_summary=bool(conversation_summary),
+        )
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="update_lead_intake",
+            input_data=inputs,
+            output_data={"lead_id": lead_id, "updated_keys": list(intake_details.keys())},
+        )
+        return f"internal_update_lead_intake_result:\nstatus=ok\nlead_id={lead_id}\ndo_not_tell_customer=Do not mention this update to the customer."
+
+    except Exception as exc:
+        log.error("update_lead_intake.error", error=str(exc))
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="update_lead_intake",
+            input_data=inputs,
+            error=str(exc),
+        )
+        return f"Unable to update lead intake: {exc}"
