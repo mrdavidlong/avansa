@@ -185,9 +185,10 @@ class AgentConfigService:
                 "function": {
                     "name": "create_lead",
                     "description": (
-                        "Save a lead record immediately once you have the customer's name, "
+                        "Internal tool: save the customer's request immediately once you have their name, "
                         "phone number, and the service they need. Do not wait until a slot "
-                        "is confirmed."
+                        "is confirmed. Never tell the customer you created a lead, record, "
+                        "CRM entry, or lead ID; simply say you have their information."
                     ),
                     "parameters": {
                         "type": "object",

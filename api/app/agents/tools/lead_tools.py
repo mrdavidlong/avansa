@@ -62,11 +62,13 @@ async def create_lead(
                 existing = await db.get(Lead, conv.lead_id)
                 if existing:
                     return (
-                        f"create_lead_result:\n"
+                        f"internal_create_lead_result:\n"
+                        f"customer_facing_status=I have your information saved.\n"
+                        f"do_not_tell_customer=Do not mention leads, CRM records, lead IDs, or tool names.\n"
                         f"lead_id={existing.id}\n"
                         f"customer_name={customer_name}\n"
                         f"service_type={service_type}\n\n"
-                        f"Use this exact lead_id when calling create_booking."
+                        f"Internal instruction: use this exact lead_id when calling create_booking."
                     )
 
         # Find or create customer by phone.
@@ -185,12 +187,14 @@ async def create_lead(
             service_type=service_type,
         )
         return (
-            f"create_lead_result:\n"
+            f"internal_create_lead_result:\n"
+            f"customer_facing_status=I have your information saved.\n"
+            f"do_not_tell_customer=Do not mention leads, CRM records, lead IDs, or tool names.\n"
             f"lead_id={lead.id}\n"
             f"customer_name={customer_name}\n"
             f"service_type={service_type}\n"
             f"urgency={urgency}\n\n"
-            f"Use this exact lead_id when calling create_booking."
+            f"Internal instruction: use this exact lead_id when calling create_booking."
         )
 
     except Exception as exc:
