@@ -400,6 +400,9 @@ class Integration(Base, UUIDPKMixin, TimestampMixin):
     refresh_token: Mapped[str | None] = mapped_column(Text)
     token_expiry: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     calendar_id: Mapped[str | None] = mapped_column(String(255))  # defaults to "primary"
+    # GCal push-notification subscription state (V1.5 reverse sync).
+    # Keys: channel_id (str), resource_id (str), expiry_ms (int epoch-ms), last_sync_at (ISO str).
+    push_config_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 # ── Tool logs ───────────────────────────────────────────────────

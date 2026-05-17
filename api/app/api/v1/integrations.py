@@ -1,10 +1,26 @@
-"""Google Calendar OAuth integration endpoints.
+"""Google Calendar OAuth integration endpoints and push-notification webhook.
 
-Flow:
-  1. GET  /integrations/google/auth-url  → returns consent URL; front-end redirects user there
-  2. GET  /integrations/google/callback  → Google redirects here with ?code=; exchange + save tokens
-  3. GET  /integrations               → list active integrations for the business
-  4. DELETE /integrations/google      → disconnect; re-label upcoming bookings to native
+Avansa ↔ Google Calendar sync — two directions:
+
+  Avansa → GCal (V1, always on):
+    create_booking  → events().insert()
+    reschedule      → events().patch()
+    cancel          → events().delete()
+    Handled by GoogleCalendarAdapter (api/app/adapters/booking/google_calendar.py).
+
+  GCal → Avansa (V1.5, requires WEBHOOK_URL to be publicly reachable):
+    On OAuth connect → subscribe to GCal push notifications via events().watch().
+    Google POSTs to /api/v1/integrations/google/calendar-webhook on any change.
+    Handler fetches changed events, matches by external_booking_id, and updates
+    Avansa bookings. Writes directly to DB — never re-pushes to GCal to avoid loops.
+    Subscription auto-renews inside the webhook handler when expiry is < 2 days away.
+
+Endpoint index:
+  1. GET  /integrations/google/auth-url          → OAuth consent URL
+  2. GET  /integrations/google/callback          → exchange code, save tokens, subscribe
+  3. GET  /integrations                          → list active integrations
+  4. DELETE /integrations/google                 → disconnect; re-label upcoming bookings
+  5. POST /integrations/google/calendar-webhook  → inbound GCal push notifications (unauthed)
 """
 
 from __future__ import annotations
@@ -12,14 +28,15 @@ from __future__ import annotations
 import logging
 import urllib.parse
 from datetime import datetime, timedelta, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.booking.google_calendar import _build_service
 from app.core.auth import AuthUser, get_current_user
 from app.core.config import settings
 from app.core.database import get_db
@@ -33,6 +50,10 @@ SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
 _GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/v2/auth"
 _GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
 FRONTEND_SETTINGS_URL = "http://localhost:3000/settings?tab=integrations"
+
+# GCal subscriptions expire after at most 7 days. We renew when < 2 days remain
+# so there's always a comfortable overlap window with no missed notifications.
+_RENEW_BEFORE_SECONDS = 2 * 24 * 3600  # 2 days
 
 
 def _require_google_config() -> None:
@@ -84,7 +105,7 @@ async def google_auth_url(
 @router.get("/google/callback")
 async def google_callback(
     code: str = Query(...),
-    state: str = Query(...),  # business_id
+    state: str = Query(...),  # business_id passed through OAuth state param
     db: AsyncSession = Depends(get_db),
 ) -> RedirectResponse:
     _require_google_config()
@@ -129,15 +150,27 @@ async def google_callback(
         existing.access_token = access_token
         existing.refresh_token = refresh_token or existing.refresh_token
         existing.token_expiry = expiry
+        integration = existing
     else:
-        db.add(
-            Integration(
-                business_id=business_id,
-                provider="google_calendar",
-                access_token=access_token,
-                refresh_token=refresh_token,
-                token_expiry=expiry,
-            )
+        integration = Integration(
+            business_id=business_id,
+            provider="google_calendar",
+            access_token=access_token,
+            refresh_token=refresh_token,
+            token_expiry=expiry,
+        )
+        db.add(integration)
+
+    await db.flush()
+
+    # Subscribe to GCal push notifications so GCal edits flow back to Avansa.
+    # Skipped silently if WEBHOOK_URL is not configured (e.g. unit tests, no ngrok).
+    if settings.webhook_url:
+        await _subscribe_gcal_push(integration)
+    else:
+        log.info(
+            "gcal.push_subscription.skipped: WEBHOOK_URL not set — "
+            "GCal → Avansa reverse sync will not be active"
         )
 
     await db.commit()
@@ -161,7 +194,12 @@ async def disconnect_google(
     if integration is None:
         raise HTTPException(status_code=404, detail="Google Calendar is not connected.")
 
-    # Re-label upcoming google_calendar bookings back to native.
+    # Stop the push-notification subscription so Google stops sending webhooks.
+    if integration.push_config_json:
+        _stop_gcal_push(integration)
+
+    # Re-label upcoming google_calendar bookings back to native so they remain
+    # visible in Avansa but are no longer managed via Google Calendar.
     now = datetime.now(timezone.utc)
     await db.execute(
         update(Booking)
@@ -179,3 +217,257 @@ async def disconnect_google(
 
     await db.delete(integration)
     await db.commit()
+
+
+# ── (Re-)subscribe to GCal push notifications ───────────────────
+# Useful when the integration already exists (e.g. connected before this feature
+# shipped) or when a subscription needs to be force-renewed without waiting for
+# the auto-renew inside the webhook handler.
+
+
+@router.post("/google/subscribe", status_code=status.HTTP_200_OK)
+async def google_subscribe(
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Register (or re-register) a GCal push-notification subscription.
+
+    Call this once after connecting Google Calendar if the integration was
+    created before push notifications were enabled. Subsequent subscriptions
+    are managed automatically by the webhook handler.
+    """
+    if not settings.webhook_url:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="WEBHOOK_URL is not configured — GCal push notifications require a public URL.",
+        )
+
+    integration = await db.scalar(
+        select(Integration).where(
+            Integration.business_id == user.business_id,
+            Integration.provider == "google_calendar",
+        )
+    )
+    if integration is None:
+        raise HTTPException(status_code=404, detail="Google Calendar is not connected.")
+
+    await _subscribe_gcal_push(integration)
+    # Push the updated push_config_json; get_db auto-commits after this returns.
+    await db.flush()
+
+    cfg = integration.push_config_json or {}
+    return {
+        "channel_id": cfg.get("channel_id"),
+        "expiry_ms": cfg.get("expiry_ms"),
+        "webhook_url": f"{settings.webhook_url}/api/v1/integrations/google/calendar-webhook",
+    }
+
+
+# ── GCal → Avansa: push-notification webhook ─────────────────────
+#
+# Google Calendar send a POST to this endpoint whenever an event on the
+# subscribed calendar changes. The notification body is empty — it only
+# signals "something changed". We fetch the delta ourselves.
+#
+# Security: Google identifies the subscription via X-Goog-Channel-Id, which
+# must match a channel_id we issued. Unrecognised channel IDs are rejected.
+# There is no shared secret with Google for this endpoint; the obscure channel
+# UUID provides sufficient replay-resistance for V1.
+
+
+@router.post("/google/calendar-webhook", status_code=status.HTTP_200_OK)
+async def google_calendar_webhook(
+    x_goog_channel_id: str | None = Header(default=None),
+    x_goog_resource_state: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    # GCal sends a "sync" ping immediately after subscription to confirm the
+    # endpoint is alive. Acknowledge it and do nothing else.
+    if x_goog_resource_state == "sync":
+        log.info("gcal.webhook.sync_ping channel_id=%s", x_goog_channel_id)
+        return {"ok": True}
+
+    if not x_goog_channel_id:
+        # Malformed request — no channel ID.
+        raise HTTPException(status_code=400, detail="Missing X-Goog-Channel-Id")
+
+    # Look up which integration owns this channel.
+    integrations = await db.scalars(
+        select(Integration).where(Integration.provider == "google_calendar")
+    )
+    integration: Integration | None = None
+    for row in integrations:
+        cfg = row.push_config_json or {}
+        if cfg.get("channel_id") == x_goog_channel_id:
+            integration = row
+            break
+
+    if integration is None:
+        # Unknown channel — may be a stale subscription from a previous run.
+        log.warning("gcal.webhook.unknown_channel channel_id=%s", x_goog_channel_id)
+        return {"ok": True}  # Return 200 so Google doesn't retry
+
+    log.info(
+        "gcal.webhook.received business_id=%s resource_state=%s",
+        integration.business_id, x_goog_resource_state,
+    )
+
+    cfg = integration.push_config_json or {}
+    last_sync_at: str | None = cfg.get("last_sync_at")
+
+    # Fetch all events updated since our last sync.
+    # showDeleted=True includes events that were cancelled/deleted in GCal.
+    try:
+        service = _build_service(integration)
+        calendar_id = integration.calendar_id or "primary"
+
+        list_kwargs: dict = {
+            "calendarId": calendar_id,
+            "showDeleted": True,
+            "singleEvents": True,
+            "orderBy": "updated",
+        }
+        if last_sync_at:
+            list_kwargs["updatedMin"] = last_sync_at
+
+        events_result = service.events().list(**list_kwargs).execute()
+        changed_events: list[dict] = events_result.get("items", [])
+    except Exception as exc:
+        log.error("gcal.webhook.fetch_events_failed business_id=%s error=%s", integration.business_id, exc)
+        return {"ok": True}  # Don't make Google retry — we'll catch up on next notification
+
+    # Apply each changed event to the matching Avansa booking (if any).
+    for event in changed_events:
+        event_id: str = event.get("id", "")
+        event_status: str = event.get("status", "")
+
+        booking = await db.scalar(
+            select(Booking).where(
+                Booking.external_booking_id == event_id,
+                Booking.business_id == integration.business_id,
+            )
+        )
+        if booking is None:
+            # Event doesn't correspond to an Avansa booking — skip.
+            continue
+
+        if event_status == "cancelled" and booking.status != "cancelled":
+            # Technician deleted the GCal event — cancel the booking in Avansa.
+            # Direct DB write: we are the downstream receiver, not the initiator,
+            # so we must NOT call cancel_booking on the adapter (that would push
+            # back to GCal and create a feedback loop).
+            booking.status = "cancelled"
+            log.info(
+                "gcal.webhook.booking_cancelled booking_id=%s gcal_event_id=%s",
+                booking.id, event_id,
+            )
+
+        elif event_status != "cancelled":
+            # Technician moved the event — update start/end times in Avansa.
+            start_raw = (event.get("start") or {}).get("dateTime")
+            end_raw = (event.get("end") or {}).get("dateTime")
+            if start_raw and end_raw:
+                new_start = datetime.fromisoformat(start_raw).astimezone(timezone.utc)
+                new_end = datetime.fromisoformat(end_raw).astimezone(timezone.utc)
+                if new_start != booking.start_time or new_end != booking.end_time:
+                    booking.start_time = new_start
+                    booking.end_time = new_end
+                    # Mark sync_status as synced — GCal is already correct.
+                    booking.sync_status = "synced"
+                    log.info(
+                        "gcal.webhook.booking_rescheduled booking_id=%s new_start=%s",
+                        booking.id, new_start.isoformat(),
+                    )
+
+    # Update last_sync_at so the next webhook only fetches events changed after now.
+    now_iso = datetime.now(timezone.utc).isoformat()
+    integration.push_config_json = {**cfg, "last_sync_at": now_iso}
+
+    # Auto-renew the subscription if it expires within 2 days.
+    # This keeps the reverse sync alive without any external cron job.
+    expiry_ms: int = cfg.get("expiry_ms", 0)
+    expiry_dt = datetime.fromtimestamp(expiry_ms / 1000, tz=timezone.utc) if expiry_ms else None
+    if expiry_dt is None or (expiry_dt - datetime.now(timezone.utc)).total_seconds() < _RENEW_BEFORE_SECONDS:
+        log.info("gcal.push_subscription.renewing business_id=%s", integration.business_id)
+        await _subscribe_gcal_push(integration)
+
+    await db.flush()
+    return {"ok": True}
+
+
+# ── Push-subscription helpers ────────────────────────────────────
+
+
+async def _subscribe_gcal_push(integration: Integration) -> None:
+    """Subscribe to Google Calendar push notifications for this integration.
+
+    Registers a webhook channel so Google POSTs to our endpoint whenever an
+    event on the business's calendar changes. Stores the returned channel
+    metadata in integration.push_config_json.
+
+    If an old subscription exists it is stopped first to avoid duplicate
+    notifications. Errors are logged but not raised — a missing subscription
+    degrades gracefully to one-way (Avansa → GCal only) sync.
+    """
+    if not settings.webhook_url:
+        return
+
+    # Stop any existing subscription before creating a new one.
+    if integration.push_config_json:
+        _stop_gcal_push(integration)
+
+    webhook_endpoint = f"{settings.webhook_url}/api/v1/integrations/google/calendar-webhook"
+    channel_id = str(uuid4())  # Fresh UUID so Google treats this as a new channel
+    calendar_id = integration.calendar_id or "primary"
+
+    try:
+        service = _build_service(integration)
+        response = service.events().watch(
+            calendarId=calendar_id,
+            body={
+                "id": channel_id,
+                "type": "web_hook",
+                "address": webhook_endpoint,
+            },
+        ).execute()
+
+        integration.push_config_json = {
+            "channel_id": response["id"],
+            "resource_id": response["resourceId"],
+            # expiration is an epoch-millisecond timestamp string from Google
+            "expiry_ms": int(response.get("expiration", 0)),
+            "last_sync_at": datetime.now(timezone.utc).isoformat(),
+        }
+        log.info(
+            "gcal.push_subscription.created business_id=%s channel_id=%s",
+            integration.business_id, channel_id,
+        )
+    except Exception as exc:
+        # Non-fatal — Avansa → GCal sync still works without this.
+        log.warning(
+            "gcal.push_subscription.failed business_id=%s error=%s",
+            integration.business_id, exc,
+        )
+
+
+def _stop_gcal_push(integration: Integration) -> None:  # sync — no db needed, pure API call
+    """Stop an existing GCal push-notification subscription.
+
+    Called on disconnect and before renewing an expiring subscription.
+    Errors are swallowed — a dangling subscription just means a few extra
+    webhook pings that the handler will ignore (unknown channel_id).
+    """
+    cfg = integration.push_config_json or {}
+    channel_id = cfg.get("channel_id")
+    resource_id = cfg.get("resource_id")
+    if not channel_id or not resource_id:
+        return
+
+    try:
+        service = _build_service(integration)
+        service.channels().stop(
+            body={"id": channel_id, "resourceId": resource_id}
+        ).execute()
+        log.info("gcal.push_subscription.stopped channel_id=%s", channel_id)
+    except Exception as exc:
+        log.warning("gcal.push_subscription.stop_failed channel_id=%s error=%s", channel_id, exc)

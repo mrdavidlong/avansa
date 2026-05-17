@@ -97,13 +97,13 @@ async def test_render_system_prompt_warm_tone(db: AsyncSession, seeded: Business
 async def test_render_vapi_assistant_valid_shape(db: AsyncSession, seeded: Business) -> None:
     from app.core.config import settings
 
-    original_webhook_url = settings.vapi_webhook_url
-    settings.vapi_webhook_url = "https://example.ngrok-free.dev"  # type: ignore[assignment]
+    original_webhook_url = settings.webhook_url
+    settings.webhook_url = "https://example.ngrok-free.dev"  # type: ignore[assignment]
 
     try:
         vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
     finally:
-        settings.vapi_webhook_url = original_webhook_url  # type: ignore[assignment]
+        settings.webhook_url = original_webhook_url  # type: ignore[assignment]
 
     assert vapi_json["model"]["provider"] in ("anthropic", "openai")
     assert vapi_json["model"]["model"]  # non-empty string

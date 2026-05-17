@@ -378,9 +378,9 @@ class AgentConfigService:
             },
         }
 
-        if settings.vapi_webhook_url:
+        if settings.webhook_url:
             assistant["server"] = {
-                "url": f"{settings.vapi_webhook_url}/api/v1/vapi/webhook",
+                "url": f"{settings.webhook_url}/api/v1/vapi/webhook",
                 "timeoutSeconds": 20,
             }
 

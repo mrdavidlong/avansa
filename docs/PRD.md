@@ -246,10 +246,11 @@ Google Calendar is opt-in per business via Settings → Integrations. The owner 
 | `google_calendar` | `pending` | Created in Avansa, Google Calendar write in flight |
 | `google_calendar` | `error` | Google Calendar write failed; will retry |
 
-**V1.5 — GCal → Avansa reverse sync (push notifications):**
-V1 is Avansa-as-source-of-truth (Avansa pushes to GCal on every create/reschedule/cancel). V1.5 adds the reverse direction: when a technician moves or deletes an event directly in Google Calendar, Avansa updates or cancels the matching booking automatically.
+**Bidirectional sync (both directions implemented):**
 
-Implementation: subscribe to Google Calendar push notifications (`events().watch()`) on OAuth connect. Store the channel subscription metadata (`channel_id`, `resource_id`, `expiry`) on the Integration row. A webhook endpoint at `POST /api/v1/integrations/google/calendar-webhook` receives change notifications from Google, fetches updated events since the last sync, and updates matching bookings by their `external_booking_id`. Cancelled GCal events flip the Avansa booking to `status = "cancelled"`. Updated times update `start_time`/`end_time`. The handler writes directly to DB (never re-pushes to GCal) to avoid sync loops. Subscriptions expire after ≤ 7 days; the handler auto-renews when expiry is within 2 days.
+*Avansa → GCal:* Every create/reschedule/cancel in Avansa is immediately reflected in Google Calendar via the GoogleCalendarAdapter.
+
+*GCal → Avansa:* When a technician moves or deletes an event directly in Google Calendar, Avansa is notified via Google Calendar push notifications and updates or cancels the matching booking automatically. Requires `WEBHOOK_URL` to be set to a publicly reachable URL (ngrok in dev, deployed API in prod). See ARCHITECTURE.md §4 for the full flow and sync-loop prevention design.
 
 ### 8.8 Phone integration via call forwarding (V1 default)
 Most service businesses don't want to switch phone numbers. Avansa accommodates this with conditional call forwarding:

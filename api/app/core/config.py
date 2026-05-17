@@ -67,9 +67,15 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     vapi_api_key: str | None = None
     vapi_webhook_secret: str | None = None
-    vapi_webhook_url: str | None = None  # e.g. https://abc.ngrok.io (no trailing slash)
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = None
+
+    # ── Webhooks ─────────────────────────────────────────
+    # Public base URL of this API server, no trailing slash.
+    # Shared by Vapi (tool-call server URL) and Google Calendar push notifications.
+    # Local dev: set to your ngrok tunnel, e.g. https://abc.ngrok-free.app
+    # Production: set to the deployed API origin, e.g. https://api.avansa.ai
+    webhook_url: str | None = None
 
     # ── Google Calendar OAuth ─────────────────────────────
     google_client_id: str | None = None

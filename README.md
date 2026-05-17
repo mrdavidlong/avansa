@@ -100,11 +100,14 @@ stop it with `brew services stop postgresql@18` if you need to free resources.
 
 ---
 
-### Vapi voice demos
+### Integrations
 
-Import the configs in `vapi/` to your Vapi dashboard (see `vapi/README.md`).
+| Integration | Setup guide |
+|-------------|-------------|
+| Vapi (voice AI) | [docs/vapi-setup.md](docs/vapi-setup.md) |
+| Google Calendar | [docs/google-calendar-setup.md](docs/google-calendar-setup.md) |
 
-The landing page (`web/landing/index.html`) has working assistant IDs hardcoded
+The landing page (`web/landing/index.html`) has working Vapi assistant IDs hardcoded
 as fallbacks — no local env file needed. To override on Vercel, set
 `NEXT_PUBLIC_VAPI_*` vars in Vercel project settings.
 
@@ -118,7 +121,7 @@ as fallbacks — no local env file needed. To override on Vercel, set
 | Add a database table               | `api/app/models/__init__.py` → `make revision`    |
 | Change the data model              | Same; review the diff in `alembic/versions/`      |
 | Add a dashboard page               | `web/app/app/<route>/page.tsx`                    |
-| Tweak voice assistant behavior     | `vapi/<assistant>.json` → re-upload to Vapi       |
+| Configure voice assistant (Vapi)   | Settings → Concierge Agent; see [docs/vapi-setup.md](docs/vapi-setup.md) |
 | Update the marketing site          | `web/landing/index.html`                          |
 | Update product spec                | `docs/PRD.md`                                     |
 | Update architecture                | `docs/ARCHITECTURE.md`                            |
