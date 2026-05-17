@@ -88,6 +88,24 @@ integrations: id, business_id (FK+idx), provider ("google_calendar"), access_tok
 
 *Disconnecting:* Upcoming bookings are re-labeled (`external_system → "native"`, `sync_status → "synced"`, `external_booking_id → NULL`). Past bookings keep their original labels for audit history. Google Calendar events are **not deleted** — they remain in the owner's calendar but Avansa stops managing them.
 
+**V1.5 — GCal → Avansa reverse sync:**
+
+V1 is one-way (Avansa pushes to GCal). V1.5 adds inbound push notifications so direct GCal edits are reflected in Avansa.
+
+Schema addition:
+```
+integrations: ... + push_config_json JSONB  -- {channel_id, resource_id, expiry_ms, last_sync_at}
+```
+
+Flow:
+1. On OAuth callback, call `service.events().watch(calendarId, body={id: uuid, type: "web_hook", address: WEBHOOK_URL})` and store the returned `channel_id`/`resourceId`/`expiration` in `push_config_json`.
+2. Google sends `POST /api/v1/integrations/google/calendar-webhook` (unauthenticated; identified by `X-Goog-Channel-Id` header) whenever an event changes.
+3. Handler: look up Integration by `channel_id`, call `events().list(updatedMin=last_sync_at, showDeleted=True)`, match each event to a Booking by `external_booking_id`.
+4. GCal-cancelled event → `booking.status = "cancelled"`. Updated time → update `booking.start_time`/`end_time`. Write directly to DB — never re-push to GCal (avoids sync loop).
+5. Update `last_sync_at`. If `expiry_ms < now + 2 days`, stop old channel and re-subscribe.
+
+Requires `VAPI_WEBHOOK_URL` (or a dedicated `API_WEBHOOK_URL`) to be publicly reachable. Works with ngrok in local dev.
+
 V1.5: `HousecallProAdapter`. V2: `BoulevardAdapter`, `MindbodyAdapter`.
 
 ```python

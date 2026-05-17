@@ -6,7 +6,7 @@ selected for the business (default: native). Adapter lookup is per-request:
 runs.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -129,38 +129,58 @@ async def update_booking(
     if booking is None or booking.business_id != user.business_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
 
-    if (payload.start_time or payload.end_time) and booking.provider_id is not None:
-        new_start = payload.start_time or booking.start_time
-        new_end = payload.end_time or booking.end_time
-        conflict = (await db.execute(
-            select(Booking.id).where(
-                Booking.id != booking_id,
-                Booking.provider_id == booking.provider_id,
-                Booking.business_id == user.business_id,
-                Booking.status == "scheduled",
-                Booking.start_time < new_end + timedelta(minutes=20),
-                Booking.end_time > new_start - timedelta(minutes=20),
-            )
-        )).scalar_one_or_none()
-        if conflict:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="That time slot overlaps an existing booking. Please choose a different time.",
-            )
+    adapter = await get_booking_adapter(db, user.business_id)
 
+    # Cancellation — route through adapter so GCal event is deleted.
+    if payload.status == "cancelled":
+        try:
+            await adapter.cancel_booking(booking_id)
+        except LookupError as e:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+        await db.refresh(booking)
+        return (await db.execute(
+            select(Booking)
+            .where(Booking.id == booking_id)
+            .options(selectinload(Booking.customer), selectinload(Booking.service), selectinload(Booking.provider))
+        )).scalar_one()
+
+    # Time change — route through adapter so GCal event is patched.
+    if payload.start_time or payload.end_time:
+        new_start = payload.start_time or booking.start_time
+        duration = booking.end_time - booking.start_time
+        new_end = payload.end_time or (new_start + duration)
+        try:
+            await adapter.reschedule_booking(
+                booking_id,
+                ReschedulePayload(start_time=new_start, end_time=new_end),
+            )
+        except OverlapError as e:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+        except LookupError as e:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+        # Apply any remaining non-time fields (e.g. status=completed alongside a time edit).
+        remaining = {k: v for k, v in payload.model_dump(exclude_unset=True).items()
+                     if k not in ("start_time", "end_time")}
+        if remaining:
+            await db.refresh(booking)
+            for field, value in remaining.items():
+                setattr(booking, field, value)
+            await db.flush()
+        return (await db.execute(
+            select(Booking)
+            .where(Booking.id == booking_id)
+            .options(selectinload(Booking.customer), selectinload(Booking.service), selectinload(Booking.provider))
+        )).scalar_one()
+
+    # Other field updates (status=completed/no_show, owner_approved_at, etc.) — direct DB.
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(booking, field, value)
     await db.flush()
-    result = (await db.execute(
+    return (await db.execute(
         select(Booking)
         .where(Booking.id == booking_id)
-        .options(
-            selectinload(Booking.customer),
-            selectinload(Booking.service),
-            selectinload(Booking.provider),
-        )
+        .options(selectinload(Booking.customer), selectinload(Booking.service), selectinload(Booking.provider))
     )).scalar_one()
-    return result
 
 
 @router.post("/{booking_id}/reschedule", response_model=BookingRead)
