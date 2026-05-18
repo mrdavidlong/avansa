@@ -44,7 +44,7 @@ async function getConversations(): Promise<{
   live: boolean;
 }> {
   try {
-    const conversations = await serverApi().listConversations();
+    const conversations = await (await serverApi()).listConversations();
     return { conversations, live: true };
   } catch {
     return { conversations: demoConversations, live: false };

@@ -22,7 +22,7 @@ function formatDollars(amount: number): string {
 export default async function OverviewPage() {
   let data: OverviewData | null = null;
   try {
-    data = await serverApi().getOverview();
+    data = await (await serverApi()).getOverview();
   } catch {
     // API unavailable — page renders with placeholder dashes
   }

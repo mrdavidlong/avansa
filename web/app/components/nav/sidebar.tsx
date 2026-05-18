@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
   Inbox,
@@ -9,9 +9,11 @@ import {
   Calendar,
   Bell,
   Settings as SettingsIcon,
+  LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BusinessSwitcher } from "./business-switcher";
+import { supabaseBrowser, isSupabaseConfigured } from "@/lib/supabase";
 
 const navItems = [
   { href: "/overview", label: "Overview", icon: LayoutDashboard },
@@ -24,8 +26,17 @@ const navItems = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const router = useRouter();
 
-  if (pathname.startsWith("/widget")) return null;
+  if (pathname.startsWith("/widget") || pathname.startsWith("/login")) return null;
+
+  async function handleSignOut() {
+    if (isSupabaseConfigured()) {
+      await supabaseBrowser().auth.signOut();
+    }
+    // Full reload so middleware re-evaluates and clears any cached state.
+    window.location.href = "/login";
+  }
 
   return (
     <aside className="hidden w-60 shrink-0 border-r border-slate-200 bg-navy-950 text-slate-100 md:flex md:flex-col">
@@ -61,9 +72,17 @@ export function Sidebar() {
         })}
       </nav>
 
-      {/* Footer — business switcher */}
-      <div className="border-t border-navy-800 p-4">
+      {/* Footer — business switcher + sign out */}
+      <div className="space-y-2 border-t border-navy-800 p-4">
         <BusinessSwitcher />
+        <button
+          type="button"
+          onClick={handleSignOut}
+          className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium text-slate-400 transition-colors hover:bg-navy-800 hover:text-white"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          Sign out
+        </button>
       </div>
     </aside>
   );

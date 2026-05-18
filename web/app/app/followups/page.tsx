@@ -34,7 +34,7 @@ async function getFollowups(): Promise<{
   live: boolean;
 }> {
   try {
-    const followups = await serverApi().listFollowups();
+    const followups = await (await serverApi()).listFollowups();
     return { followups, live: true };
   } catch {
     return { followups: demoFollowups, live: false };

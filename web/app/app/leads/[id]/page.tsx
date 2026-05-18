@@ -74,7 +74,7 @@ export default async function LeadDetailPage({
   async function updateStage(formData: FormData) {
     "use server";
     const stage = formData.get("stage") as LeadStage;
-    await serverApi().updateLead(id, { stage });
+    await (await serverApi()).updateLead(id, { stage });
     redirect(`/leads/${id}`);
   }
 
@@ -83,7 +83,7 @@ export default async function LeadDetailPage({
   let bookings: Booking[] = [];
 
   try {
-    const sapi = serverApi();
+    const sapi = await serverApi();
     const [fetchedLead, conversations, fetchedBookings] = await Promise.all([
       sapi.getLead(id),
       sapi.listConversations(id),

@@ -6,7 +6,7 @@ import { SettingsTabs } from "./settings-tabs";
 
 async function loadSettings() {
   try {
-    const sapi = serverApi();
+    const sapi = await serverApi();
     const [business, services, providers, agents] = await Promise.all([
       sapi.getBusiness(),
       sapi.listServices(),

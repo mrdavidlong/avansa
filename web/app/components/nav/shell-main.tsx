@@ -4,9 +4,10 @@ import { usePathname } from "next/navigation";
 
 export function ShellMain({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isWidget = pathname?.startsWith("/widget");
+  const isBareRoute =
+    pathname?.startsWith("/widget") || pathname?.startsWith("/login");
 
-  if (isWidget) {
+  if (isBareRoute) {
     return <>{children}</>;
   }
 

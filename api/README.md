@@ -122,10 +122,31 @@ Add `X-Avansa-Dev-Admin: 1` in dev to return `david@avansa.ai` (`platform_admin=
 instead. This unlocks `/admin/*` routes and the `X-Avansa-Acting-Business-Id`
 impersonation header. Every business switch is written to `tool_logs` for audit.
 
-When real auth lands:
+### Resolving business membership from the JWT
+
+When a real Supabase JWT comes in, the decoder accepts two shapes:
+
+1. **Fast path** — the JWT contains explicit custom claims `business_id` and
+   `role` (set via a Supabase Auth Hook; see `docs/PRODUCTION_SETUP.md` Step 5).
+   Used directly. No DB hit.
+2. **Fallback** — claims are absent (Supabase default). The decoder looks up
+   the `users` row by `auth_provider_id == sub`, then by `email` (back-filling
+   `auth_provider_id` on first hit). One DB round-trip per request.
+   If no `users` row matches → **401** (never silently grant access).
+
+This means new prod deployments work immediately without configuring an Auth
+Hook — the hook is a perf optimization, not a prerequisite.
+
+### Production setup
+
 1. Set `SUPABASE_URL` and `SUPABASE_JWT_SECRET` in `.env`
-2. Add `business_id`, `role`, and `platform_admin` as custom claims to Supabase user metadata
-3. Set `ENV=prod` to disable the dev fallback
+2. Set `ENV=prod` to disable the dev fallback
+3. Create a Supabase user for each row in `users`, and either:
+   - Pre-populate `users.auth_provider_id` (set `DEMO_OWNER_AUTH_PROVIDER_ID`
+     / `ADMIN_AUTH_PROVIDER_ID` env vars before `make seed`), or
+   - Let the first sign-in back-fill it via the fallback path.
+
+See `docs/PRODUCTION_SETUP.md` for the full prod runbook.
 
 ## Migrations
 

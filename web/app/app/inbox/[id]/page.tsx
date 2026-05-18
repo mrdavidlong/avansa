@@ -55,9 +55,10 @@ export default async function InboxConversationPage({
   let conversation: ConversationWithMessages;
   let lead: Lead | null = null;
   try {
-    conversation = await serverApi().getConversation(id);
+    const sapi = await serverApi();
+    conversation = await sapi.getConversation(id);
     if (conversation.lead_id) {
-      lead = await serverApi().getLead(conversation.lead_id).catch(() => null);
+      lead = await sapi.getLead(conversation.lead_id).catch(() => null);
     }
   } catch {
     return (

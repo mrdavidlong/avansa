@@ -16,11 +16,12 @@ from uuid import UUID
 
 import jwt
 from fastapi import Depends, Header, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.models import Business, ToolLog
+from app.models import Business, ToolLog, User
 
 ACTING_BUSINESS_HEADER = "X-Avansa-Acting-Business-Id"
 
@@ -78,12 +79,14 @@ def _dev_user(as_admin: bool) -> AuthUser:
     )
 
 
-def _verify_supabase_jwt(token: str) -> AuthUser:
-    """Verify a Supabase JWT and return the user.
+def _decode_supabase_jwt(token: str) -> dict:
+    """Verify the JWT signature and return the decoded payload.
 
     Supabase JWTs are HS256-signed with the project's JWT secret. The payload
-    includes ``sub`` (user id), ``email``, and custom claims we add via
-    Supabase triggers (``business_id``, ``role``, ``platform_admin``).
+    always includes ``sub`` (Supabase user id) and ``email``. Custom claims
+    (``business_id``, ``role``, ``platform_admin``) are optional — if absent,
+    the caller falls back to a DB lookup keyed by ``sub`` (see
+    ``_resolve_business_membership``).
     """
     if not settings.supabase_jwt_secret:
         raise HTTPException(
@@ -91,7 +94,7 @@ def _verify_supabase_jwt(token: str) -> AuthUser:
             detail="Auth not configured (SUPABASE_JWT_SECRET missing)",
         )
     try:
-        payload = jwt.decode(
+        return jwt.decode(
             token,
             settings.supabase_jwt_secret,
             algorithms=["HS256"],
@@ -103,19 +106,97 @@ def _verify_supabase_jwt(token: str) -> AuthUser:
             detail=f"Invalid auth token: {e}",
         ) from e
 
-    try:
-        return AuthUser(
-            id=UUID(payload["sub"]),
-            email=payload["email"],
-            business_id=UUID(payload["business_id"]),
-            role=payload.get("role", "staff"),
-            platform_admin=bool(payload.get("platform_admin", False)),
+
+async def _resolve_business_membership(
+    db: AsyncSession,
+    auth_provider_id: str,
+    email: str,
+) -> tuple[UUID, str, bool]:
+    """Look up the business membership (business_id, role, platform_admin) for
+    a Supabase user.
+
+    Used when the JWT lacks custom claims (Supabase doesn't inject them by
+    default; configuring an Auth Hook is optional). We prefer matching on
+    ``auth_provider_id`` (the Supabase user UUID — opaque and unforgeable
+    once the JWT signature is verified). If that fails, we fall back to
+    ``email`` and write the ``auth_provider_id`` so subsequent logins are
+    fast.
+
+    Raises 401 if no matching user row exists.
+    """
+    # Preferred: match by Supabase user UUID stored in users.auth_provider_id.
+    user_row = (
+        await db.execute(select(User).where(User.auth_provider_id == auth_provider_id))
+    ).scalar_one_or_none()
+
+    # Fallback: match by email (one-time, e.g. right after Supabase user was
+    # created but before the seed/back-fill linked them).
+    if user_row is None:
+        user_row = (
+            await db.execute(select(User).where(User.email == email))
+        ).scalar_one_or_none()
+        if user_row is not None and user_row.auth_provider_id != auth_provider_id:
+            user_row.auth_provider_id = auth_provider_id
+            await db.flush()
+
+    if user_row is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authenticated user has no business membership",
         )
+
+    return (user_row.business_id, user_row.role, bool(user_row.platform_admin))
+
+
+async def _auth_user_from_jwt(token: str, db: AsyncSession) -> AuthUser:
+    """Decode a Supabase JWT and resolve it to an AuthUser.
+
+    Strategy:
+      1. Verify signature; require ``sub`` and ``email``.
+      2. If ``business_id`` and ``role`` are present as custom claims, use
+         them directly (fast path — no DB hit).
+      3. Otherwise, look up business membership in the DB by ``sub``.
+    """
+    payload = _decode_supabase_jwt(token)
+
+    try:
+        sub = payload["sub"]
+        email = payload["email"]
+        user_id = UUID(sub)
     except (KeyError, ValueError) as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Token missing required claims: {e}",
         ) from e
+
+    claim_biz = payload.get("business_id")
+    claim_role = payload.get("role")
+    if claim_biz and claim_role:
+        try:
+            business_id = UUID(claim_biz)
+        except ValueError as e:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Invalid business_id claim: {e}",
+            ) from e
+        return AuthUser(
+            id=user_id,
+            email=email,
+            business_id=business_id,
+            role=claim_role,
+            platform_admin=bool(payload.get("platform_admin", False)),
+        )
+
+    business_id, role, platform_admin = await _resolve_business_membership(
+        db, auth_provider_id=sub, email=email
+    )
+    return AuthUser(
+        id=user_id,
+        email=email,
+        business_id=business_id,
+        role=role,
+        platform_admin=platform_admin,
+    )
 
 
 async def get_current_user(
@@ -140,7 +221,7 @@ async def get_current_user(
                 detail="Missing or malformed Authorization header",
             )
         token = authorization.split(" ", 1)[1]
-        user = _verify_supabase_jwt(token)
+        user = await _auth_user_from_jwt(token, db)
 
     if acting_business_id:
         try:

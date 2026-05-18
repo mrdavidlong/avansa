@@ -71,7 +71,7 @@ export default async function BookingDetailPage({
     if (endRaw) patch.end_time = new Date(endRaw).toISOString();
 
     try {
-      await serverApi().updateBooking(id, patch);
+      await (await serverApi()).updateBooking(id, patch);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
       if (msg.includes("409")) {
@@ -85,7 +85,7 @@ export default async function BookingDetailPage({
   let booking;
 
   try {
-    booking = await serverApi().getBooking(id);
+    booking = await (await serverApi()).getBooking(id);
   } catch {
     return (
       <div>

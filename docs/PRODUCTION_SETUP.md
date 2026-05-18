@@ -53,13 +53,33 @@ DATABASE_URL="<supabase-uri>" OPENAI_API_KEY="<your-key>" make seed
 
 > This embeds the knowledge base content — takes ~60s with OpenAI API.
 
-### 1e. Create Demo User
+### 1e. Create Auth Users
 
-1. Supabase dashboard → **Authentication** → **Users** → **Invite user**
-2. Email: `david@avansa.ai` (or your email)
-3. Set a password in the confirmation email
-4. Note: the seed creates `david@avansa.ai` in the `users` table with `platform_admin=True`.
-   After login, Supabase will populate `auth_provider_id` automatically on first sign-in.
+The seed inserts two `users` rows that need matching Supabase auth users:
+
+**A. Demo owner (Mike's HVAC)** — used by the "Try the demo" button on the
+login page so a16z partners (or anyone) can click straight into a fully
+populated dashboard.
+
+1. Supabase dashboard → **Authentication** → **Users** → **Add user** →
+   **Create new user**
+2. Email: `mike@mikeshvac.example.com`
+3. Password: `avansa-demo-2026` (or override via `NEXT_PUBLIC_DEMO_PASSWORD`)
+4. **Auto Confirm User**: ON (skip email verification)
+5. Copy the new user's UUID (visible after creation)
+6. Set `DEMO_OWNER_AUTH_PROVIDER_ID=<that UUID>` in `.env` and re-run
+   `make seed` so the seeded user row links to this Supabase identity.
+
+**B. Platform admin (you)**:
+
+1. Same flow → email `david@avansa.ai`, your own password.
+2. Copy the UUID → set `ADMIN_AUTH_PROVIDER_ID=<UUID>` → re-run `make seed`.
+
+> The first login will also work without setting these vars — `app/core/auth.py`
+> falls back to looking up the `users` row by email and writes
+> `auth_provider_id` on first sign-in. But pre-setting it via env makes the
+> first request faster (one DB hit fewer) and is the recommended path for
+> prod.
 
 ---
 
@@ -130,9 +150,12 @@ GOOGLE_CLIENT_SECRET=<from GCP console>
 In Vercel project → **Settings** → **Environment Variables**:
 
 ```
-NEXT_PUBLIC_API_URL=https://api.avansa.ai
+NEXT_PUBLIC_API_BASE_URL=https://api.avansa.ai
 NEXT_PUBLIC_SUPABASE_URL=<from step 1b>
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<from step 1b>
+# Optional: override the demo button defaults if you used different creds
+NEXT_PUBLIC_DEMO_EMAIL=mike@mikeshvac.example.com
+NEXT_PUBLIC_DEMO_PASSWORD=avansa-demo-2026
 ```
 
 Then **Redeploy** (Deployments tab → ⋯ → Redeploy).
@@ -161,13 +184,66 @@ TTL: 300 seconds. Propagation: 5–15 minutes.
 
 ## Step 5 — Login Page (Dashboard Auth)
 
-The dashboard (`web/app`) needs a login page that uses Supabase Auth. This is built as part of the codebase at `/app/login/page.tsx`. It uses:
+The dashboard ships with a built-in login flow:
 
-- `@supabase/supabase-js` — already a common Next.js pattern
-- `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` env vars
-- On success → redirects to `/app` (the dashboard)
+- `web/app/app/login/page.tsx` — email + password sign in, plus a **Try the
+  demo (Mike's HVAC)** button that pre-fills `NEXT_PUBLIC_DEMO_EMAIL` /
+  `NEXT_PUBLIC_DEMO_PASSWORD` and submits.
+- `web/app/middleware.ts` — redirects unauthenticated requests for any app
+  route to `/login`, and bounces authenticated requests on `/login` to
+  `/overview`. Skips static assets, `/api`, and `/widget` (public).
+- `web/app/lib/api.ts` + `lib/server-api.ts` — both pull the Supabase
+  session JWT and send it as `Authorization: Bearer <jwt>`.
+- `web/app/components/nav/sidebar.tsx` — Sign out button at the bottom.
 
-In `ENV=prod`, the API dev-auth fallback is disabled — every request must carry a valid Supabase JWT.
+Backend behavior:
+
+- In `ENV=prod`, every request must carry a valid Supabase JWT — the
+  dev-auth fallback is disabled (`api/app/core/auth.py:get_current_user`).
+- The JWT decoder accepts two shapes:
+  1. **Fast path** — if the JWT contains custom claims `business_id` and
+     `role` (set via a Supabase Auth Hook), use them directly.
+  2. **Fallback** — otherwise, look up the `users` row by
+     `auth_provider_id` (or by email on first login, then back-fill the
+     UUID). Adds one DB round-trip per request.
+- The fallback is the default. Adding a Supabase Auth Hook to inject custom
+  claims is an optional perf optimization for later. See **Optional: Custom
+  Claims Auth Hook** below.
+
+### Optional: Custom Claims Auth Hook (perf, not required)
+
+To eliminate the per-request DB lookup, configure a Supabase Auth Hook that
+injects `business_id` and `role` into every JWT. In the Supabase SQL editor:
+
+```sql
+create or replace function public.add_business_claims(event jsonb)
+returns jsonb
+language plpgsql
+as $$
+declare
+  u record;
+  claims jsonb;
+begin
+  claims := event->'claims';
+  select business_id, role, platform_admin
+    into u
+    from public.users
+    where auth_provider_id = (event->>'user_id');
+
+  if u.business_id is not null then
+    claims := jsonb_set(claims, '{business_id}', to_jsonb(u.business_id::text));
+    claims := jsonb_set(claims, '{role}', to_jsonb(u.role));
+    claims := jsonb_set(claims, '{platform_admin}', to_jsonb(u.platform_admin));
+  end if;
+
+  return jsonb_set(event, '{claims}', claims);
+end;
+$$;
+```
+
+Then enable it in **Authentication → Hooks → Custom Access Token** and
+select this function. New JWTs will carry the claims; the auth path
+short-circuits the DB lookup. Existing sessions keep working via fallback.
 
 ---
 
@@ -180,8 +256,11 @@ curl https://api.avansa.ai/healthz
 # Dashboard
 open https://app.avansa.ai
 
-# Login with: david@avansa.ai + password set in Step 1e
-# Should redirect to dashboard showing demo businesses
+# Three things to confirm:
+#  1. Visiting / or /overview without a session → redirects to /login
+#  2. Click "Try the demo (Mike's HVAC)" → lands at /overview, KPIs populate
+#  3. Sign out (sidebar) → returns to /login; direct visits to /overview
+#     redirect back to /login
 ```
 
 ---

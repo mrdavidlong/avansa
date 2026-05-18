@@ -7,11 +7,16 @@ Run with::
 
 The owner user UUID and business UUID match the dev-fallback in
 app/core/auth.py, so the API can serve this data without real Supabase auth.
+
+To link the seeded owner to a Supabase user (so the demo can sign in via the
+login page), set ``DEMO_OWNER_AUTH_PROVIDER_ID`` to the Supabase user's UUID
+before running ``make seed``. Same for the admin: ``ADMIN_AUTH_PROVIDER_ID``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -199,15 +204,18 @@ async def seed(session: AsyncSession) -> None:
     )
 
     # ── Owner user ─────────────────────────────────────────────────────────
+    # auth_provider_id links this row to a Supabase user (UUID from the
+    # Supabase auth.users table). Set DEMO_OWNER_AUTH_PROVIDER_ID in .env to
+    # wire up the "Try the demo" login button.
     await upsert(
         session,
         User,
         OWNER_ID,
         dict(
             business_id=BUSINESS_ID,
-            email="mike@mikeshvac.example.com",
+            email=os.getenv("DEMO_OWNER_EMAIL", "mike@mikeshvac.example.com"),
             role="owner",
-            auth_provider_id=None,  # filled when David hooks up Supabase
+            auth_provider_id=os.getenv("DEMO_OWNER_AUTH_PROVIDER_ID"),
         ),
     )
 
@@ -280,10 +288,10 @@ async def seed(session: AsyncSession) -> None:
         ADMIN_USER_ID,
         dict(
             business_id=BUSINESS_ID,
-            email="david@avansa.ai",
+            email=os.getenv("ADMIN_EMAIL", "david@avansa.ai"),
             role="owner",
             platform_admin=True,
-            auth_provider_id=None,
+            auth_provider_id=os.getenv("ADMIN_AUTH_PROVIDER_ID"),
         ),
     )
 

@@ -58,7 +58,7 @@ async function getBookings(): Promise<{
   live: boolean;
 }> {
   try {
-    const bookings = await serverApi().listBookings(false);
+    const bookings = await (await serverApi()).listBookings(false);
     return { bookings, live: true };
   } catch {
     return { bookings: demoBookings, live: false };

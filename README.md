@@ -104,6 +104,7 @@ stop it with `brew services stop postgresql@18` if you need to free resources.
 
 | Integration | Setup guide |
 |-------------|-------------|
+| Supabase Auth (login) | [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md) |
 | Vapi (voice AI) | [docs/vapi-setup.md](docs/vapi-setup.md) |
 | Google Calendar | [docs/google-calendar-setup.md](docs/google-calendar-setup.md) |
 

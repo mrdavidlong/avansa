@@ -36,7 +36,7 @@ async function getLeads(): Promise<{
   live: boolean;
 }> {
   try {
-    const sapi = serverApi();
+    const sapi = await serverApi();
     const [leads, bookings] = await Promise.all([
       sapi.listLeads(),
       sapi.listBookings(false),
