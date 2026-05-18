@@ -969,7 +969,7 @@ async def seed(session: AsyncSession) -> None:
             name="Vision Plus",
             timezone="America/Los_Angeles",
             vertical="optometry",
-            business_phone="+14252289900",
+            business_phone="+14252796580",
             plan="pilot",
             settings_json={
                 **default_business_settings(),

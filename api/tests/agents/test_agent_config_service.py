@@ -81,6 +81,17 @@ async def test_render_system_prompt_contains_services(db: AsyncSession, seeded: 
 
 
 @pytest.mark.asyncio
+async def test_render_system_prompt_prioritizes_structured_service_data(
+    db: AsyncSession, seeded: Business
+) -> None:
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
+
+    assert "Source priority" in prompt
+    assert "authoritative for service names, service durations, and service price ranges" in prompt
+    assert "If search_knowledge conflicts" in prompt
+
+
+@pytest.mark.asyncio
 async def test_render_system_prompt_contains_owner_instructions(db: AsyncSession, seeded: Business) -> None:
     prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
     assert "loyalty program" in prompt
@@ -131,6 +142,18 @@ async def test_render_vapi_assistant_does_not_include_copyable_lead_id_example(
 
     assert "4448d3f4-ce8d-439d-aca3-4283f2f7b4c9" not in tools_json
     assert "do not invent or copy example IDs" in tools_json
+
+
+@pytest.mark.asyncio
+async def test_render_vapi_search_tool_does_not_override_structured_service_data(
+    db: AsyncSession, seeded: Business
+) -> None:
+    vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
+    tools_json = json.dumps(vapi_json["model"]["tools"])
+
+    assert "Use results as supplemental context" in tools_json
+    assert "service price ranges" in tools_json
+    assert "take precedence if there is any conflict" in tools_json
 
 
 @pytest.mark.asyncio

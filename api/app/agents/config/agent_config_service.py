@@ -307,7 +307,13 @@ class AgentConfigService:
                 "type": "function",
                 "function": {
                     "name": "search_knowledge",
-                    "description": "Search the knowledge base for any factual business question: service areas, cities served, past projects, case studies, pricing, policies, equipment types, warranties, or FAQs. Always call this when the customer asks about locations, service coverage, or specific business details — even if the system prompt has partial information. The knowledge base has the authoritative answer.",
+                    "description": (
+                        "Search the knowledge base for business-specific context: service areas, "
+                        "cities served, past projects, case studies, pricing details, policies, "
+                        "equipment types, warranties, or FAQs. Use results as supplemental context; "
+                        "structured service names, service durations, service price ranges, and "
+                        "regular business hours take precedence if there is any conflict."
+                    ),
                     "parameters": {
                         "type": "object",
                         "properties": {
