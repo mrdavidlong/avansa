@@ -10,7 +10,10 @@ Covers the four important paths in ``app.core.auth``:
    ``auth_provider_id`` is back-filled.
 4. JWT lacks custom claims and no matching user → 401.
 
-Also covers signature failures (bad secret, bad token) and the dev fallback.
+Also covers signature failures (wrong keypair, malformed claims) and the
+dev fallback. JWTs are signed with an in-memory ES256 keypair; the auth
+module's JWKS client is monkeypatched to return that keypair's public key
+so we don't hit the network.
 """
 
 from __future__ import annotations
@@ -21,34 +24,55 @@ from collections.abc import AsyncIterator
 import jwt
 import pytest
 import pytest_asyncio
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import auth as auth_module
 from app.core.config import settings
 from app.core.database import get_db
 from app.main import app
 from app.models import Business, Lead, User
-
-JWT_SECRET = "test-jwt-secret-for-pytest-only"
 
 BIZ_ID = uuid.UUID("22222222-2222-2222-2222-222222222222")
 SUPABASE_USER_ID = uuid.UUID("99999999-9999-4999-9999-999999999901")
 USER_EMAIL = "demo@mikeshvac.example.com"
 
 
-def make_jwt(claims: dict) -> str:
-    payload = {
-        "aud": "authenticated",
-        **claims,
-    }
-    return jwt.encode(payload, JWT_SECRET, algorithm="HS256")
+@pytest.fixture(scope="session")
+def signing_keypair() -> EllipticCurvePrivateKey:
+    """One ES256 (P-256) keypair shared by all tests in this module."""
+    return ec.generate_private_key(ec.SECP256R1())
+
+
+def make_jwt(claims: dict, private_key: EllipticCurvePrivateKey) -> str:
+    payload = {"aud": "authenticated", **claims}
+    return jwt.encode(payload, private_key, algorithm="ES256")
 
 
 @pytest.fixture(autouse=True)
-def configure_jwt_secret(monkeypatch):
-    """Force the auth module to use a known secret for these tests."""
-    monkeypatch.setattr(settings, "supabase_jwt_secret", JWT_SECRET)
+def stub_jwks(monkeypatch, signing_keypair):
+    """Bypass the live JWKS fetch — return our test public key for any JWT.
+
+    PyJWKClient normally fetches https://<project>/auth/v1/.well-known/jwks.json
+    and selects the key by `kid`. In tests we don't care about key rotation,
+    so any incoming token resolves to the same in-memory public key.
+    """
+    monkeypatch.setattr(settings, "supabase_url", "https://test.supabase.co")
+    monkeypatch.setattr(auth_module, "_jwks_client", None)
+
+    class _StubKey:
+        key = signing_keypair.public_key()
+
+    def _fake_get_signing_key_from_jwt(self, token):  # noqa: ARG001
+        return _StubKey()
+
+    monkeypatch.setattr(
+        "jwt.PyJWKClient.get_signing_key_from_jwt",
+        _fake_get_signing_key_from_jwt,
+    )
     yield
 
 
@@ -90,7 +114,7 @@ pytestmark = pytest.mark.asyncio
 
 
 async def test_jwt_with_full_claims_authenticates(
-    client: AsyncClient, seeded_business
+    client: AsyncClient, seeded_business, signing_keypair
 ) -> None:
     """JWT with business_id + role claims → request succeeds, no DB user row
     required."""
@@ -100,7 +124,8 @@ async def test_jwt_with_full_claims_authenticates(
             "email": USER_EMAIL,
             "business_id": str(BIZ_ID),
             "role": "owner",
-        }
+        },
+        signing_keypair,
     )
     resp = await client.get(
         "/api/v1/leads", headers={"Authorization": f"Bearer {token}"}
@@ -113,7 +138,7 @@ async def test_jwt_with_full_claims_authenticates(
 
 
 async def test_jwt_without_claims_resolves_by_auth_provider_id(
-    client: AsyncClient, db: AsyncSession, seeded_business
+    client: AsyncClient, db: AsyncSession, seeded_business, signing_keypair
 ) -> None:
     db.add(
         User(
@@ -125,7 +150,9 @@ async def test_jwt_without_claims_resolves_by_auth_provider_id(
     )
     await db.flush()
 
-    token = make_jwt({"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL})
+    token = make_jwt(
+        {"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL}, signing_keypair
+    )
     resp = await client.get(
         "/api/v1/leads", headers={"Authorization": f"Bearer {token}"}
     )
@@ -136,7 +163,7 @@ async def test_jwt_without_claims_resolves_by_auth_provider_id(
 
 
 async def test_jwt_without_claims_falls_back_to_email_and_backfills(
-    client: AsyncClient, db: AsyncSession, seeded_business
+    client: AsyncClient, db: AsyncSession, seeded_business, signing_keypair
 ) -> None:
     """First login: row was seeded with auth_provider_id=None. Auth resolves
     by email and persists the Supabase UUID for next time."""
@@ -149,7 +176,9 @@ async def test_jwt_without_claims_falls_back_to_email_and_backfills(
     db.add(user)
     await db.flush()
 
-    token = make_jwt({"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL})
+    token = make_jwt(
+        {"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL}, signing_keypair
+    )
     resp = await client.get(
         "/api/v1/leads", headers={"Authorization": f"Bearer {token}"}
     )
@@ -165,12 +194,13 @@ async def test_jwt_without_claims_falls_back_to_email_and_backfills(
 
 
 async def test_jwt_with_no_matching_user_is_unauthorized(
-    client: AsyncClient, seeded_business
+    client: AsyncClient, seeded_business, signing_keypair
 ) -> None:
     """JWT signature is valid, but no users row exists for this email/sub.
     Must 401 — never silently grant access."""
     token = make_jwt(
-        {"sub": str(SUPABASE_USER_ID), "email": "ghost@nowhere.example.com"}
+        {"sub": str(SUPABASE_USER_ID), "email": "ghost@nowhere.example.com"},
+        signing_keypair,
     )
     resp = await client.get(
         "/api/v1/leads", headers={"Authorization": f"Bearer {token}"}
@@ -182,10 +212,12 @@ async def test_jwt_with_no_matching_user_is_unauthorized(
 
 
 async def test_bad_signature_rejected(client: AsyncClient, seeded_business) -> None:
+    """Token signed with a different ES256 keypair must 401."""
+    rogue_key = ec.generate_private_key(ec.SECP256R1())
     token = jwt.encode(
         {"aud": "authenticated", "sub": str(SUPABASE_USER_ID), "email": USER_EMAIL},
-        "wrong-secret",
-        algorithm="HS256",
+        rogue_key,
+        algorithm="ES256",
     )
     resp = await client.get(
         "/api/v1/leads", headers={"Authorization": f"Bearer {token}"}
@@ -194,7 +226,7 @@ async def test_bad_signature_rejected(client: AsyncClient, seeded_business) -> N
 
 
 async def test_invalid_business_id_claim_rejected(
-    client: AsyncClient, seeded_business
+    client: AsyncClient, seeded_business, signing_keypair
 ) -> None:
     token = make_jwt(
         {
@@ -202,7 +234,8 @@ async def test_invalid_business_id_claim_rejected(
             "email": USER_EMAIL,
             "business_id": "not-a-uuid",
             "role": "owner",
-        }
+        },
+        signing_keypair,
     )
     resp = await client.get(
         "/api/v1/leads", headers={"Authorization": f"Bearer {token}"}

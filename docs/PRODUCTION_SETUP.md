@@ -28,10 +28,10 @@ From the Supabase dashboard:
 
 | Setting | Where to find it | Env var name |
 |---------|-----------------|--------------|
-| Project URL | Settings → API → **Project URL** | `SUPABASE_URL` |
-| Anon/public key | Settings → API → **anon public** | `SUPABASE_ANON_KEY` |
-| Service role key | Settings → API → **service_role** | `SUPABASE_SERVICE_ROLE_KEY` |
-| DB connection string | Settings → Database → **URI** (use the "Session mode" URI) | `DATABASE_URL` |
+| Project URL | Settings → API → **Project URL** | `SUPABASE_URL` (api) + `NEXT_PUBLIC_SUPABASE_URL` (web) |
+| Publishable key | Settings → API → API Keys → **publishable** (`sb_publishable_…`) | `NEXT_PUBLIC_SUPABASE_ANON_KEY` (web only — backend doesn't need it) |
+| Secret key | Settings → API → API Keys → **secret** (`sb_secret_…`) | `SUPABASE_SERVICE_ROLE_KEY` (api only — never expose to browser) |
+| DB connection string | Top of any project page → **Connect** → Direct tab → Session pooler | `DATABASE_URL` |
 
 > The `DATABASE_URL` looks like:  
 > `postgresql://postgres.[ref]:[password]@aws-0-us-west-2.pooler.supabase.com:5432/postgres`
@@ -107,7 +107,6 @@ In the **Variables** tab, add:
 ```
 DATABASE_URL=<supabase-uri>
 SUPABASE_URL=<from step 1b>
-SUPABASE_ANON_KEY=<from step 1b>
 SUPABASE_SERVICE_ROLE_KEY=<from step 1b>
 OPENAI_API_KEY=<your-key>
 ANTHROPIC_API_KEY=<your-key>

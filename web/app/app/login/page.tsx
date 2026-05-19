@@ -1,25 +1,16 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
 import { supabaseBrowser, isSupabaseConfigured } from "@/lib/supabase";
 
-// Pre-fill values for the "Try the demo" button. These are public — the demo
-// account is intentionally shareable with a16z partners clicking the URL.
-// Override via NEXT_PUBLIC_DEMO_EMAIL / NEXT_PUBLIC_DEMO_PASSWORD if needed.
-const DEMO_EMAIL =
-  process.env.NEXT_PUBLIC_DEMO_EMAIL || "mike@mikeshvac.example.com";
-const DEMO_PASSWORD =
-  process.env.NEXT_PUBLIC_DEMO_PASSWORD || "avansa-demo-2026";
-
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  async function signIn(emailValue: string, passwordValue: string) {
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
     setError(null);
     setSubmitting(true);
     try {
@@ -31,8 +22,8 @@ export default function LoginPage() {
       }
       const supabase = supabaseBrowser();
       const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: emailValue,
-        password: passwordValue,
+        email,
+        password,
       });
       if (signInError) {
         setError(signInError.message);
@@ -43,17 +34,6 @@ export default function LoginPage() {
     } finally {
       setSubmitting(false);
     }
-  }
-
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    await signIn(email, password);
-  }
-
-  async function handleDemo() {
-    setEmail(DEMO_EMAIL);
-    setPassword(DEMO_PASSWORD);
-    await signIn(DEMO_EMAIL, DEMO_PASSWORD);
   }
 
   return (
@@ -75,26 +55,6 @@ export default function LoginPage() {
           <p className="mb-6 text-sm text-slate-500">
             Access your dashboard
           </p>
-
-          <button
-            type="button"
-            onClick={handleDemo}
-            disabled={submitting}
-            className="mb-6 w-full rounded-md bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {submitting ? "Signing in…" : "Try the demo (Mike's HVAC)"}
-          </button>
-
-          <div className="relative mb-6">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-slate-200" />
-            </div>
-            <div className="relative flex justify-center text-xs">
-              <span className="bg-white px-2 text-slate-400 uppercase tracking-wide">
-                or sign in with email
-              </span>
-            </div>
-          </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
@@ -142,7 +102,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full rounded-md border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+              className="w-full rounded-md bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-60"
             >
               {submitting ? "Signing in…" : "Sign in"}
             </button>

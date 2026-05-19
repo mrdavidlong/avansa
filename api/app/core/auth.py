@@ -16,6 +16,7 @@ from uuid import UUID
 
 import jwt
 from fastapi import Depends, Header, HTTPException, status
+from jwt import PyJWKClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +25,30 @@ from app.core.database import get_db
 from app.models import Business, ToolLog, User
 
 ACTING_BUSINESS_HEADER = "X-Avansa-Acting-Business-Id"
+
+# Lazily-constructed JWKS client. Built once per process on first auth request
+# (PyJWKClient handles fetch + in-memory caching of signing keys internally).
+_jwks_client: PyJWKClient | None = None
+
+
+def _get_jwks_client() -> PyJWKClient:
+    """Return a process-singleton JWKS client for the configured Supabase project.
+
+    Supabase publishes asymmetric signing keys at
+    ``<SUPABASE_URL>/auth/v1/.well-known/jwks.json``. We verify ES256-signed
+    user JWTs against the public key in that document; the private key never
+    leaves Supabase, so even a leaked backend secret can't forge tokens.
+    """
+    global _jwks_client
+    if _jwks_client is None:
+        if not settings.supabase_url:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Auth not configured (SUPABASE_URL missing)",
+            )
+        url = settings.supabase_url.rstrip("/")
+        _jwks_client = PyJWKClient(f"{url}/auth/v1/.well-known/jwks.json")
+    return _jwks_client
 
 
 @dataclass
@@ -53,7 +78,7 @@ class AuthUser:
 # Matches the seed.py "Mike's HVAC" business owner.
 _DEV_USER_ID = UUID("11111111-1111-1111-1111-111111111111")
 _DEV_BUSINESS_ID = UUID("22222222-2222-2222-2222-222222222222")
-_DEV_USER_EMAIL = "mike@mikeshvac.example.com"
+_DEV_USER_EMAIL = "avansa.biz1@gmail.com"
 
 # Hard-coded dev platform admin — opt in via X-Avansa-Dev-Admin: 1 in dev mode.
 # Lets David exercise the switcher locally without standing up Supabase.
@@ -82,28 +107,34 @@ def _dev_user(as_admin: bool) -> AuthUser:
 def _decode_supabase_jwt(token: str) -> dict:
     """Verify the JWT signature and return the decoded payload.
 
-    Supabase JWTs are HS256-signed with the project's JWT secret. The payload
-    always includes ``sub`` (Supabase user id) and ``email``. Custom claims
+    Supabase user JWTs are ES256-signed; the public key is fetched once from
+    the project's JWKS endpoint and cached in-process. The payload always
+    includes ``sub`` (Supabase user id) and ``email``. Custom claims
     (``business_id``, ``role``, ``platform_admin``) are optional — if absent,
     the caller falls back to a DB lookup keyed by ``sub`` (see
     ``_resolve_business_membership``).
     """
-    if not settings.supabase_jwt_secret:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Auth not configured (SUPABASE_JWT_SECRET missing)",
-        )
+    client = _get_jwks_client()
     try:
+        signing_key = client.get_signing_key_from_jwt(token)
         return jwt.decode(
             token,
-            settings.supabase_jwt_secret,
-            algorithms=["HS256"],
+            signing_key.key,
+            algorithms=["ES256"],
             audience="authenticated",
         )
     except jwt.InvalidTokenError as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Invalid auth token: {e}",
+        ) from e
+    except jwt.PyJWKClientError as e:
+        # JWKS endpoint unreachable or returned no matching key. 503 rather
+        # than 500 — the caller's request was well-formed; our upstream is
+        # the problem.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"JWKS fetch failed: {e}",
         ) from e
 
 

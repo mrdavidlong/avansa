@@ -7,10 +7,13 @@ The destination state, when this guide is done:
 
 - Two Supabase projects exist: `avansa-dev` and `avansa-prod`.
 - Local dev is wired to `avansa-dev`. Visiting `http://localhost:3000`
-  redirects to `/login`; clicking **Try the demo (Mike's HVAC)** signs you
-  in as the seeded owner and lands you on the dashboard.
+  redirects to `/login`. Signing in with `avansa.biz1@gmail.com` lands you
+  in Mike's HVAC; `avansa.biz2@gmail.com` lands you in Vision Plus.
 - The seeded `users` table rows are linked to real Supabase auth users via
   `auth_provider_id`.
+- Real Gmail addresses are used for the demo owners
+  (`avansa.biz1@gmail.com`, `avansa.biz2@gmail.com`) so any future email
+  notification can actually be delivered to a real inbox during demos.
 - Backend tests (`make test`) and the auth-flow click-through both pass.
 
 Estimated time: **30–45 minutes**.
@@ -25,6 +28,82 @@ Estimated time: **30–45 minutes**.
   to Supabase's DB directly, but it's slower for inner-loop dev).
 - The repo cloned at `/Users/davidlong/code/avansa`.
 - `api/.env` exists (copy from `.env.example` if not).
+
+---
+
+## How Avansa uses Supabase (mental model)
+
+Supabase provides **two independent services** and Avansa uses them
+independently — this is the most important thing to understand before
+walking through the steps.
+
+### 1. Authentication (the JWT)
+
+Sign-in happens entirely between the browser and Supabase. Supabase issues
+a signed JWT; the backend just *verifies* it. Verification is a pure
+crypto operation against Supabase's **public key** — no shared secret, no
+network call to Supabase per request (the public key is fetched once and
+cached in-process).
+
+```
+Browser                  Avansa API              Supabase Auth
+   │                         │                       │
+   │── POST /auth/v1/token ───────────────────────►  │
+   │                         │                       │
+   │◄── JWT (signed ES256) ────────────────────────  │
+   │                         │                       │
+   │── GET /leads + Bearer ►│                       │
+   │                         │── GET /.well-known/jwks.json ─►  (once per process,
+   │                         │◄── public key ─────── │            then cached)
+   │                         │                       │
+   │                         │ verify signature ← pure crypto, no I/O
+   │                         │ resolve business_id ← local DB lookup
+   │                         │ SELECT * FROM leads WHERE business_id = ?
+   │◄── 200 OK leads[] ─────│
+```
+
+### 2. Database (Postgres)
+
+A regular Postgres database. **Avansa does not require Supabase's database
+for local dev.** You run Postgres on your Mac for inner-loop speed; the
+schema is managed by Alembic (same migrations work on either DB). You
+only need Supabase Postgres when you deploy to prod.
+
+### Why the two are decoupled
+
+The JWT is verified by signature alone — the backend doesn't need to ask
+Supabase "is this user real?" because the signature math already proves
+it. That means: **you can use Supabase for auth while keeping data in
+local Postgres**, which is the dev setup. The only DB hit during auth is
+the local `users` table lookup to resolve `business_id` from
+`auth_provider_id`.
+
+### Local vs prod — what changes
+
+|                              | Local dev                              | Production (deployed API)             |
+|------------------------------|----------------------------------------|---------------------------------------|
+| `DATABASE_URL`               | Local Postgres (`localhost:5432`)      | Supabase prod Postgres (Session pooler) |
+| Supabase project             | `avansa-dev`                           | `avansa-prod` (separate project)      |
+| `SUPABASE_URL`               | `https://<dev-ref>.supabase.co`        | `https://<prod-ref>.supabase.co`      |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` (web) | dev publishable key            | prod publishable key                  |
+| `SUPABASE_SERVICE_ROLE_KEY` (api) | dev secret key                     | prod secret key                       |
+| Demo users                   | Created in `avansa-dev`                | Created in `avansa-prod` (different UUIDs) |
+| `users.auth_provider_id`     | Dev Supabase UUIDs                     | Prod Supabase UUIDs                   |
+| Hosting                      | `make dev` + `pnpm dev`                | Railway/Fly/Render + Vercel           |
+| Env vars set in              | `.env` files                           | Host's dashboard (never files)        |
+
+**Two separate Supabase projects** so test users, schema experiments, and
+password-reset emails never leak from dev into prod. Same reason you
+wouldn't share a production database with dev.
+
+### What the keys do
+
+| Key | Format | Who uses it | Lives where |
+|---|---|---|---|
+| **Publishable key** | `sb_publishable_…` | Browser (via `supabase-js`) to call Supabase Auth | `NEXT_PUBLIC_SUPABASE_ANON_KEY` — shipped to client, safe |
+| **Secret key** | `sb_secret_…` | Backend, to invite/create users via Supabase Admin API | `SUPABASE_SERVICE_ROLE_KEY` — **server-only**, never in browser |
+| **JWT signing key** | ES256 keypair, lives in Supabase | Supabase signs tokens (private); backend verifies (public) | Public half fetched from JWKS; private half never leaves Supabase |
+| **DB password** | random | Postgres connection string | `DATABASE_URL` only (prod), like any DB password |
 
 ---
 
@@ -60,40 +139,84 @@ In the Supabase dashboard for `avansa-dev`:
 
 | Field | Use as env var |
 |---|---|
-| **Project URL** (e.g. `https://abc123.supabase.co`) | `SUPABASE_URL` + `NEXT_PUBLIC_SUPABASE_URL` |
-| **Project API keys → anon public** (long `eyJ…` string) | `SUPABASE_ANON_KEY` + `NEXT_PUBLIC_SUPABASE_ANON_KEY` |
-| **JWT Settings → JWT Secret** (click **Reveal**, short hex string) | `SUPABASE_JWT_SECRET` |
+| **Project URL** (e.g. `https://abc123.supabase.co`) | `SUPABASE_URL` (api/.env) + `NEXT_PUBLIC_SUPABASE_URL` (web/app/.env.local) |
+| **API Keys → publishable** (`sb_publishable_…`) | `NEXT_PUBLIC_SUPABASE_ANON_KEY` (web/app/.env.local only — backend doesn't need it) |
+| **API Keys → secret** (`sb_secret_…`, click **Reveal**) | `SUPABASE_SERVICE_ROLE_KEY` (api/.env only — **never** ship to browser) |
 
-### From Settings → Database
+> **No JWT secret env var.** Avansa verifies user JWTs against Supabase's
+> asymmetric **JWT Signing Keys** (ES256). The backend fetches the public
+> key from `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` automatically and
+> caches it in-process — no shared secret needed. Confirm your project is
+> on signing keys at **Authentication → JWT Signing Keys**; the active key
+> should be ECDSA P-256 (ES256). New projects get this by default. If you
+> see only a "Legacy JWT Secret", click **Rotate to new signing key**
+> first.
 
-Click **Connection string** → **URI** tab → choose **Session pooler** (port
-5432). Copy the string. It looks like:
+> **The secret API key is required** for the admin "Create business + invite
+> owner" flow and the owner "Invite team member" flow — those endpoints
+> use the Supabase admin REST API (`/auth/v1/admin/invite`) to send magic
+> links. Without it, invites work in stub mode (user row created locally,
+> no email sent, returns `via_stub: true`). Useful for local dev; required
+> for prod.
+> **Treat the secret key like a database password. Never expose to
+> the browser.** Only `api/.env`, never `web/app/.env.local`. The legacy
+> `service_role` `eyJ…` key still works too — the admin REST endpoints
+> accept either format during the migration period — but new projects
+> should use `sb_secret_…` for consistency.
 
-```
-postgresql://postgres.<project-ref>:[YOUR-PASSWORD]@aws-0-us-west-2.pooler.supabase.com:5432/postgres
-```
+### Database connection string (skip for local dev — see callout below)
 
-Replace `[YOUR-PASSWORD]` with the password from Step 1.
+> **You only need this for production**, not local dev. Per the mental
+> model section above, local dev keeps `DATABASE_URL` pointed at your
+> Mac's Postgres for inner-loop speed. Skip ahead to Step 3, fill in the
+> Supabase URL + keys you already have, and come back here only when you
+> reach Step 7 (prod deploy).
 
-For the Avansa backend, swap the scheme from `postgresql://` to
-`postgresql+asyncpg://`:
+When you're ready: click the **Connect** button at the top of any project
+page. (Supabase replaced the old **Settings → Database → Connection
+string** page with this top-level panel.)
 
-```
-postgresql+asyncpg://postgres.<project-ref>:<password>@aws-0-us-west-2.pooler.supabase.com:5432/postgres
-```
+In the "Connect to your project" panel:
 
-This goes into `DATABASE_URL`.
+1. Tab: **Direct**.
+2. **Connection Method**: select **Session pooler**. (The default **Direct
+   connection** uses IPv6 and many cloud hosts and home ISPs don't have
+   IPv6; **Session pooler** is the IPv4-friendly equivalent that Alembic
+   and async SQLAlchemy work with.)
+3. **Type**: `URI`.
+4. Copy the string. It looks like:
+
+   ```
+   postgresql://postgres.<project-ref>:[YOUR-PASSWORD]@aws-0-us-west-2.pooler.supabase.com:5432/postgres
+   ```
+
+5. Replace `[YOUR-PASSWORD]` with the password from Step 1.
+6. Swap the scheme `postgresql://` → `postgresql+asyncpg://` (Avansa uses
+   async SQLAlchemy):
+
+   ```
+   postgresql+asyncpg://postgres.<project-ref>:<password>@aws-0-us-west-2.pooler.supabase.com:5432/postgres
+   ```
+
+That string is what goes into `DATABASE_URL` in your *prod* env (Railway,
+Fly, etc. — set there as a real env var, not in a file).
 
 > **Why Session pooler, not Transaction pooler?** Alembic migrations and
 > long-lived async connections need session-level state. Transaction pooler
 > drops prepared statements between transactions and breaks SQLAlchemy.
 
+> **Why not Direct connection?** It uses IPv6, which many residential and
+> cloud-host networks don't have. The Session pooler is IPv4-friendly and
+> behaves the same way at the SQL layer for our use case.
+
 ---
 
 ## Step 3 — Fill local env files
 
-You should **not** point local dev at the prod DB. For now, use Supabase for
-**auth only** (JWT signing) and keep your existing local Postgres for data.
+You should **not** point local dev at any Supabase DB (dev or prod). Use
+Supabase for **auth only** (JWT signing) and keep your existing local
+Postgres for data. See the mental-model section for why this works — the
+two services are independent.
 
 ### `api/.env`
 
@@ -108,71 +231,76 @@ DATABASE_URL=postgresql+asyncpg://<your-mac-username>@localhost:5432/avansa
 
 # From Step 2 — Supabase API:
 SUPABASE_URL=https://<project-ref>.supabase.co
-SUPABASE_ANON_KEY=<long-eyJ-string>
-SUPABASE_JWT_SECRET=<hex-string>
+SUPABASE_SERVICE_ROLE_KEY=sb_secret_<...>
 
 # Filled in Step 4 below — leave blank for now:
-DEMO_OWNER_AUTH_PROVIDER_ID=
-ADMIN_AUTH_PROVIDER_ID=
+DEMO_OWNER_AUTH_PROVIDER_ID=         # avansa.biz1@gmail.com (Mike's HVAC)
+DEMO_OWNER2_AUTH_PROVIDER_ID=        # avansa.biz2@gmail.com (Vision Plus)
+ADMIN_AUTH_PROVIDER_ID=              # david@avansa.ai (platform admin)
 ```
+
+> **No `SUPABASE_ANON_KEY` on the backend.** The publishable key is a
+> frontend-only concern — it goes in `web/app/.env.local` as
+> `NEXT_PUBLIC_SUPABASE_ANON_KEY` (next section). Likewise, if you had a
+> `SUPABASE_JWT_SECRET` line, **delete it** — JWKS verification replaced
+> it.
 
 Leave the rest of `.env` as-is.
 
 ### `web/app/.env.local`
 
-Create this file (Next.js reads it automatically; it is git-ignored). Note
-the `NEXT_PUBLIC_` prefix — the values are exposed to the browser at build
-time.
+Copy `web/app/.env.example` to `web/app/.env.local` and fill in the
+Supabase values. Next.js reads `.env.local` automatically; it is
+git-ignored (see project-root `.gitignore`). The `NEXT_PUBLIC_` prefix
+makes values available in the browser at build time.
 
 ```env
 NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
 NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=<long-eyJ-string>
-
-# Optional: override the "Try the demo" button defaults.
-# Only set these if you used different credentials in Step 4.
-# NEXT_PUBLIC_DEMO_EMAIL=mike@mikeshvac.example.com
-# NEXT_PUBLIC_DEMO_PASSWORD=avansa-demo-2026
+NEXT_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_<...>
 ```
+
+> **Why `.env.local` instead of `.env`?** Next.js loads env files in this
+> order, each overriding the last: `.env` → `.env.development` →
+> `.env.local` → `.env.development.local`. `.env.local` is gitignored by
+> default so per-developer Supabase keys never get committed. The backend
+> uses `.env` (not `.env.local`) because pydantic-settings doesn't
+> implement Next.js's layered model — different ecosystem convention.
 
 ---
 
 ## Step 4 — Create Supabase auth users
 
-The seed inserts two `users` rows that need matching Supabase auth identities
-to log in via the new `/login` page.
+The seed inserts three `users` rows that need matching Supabase auth
+identities so you can sign in. **Auto Confirm User: ON** for every one of
+these — skip email verification.
 
-### A. The demo owner (used by the "Try the demo" button)
+For each user below:
 
 1. Supabase dashboard → **Authentication** → **Users** → **Add user** →
    **Create new user**.
-2. Email: `mike@mikeshvac.example.com`
-3. Password: `avansa-demo-2026`
-4. **Auto Confirm User**: **ON** (skip email verification).
-5. Click **Create user**.
-6. The new user appears in the list. Click it; its **User UID** is shown at
-   the top of the detail panel — a UUID like
-   `a1b2c3d4-e5f6-7890-abcd-ef1234567890`. Copy it.
-7. Paste it into `api/.env`:
+2. Fill in email + password from the table.
+3. **Auto Confirm User**: **ON**.
+4. Click **Create user**.
+5. Click the new row; copy the **User UID** (UUID at the top of the
+   detail panel, like `a1b2c3d4-e5f6-7890-abcd-ef1234567890`).
+6. Paste it into the matching env var in `api/.env`.
 
-   ```env
-   DEMO_OWNER_AUTH_PROVIDER_ID=a1b2c3d4-e5f6-7890-abcd-ef1234567890
-   ```
-
-### B. The platform admin (you)
-
-1. Same flow → email `david@avansa.ai`, your own strong password,
-   **Auto Confirm User: ON**.
-2. Copy the User UID.
-3. Paste into `api/.env`:
-
-   ```env
-   ADMIN_AUTH_PROVIDER_ID=<that-UUID>
-   ```
+| # | Email | Password | env var in `api/.env` | Lands you in |
+|---|---|---|---|---|
+| A | `avansa.biz1@gmail.com` | `avansa-demo-2026` | `DEMO_OWNER_AUTH_PROVIDER_ID` | Mike's HVAC |
+| B | `avansa.biz2@gmail.com` | `avansa-demo-2026` | `DEMO_OWNER2_AUTH_PROVIDER_ID` | Vision Plus |
+| C | `david@avansa.ai` | your strong password | `ADMIN_AUTH_PROVIDER_ID` | Platform admin (any tenant via switcher) |
 
 > The admin user has `platform_admin=True` in the seed, so logging in as
 > them unlocks `/admin/businesses` and the **X-Avansa-Acting-Business-Id**
 > impersonation header.
+
+> **Why real Gmail addresses for the demo owners?** Avansa will eventually
+> send email notifications (missed-call summaries, invites, daily digests).
+> A `*.example.com` address can't receive mail, so the demo would silently
+> drop those notifications. Two Gmail aliases (or a `+1` / `+2` variant of
+> a single inbox) lets us actually verify delivery during demos.
 
 ---
 
@@ -220,20 +348,23 @@ In a browser:
 
 1. Visit `http://localhost:3000` → should **redirect to `/login`**. The
    navy-blue login screen appears.
-2. Click **Try the demo (Mike's HVAC)** → after ~1 second you land on
-   `/overview`. The KPI cards populate (70+ leads, 33 bookings, recovered
-   revenue, etc.).
+2. Type `avansa.biz1@gmail.com` / `avansa-demo-2026` → click **Sign in**
+   → land on `/overview`. The Mike's HVAC KPI cards populate (70+ leads,
+   33 bookings, recovered revenue, etc.).
 3. Open DevTools → **Network** tab → click any nav item. The request to
    `localhost:8000/api/v1/...` should carry an `Authorization: Bearer ey…`
    header. (Not `X-Avansa-Dev-Admin: 1` anymore.)
 4. Click the **Sign out** button at the bottom of the left sidebar →
    returns to `/login`.
-5. With the session cleared, manually visit `http://localhost:3000/overview`
-   → should **redirect back to `/login`**.
-6. On the login form, type a wrong password and click **Sign in** → an
+5. Sign in as `avansa.biz2@gmail.com` / `avansa-demo-2026` → land on
+   `/overview` with **Vision Plus** data instead. Confirms tenant
+   isolation: same UI, different business's data.
+6. Sign out. With the session cleared, manually visit
+   `http://localhost:3000/overview` → should **redirect back to `/login`**.
+7. On the login form, type a wrong password and click **Sign in** → an
    error message appears in red; you stay on `/login`.
 
-If all six pass, the auth flow is working.
+If all seven pass, the auth flow is working.
 
 ### Also run the automated suite
 
@@ -262,19 +393,20 @@ Once dev works end-to-end, create the prod project:
    DATABASE_URL="postgresql+asyncpg://postgres.<prod-ref>:<pw>@...:5432/postgres" make migrate
    ```
 
-4. (Optional) Seed prod with Mike's HVAC for the a16z review URL. Same
-   command, with prod `DATABASE_URL` and `OPENAI_API_KEY` (knowledge base
-   embeddings take ~60s):
+4. (Optional) Seed prod for the a16z review URL. Same command, with prod
+   `DATABASE_URL` and `OPENAI_API_KEY` (knowledge base embeddings take
+   ~60s):
 
    ```bash
    DATABASE_URL="..." OPENAI_API_KEY="..." \
-     DEMO_OWNER_AUTH_PROVIDER_ID="<prod-supabase-uid>" \
-     ADMIN_AUTH_PROVIDER_ID="<prod-supabase-uid>" \
+     DEMO_OWNER_AUTH_PROVIDER_ID="<prod-supabase-uid-for-biz1>" \
+     DEMO_OWNER2_AUTH_PROVIDER_ID="<prod-supabase-uid-for-biz2>" \
+     ADMIN_AUTH_PROVIDER_ID="<prod-supabase-uid-for-david>" \
      make seed
    ```
 
-5. Create the prod Supabase auth users (Step 4) **in the prod project**.
-   UUIDs are different from dev — that's expected.
+5. Create the prod Supabase auth users (Step 4 — all three) **in the prod
+   project**. UUIDs are different from dev — that's expected.
 6. Configure Railway (API) and Vercel (frontend) env vars with the prod
    credentials. See `docs/PRODUCTION_SETUP.md` for the full deployment
    runbook.
@@ -285,13 +417,15 @@ Once dev works end-to-end, create the prod project:
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `/login` shows red error "Supabase is not configured" when you click **Try the demo** | `NEXT_PUBLIC_SUPABASE_URL` / `_ANON_KEY` missing from `web/app/.env.local`, OR Next.js dev server didn't reload after you added them | Stop `pnpm dev`, save `.env.local`, restart `pnpm dev`. The `NEXT_PUBLIC_*` vars are baked at build time / dev-server start. |
-| `/login` accepts credentials, but API requests return 401 | `SUPABASE_JWT_SECRET` in `api/.env` doesn't match the Supabase project | Re-copy from **Settings → API → JWT Settings → JWT Secret** (click **Reveal**). Restart `make dev`. |
+| `/login` shows red error "Supabase is not configured" when you click **Sign in** | `NEXT_PUBLIC_SUPABASE_URL` / `_ANON_KEY` missing from `web/app/.env.local`, OR Next.js dev server didn't reload after you added them | Stop `pnpm dev`, save `.env.local`, restart `pnpm dev`. The `NEXT_PUBLIC_*` vars are baked at build time / dev-server start. |
+| `/login` accepts credentials, but API requests return 401 | Backend can't verify the token's signature — usually `SUPABASE_URL` mismatch (points at a different project than the frontend) | Confirm `SUPABASE_URL` in `api/.env` matches `NEXT_PUBLIC_SUPABASE_URL` in `web/app/.env.local`. Restart `make dev` (JWKS client is built once per process). |
+| API requests return 503 "JWKS fetch failed" | Backend can't reach `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` (network blocked, project paused, or URL typo) | `curl https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json` — should return JSON with a `keys` array. If it 404s, your `SUPABASE_URL` is wrong. |
+| API requests return 401 "Invalid auth token: The algorithm 'ES256' is not in the algorithms whitelist" or similar | Your Supabase project is still on the legacy HS256 JWT Secret (not migrated to Signing Keys yet) | **Authentication → JWT Signing Keys → Rotate to new signing key**. Old sessions stay valid until they refresh. |
 | API returns 401 with "Authenticated user has no business membership" | The Supabase user's UUID isn't in the local `users.auth_provider_id` column | Either: (a) re-run Step 5 (`make seed`) after setting `DEMO_OWNER_AUTH_PROVIDER_ID` in `api/.env`, or (b) sign in once — the email-fallback path back-fills the UUID automatically on first request. |
 | Middleware redirect loop (`/login` → `/login` → …) | Browser cached an expired Supabase session cookie | DevTools → **Application** → **Cookies** → delete all `sb-*` cookies for `localhost:3000`. Refresh. |
-| `Try the demo` button hangs on "Signing in…" | Wrong demo password — set `NEXT_PUBLIC_DEMO_PASSWORD` in `web/app/.env.local` to the password you set in Step 4 | Or fall back: reset the Supabase user's password to `avansa-demo-2026` via **Authentication → Users → ⋯ → Send password recovery** then set it from the email link. |
+| Sign in returns `{"code":"invalid_credentials", ...}` | The Supabase user for that email doesn't exist, or password doesn't match what you set in Step 4 | Confirm via **Authentication → Users** the email exists and is **Confirmed**. To reset password: **⋯ → Send password recovery** and follow the email link. |
 | `make seed` complains `column "auth_provider_id" of relation "users" does not exist` | DB hasn't been migrated to the latest schema | `make migrate`, then `make seed`. |
-| Backend log shows `InvalidTokenError: Signature verification failed` | Frontend `NEXT_PUBLIC_SUPABASE_URL` points at a different Supabase project than the one whose JWT Secret is in `api/.env` | They must match — both should point at `avansa-dev`. Common mistake: mixed up dev and prod credentials. |
+| Backend log shows `InvalidTokenError: Signature verification failed` | Frontend `NEXT_PUBLIC_SUPABASE_URL` points at a different Supabase project than the backend's `SUPABASE_URL` (so JWKS public key doesn't match the signing key) | They must match — both should point at `avansa-dev`. Common mistake: mixed up dev and prod credentials. |
 
 ---
 

@@ -14,23 +14,32 @@ function setCookie(name: string, value: string) {
 }
 
 export function BusinessSwitcher() {
+  // null = unknown (still loading), false = not admin (render nothing),
+  // true = admin (render the switcher).
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [current, setCurrent] = useState<string>("");
 
   useEffect(() => {
     setCurrent(getCookie("avansa_acting_biz"));
-    api.listAdminBusinesses().then(setBusinesses).catch(() => {});
+    api
+      .getMe()
+      .then((me) => {
+        setIsAdmin(me.platform_admin);
+        if (me.platform_admin) {
+          return api.listAdminBusinesses().then(setBusinesses);
+        }
+      })
+      .catch(() => setIsAdmin(false));
   }, []);
 
-  function handleSwitch(bizId: string) {
-    setCookie("avansa_acting_biz", bizId);
-    window.location.reload();
-  }
+  // Non-admins: this UI doesn't belong to them. Render nothing — the sidebar
+  // footer collapses to just the Sign out button.
+  if (isAdmin === false) return null;
 
-  if (businesses.length === 0) {
-    return (
-      <div className="text-xs font-medium text-slate-200">Loading…</div>
-    );
+  // Admin path still resolving, or business list still loading.
+  if (isAdmin === null || businesses.length === 0) {
+    return <div className="text-xs font-medium text-slate-200">Loading…</div>;
   }
 
   const activeName =
@@ -38,6 +47,11 @@ export function BusinessSwitcher() {
 
   if (businesses.length === 1) {
     return <div className="text-xs font-medium text-slate-200">{activeName}</div>;
+  }
+
+  function handleSwitch(bizId: string) {
+    setCookie("avansa_acting_biz", bizId);
+    window.location.reload();
   }
 
   return (

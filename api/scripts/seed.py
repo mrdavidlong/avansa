@@ -21,10 +21,18 @@ from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
+from dotenv import load_dotenv
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import AsyncSessionLocal
+# Push api/.env values into os.environ so the os.getenv() calls below see
+# DEMO_OWNER_EMAIL / DEMO_OWNER_AUTH_PROVIDER_ID / DEMO_OWNER2_* / ADMIN_*.
+# pydantic-settings loads .env into the Settings instance but never back into
+# os.environ, so without this the seed silently falls back to hardcoded
+# defaults regardless of what's in .env.
+load_dotenv()
+
+from app.core.database import AsyncSessionLocal  # noqa: E402
 from app.models import (
     Agent,
     Booking,
@@ -94,6 +102,7 @@ SMITH_SERVICE_CONTRACT_REVIEW_ID = UUID("44444444-4444-4444-4444-444444444444")
 
 # Vision Plus Optometry (Renton, WA) — business ID must match optometry_demo.html widget
 VISION_PLUS_ID           = UUID("22222222-2222-2222-2222-222222222224")
+VP_OWNER_ID              = UUID("11111111-1111-1111-1111-111111111114")
 VP_PROVIDER_WONG_ID      = UUID("33333333-3333-3333-3333-333333333336")
 VP_PROVIDER_AMY_ID       = UUID("33333333-3333-3333-3333-333333333337")
 VP_SERVICE_EXAM_ID       = UUID("44444444-4444-4444-4444-444444444421")
@@ -122,6 +131,43 @@ async def upsert(session: AsyncSession, model, pk_value, defaults: dict):
         session.add(obj)
         await session.flush()
     return obj
+
+
+async def upsert_demo_user(
+    session: AsyncSession,
+    *,
+    pk: UUID,
+    business_id: UUID,
+    email: str,
+    auth_provider_id: str | None,
+    role: str = "owner",
+    platform_admin: bool = False,
+) -> User:
+    """Upsert a seeded demo user *and* converge their fields on re-run.
+
+    Plain ``upsert`` is get-or-create — it never updates an existing row, so
+    changing ``DEMO_OWNER_EMAIL`` / ``DEMO_OWNER_AUTH_PROVIDER_ID`` in
+    ``api/.env`` would be silently ignored after the first seed run. The demo
+    identities are special: they need to track current env values so the
+    "click the link to a Supabase auth user" workflow actually converges.
+    """
+    user = await upsert(
+        session,
+        User,
+        pk,
+        dict(
+            business_id=business_id,
+            email=email,
+            role=role,
+            platform_admin=platform_admin,
+            auth_provider_id=auth_provider_id,
+        ),
+    )
+    user.email = email
+    user.role = role
+    user.platform_admin = platform_admin
+    user.auth_provider_id = auth_provider_id
+    return user
 
 
 async def try_upsert(session: AsyncSession, model, pk_value, defaults: dict):
@@ -207,16 +253,12 @@ async def seed(session: AsyncSession) -> None:
     # auth_provider_id links this row to a Supabase user (UUID from the
     # Supabase auth.users table). Set DEMO_OWNER_AUTH_PROVIDER_ID in .env to
     # wire up the "Try the demo" login button.
-    await upsert(
+    await upsert_demo_user(
         session,
-        User,
-        OWNER_ID,
-        dict(
-            business_id=BUSINESS_ID,
-            email=os.getenv("DEMO_OWNER_EMAIL", "mike@mikeshvac.example.com"),
-            role="owner",
-            auth_provider_id=os.getenv("DEMO_OWNER_AUTH_PROVIDER_ID"),
-        ),
+        pk=OWNER_ID,
+        business_id=BUSINESS_ID,
+        email=os.getenv("DEMO_OWNER_EMAIL", "avansa.biz1@gmail.com"),
+        auth_provider_id=os.getenv("DEMO_OWNER_AUTH_PROVIDER_ID"),
     )
 
     # ── Glow Med Spa ──────────────────────────────────────────────────────
@@ -282,17 +324,13 @@ async def seed(session: AsyncSession) -> None:
     # ── Platform admin (David / Avansa staff) ──────────────────────────────
     # Attached to Mike's HVAC so login resolves to a valid business; the
     # platform_admin flag lets him impersonate any tenant via the header.
-    await upsert(
+    await upsert_demo_user(
         session,
-        User,
-        ADMIN_USER_ID,
-        dict(
-            business_id=BUSINESS_ID,
-            email=os.getenv("ADMIN_EMAIL", "david@avansa.ai"),
-            role="owner",
-            platform_admin=True,
-            auth_provider_id=os.getenv("ADMIN_AUTH_PROVIDER_ID"),
-        ),
+        pk=ADMIN_USER_ID,
+        business_id=BUSINESS_ID,
+        email=os.getenv("ADMIN_EMAIL", "david@avansa.ai"),
+        auth_provider_id=os.getenv("ADMIN_AUTH_PROVIDER_ID"),
+        platform_admin=True,
     )
 
     # ── Providers (technicians) ────────────────────────────────────────────
@@ -988,6 +1026,16 @@ async def seed(session: AsyncSession) -> None:
         ),
     )
 
+    # Owner — login as avansa.biz2@gmail.com to land in this tenant.
+    # Linked to a real Supabase auth user via DEMO_OWNER2_AUTH_PROVIDER_ID.
+    await upsert_demo_user(
+        session,
+        pk=VP_OWNER_ID,
+        business_id=VISION_PLUS_ID,
+        email=os.getenv("DEMO_OWNER2_EMAIL", "avansa.biz2@gmail.com"),
+        auth_provider_id=os.getenv("DEMO_OWNER2_AUTH_PROVIDER_ID"),
+    )
+
     # Providers (Dr. Wong and Dr. Amy)
     await upsert(
         session,
@@ -1248,6 +1296,7 @@ async def seed(session: AsyncSession) -> None:
     print(f"   admin_user_id:      {ADMIN_USER_ID} (david@avansa.ai)")
     print(f"✓ seeded Vision Plus Optometry")
     print(f"   business_id:        {VISION_PLUS_ID}")
+    print(f"   owner_id:           {VP_OWNER_ID}")
     print(f"   widget data-business-id matches: {VISION_PLUS_ID}")
 
 

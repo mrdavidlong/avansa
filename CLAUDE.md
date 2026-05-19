@@ -101,7 +101,7 @@ When `ENV=dev` (default) and there's no `Authorization` header, the API
 returns a hardcoded user matching the seed business:
 
 - `user.id = 11111111-1111-1111-1111-111111111111`
-- `user.email = mike@mikeshvac.example.com`
+- `user.email = avansa.biz1@gmail.com`
 - `user.business_id = 22222222-2222-2222-2222-222222222222`
 - `user.role = owner`
 

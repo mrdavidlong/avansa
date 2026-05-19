@@ -52,10 +52,13 @@ class Settings(BaseSettings):
         """
         return str(self.database_url).replace("+asyncpg", "")
 
-    # ── Auth (stub; wire Supabase JWT later) ─────────────
+    # ── Auth ─────────────────────────────────────────────
+    # Supabase JWTs are verified via JWKS (ES256). The signing keys are
+    # fetched from <supabase_url>/auth/v1/.well-known/jwks.json, so no
+    # shared secret is required server-side. The publishable key
+    # (SUPABASE_ANON_KEY) is a frontend concern only — set it in
+    # web/app/.env.local as NEXT_PUBLIC_SUPABASE_ANON_KEY.
     supabase_url: str | None = None
-    supabase_anon_key: str | None = None
-    supabase_jwt_secret: str | None = None  # used to verify tokens server-side
 
     # ── LLM ──────────────────────────────────────────────
     llm_provider: Literal["openai", "anthropic"] = "openai"
@@ -69,6 +72,20 @@ class Settings(BaseSettings):
     vapi_webhook_secret: str | None = None
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = None
+    twilio_from_number: str | None = None  # E.164, e.g. +14255550100
+
+    # ── Supabase admin (server-only) ─────────────────────
+    # Server-side secret API key (sb_secret_...) from Supabase project
+    # Settings → API → API Keys. NEVER expose to the browser. Used only
+    # by api/app/services/supabase_admin.py to invite users and create
+    # accounts on behalf of an admin/owner. Legacy service_role JWTs
+    # still work too — the admin REST endpoints accept either format.
+    supabase_service_role_key: str | None = None
+
+    # ── Background workers ───────────────────────────────
+    # Disable the in-process follow-up dispatcher in tests / one-off scripts.
+    followup_dispatcher_enabled: bool = True
+    followup_dispatcher_interval_seconds: int = 60
 
     # ── Webhooks ─────────────────────────────────────────
     # Public base URL of this API server, no trailing slash.
