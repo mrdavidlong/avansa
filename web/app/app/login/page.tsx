@@ -29,6 +29,10 @@ export default function LoginPage() {
         setError(signInError.message);
         return;
       }
+      // Defensively clear the acting-business cookie — if it leaked from a
+      // prior platform-admin session, a non-admin login would 403 on every
+      // request until the user manually cleared it.
+      document.cookie = "avansa_acting_biz=; path=/; max-age=0";
       // Full reload so middleware re-evaluates with the new session cookie.
       window.location.href = "/overview";
     } finally {

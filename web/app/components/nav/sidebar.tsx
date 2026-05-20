@@ -34,6 +34,9 @@ export function Sidebar() {
     if (isSupabaseConfigured()) {
       await supabaseBrowser().auth.signOut();
     }
+    // Drop the acting-business cookie so a subsequent non-admin login isn't
+    // rejected by the API with a 403 on the leftover X-Avansa-Acting-Business-Id.
+    document.cookie = "avansa_acting_biz=; path=/; max-age=0";
     // Full reload so middleware re-evaluates and clears any cached state.
     window.location.href = "/login";
   }
