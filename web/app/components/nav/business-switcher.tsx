@@ -22,11 +22,17 @@ export function BusinessSwitcher() {
   const [current, setCurrent] = useState<string>("");
 
   useEffect(() => {
-    setCurrent(getCookie("avansa_acting_biz"));
     api
       .getMe()
       .then((me) => {
         setIsAdmin(me.platform_admin);
+        // Source of truth: what the API is actually filtering on right now.
+        // If the cookie was missing or stale, this re-syncs both so the
+        // dropdown selection always matches the data being loaded.
+        setCurrent(me.acting_business_id);
+        if (getCookie("avansa_acting_biz") !== me.acting_business_id) {
+          setCookie("avansa_acting_biz", me.acting_business_id);
+        }
         if (me.platform_admin) {
           return api.listAdminBusinesses().then(setBusinesses);
         }
@@ -53,8 +59,7 @@ export function BusinessSwitcher() {
     return <div className="text-xs font-medium text-slate-200">Loading…</div>;
   }
 
-  const activeName =
-    businesses.find((b) => b.id === current)?.name ?? businesses[0]?.name;
+  const activeName = businesses.find((b) => b.id === current)?.name;
 
   if (businesses.length === 1) {
     return <div className="text-xs font-medium text-slate-200">{activeName}</div>;
@@ -71,7 +76,7 @@ export function BusinessSwitcher() {
         Active business
       </div>
       <select
-        value={current || businesses[0]?.id}
+        value={current}
         onChange={(e) => handleSwitch(e.target.value)}
         className="w-full rounded-md border border-navy-700 bg-navy-900 px-2 py-1.5 text-xs font-medium text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand"
       >

@@ -211,6 +211,14 @@ export default async function LeadDetailPage({
                     )}
                   </dd>
                 </div>
+                {primaryBooking && (
+                  <div className="flex items-center justify-between py-2">
+                    <dt className="text-slate-500">Provider</dt>
+                    <dd className="text-slate-700">
+                      {primaryBooking.provider_name ?? "—"}
+                    </dd>
+                  </div>
+                )}
                 <div className="flex items-center justify-between py-2">
                   <dt className="text-slate-500">Source</dt>
                   <dd className="text-slate-700">{lead.source ?? "—"}</dd>

@@ -30,7 +30,7 @@ from app.adapters.booking.base import (
 )
 from app.adapters.booking.native import NativeCalendarAdapter
 from app.core.config import settings
-from app.models import Booking, Customer, Integration, Lead, ServiceCatalogItem
+from app.models import Booking, Customer, Integration, Lead, Provider, ServiceCatalogItem
 
 log = logging.getLogger(__name__)
 
@@ -69,12 +69,17 @@ def _event_body(
     address: str | None = None,
     intake_json: dict | None = None,
     conversation_summary: str | None = None,
+    provider_name: str | None = None,
 ) -> dict:
     intake = intake_json or {}
 
     title = service_name or "Appointment"
     if customer_name:
         title = f"{title} for {customer_name}"
+    if provider_name:
+        # Provider prefix makes it easy to scan a shared calendar and see who's
+        # on the job at a glance — owners explicitly asked for this.
+        title = f"{provider_name} — {title}"
 
     location = address or intake.get("address") or None
 
@@ -155,6 +160,7 @@ class GoogleCalendarAdapter(BookingAdapter):
         customer = await self.session.get(Customer, payload.customer_id) if payload.customer_id else None
         svc = await self.session.get(ServiceCatalogItem, payload.service_id) if payload.service_id else None
         lead = await self.session.get(Lead, payload.lead_id) if payload.lead_id else None
+        provider = await self.session.get(Provider, payload.provider_id) if payload.provider_id else None
 
         # Stamp as google_calendar immediately so it shows up correctly even if GCal fails.
         booking.external_system = EXTERNAL_SYSTEM
@@ -170,6 +176,7 @@ class GoogleCalendarAdapter(BookingAdapter):
                 address=(lead.intake_json.get("address") if lead else None) or (customer.address if customer else None),
                 intake_json=lead.intake_json if lead else None,
                 conversation_summary=lead.conversation_summary if lead else None,
+                provider_name=provider.name if provider else None,
             )
             event = gcal_service.events().insert(calendarId=self._calendar_id, body=body).execute()
             booking.external_booking_id = event["id"]

@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { type BookingStatus } from "@/lib/api";
+import { type BookingStatus, type Lead } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 
 const statusBadgeClass: Record<BookingStatus, string> = {
@@ -83,9 +83,16 @@ export default async function BookingDetailPage({
   }
 
   let booking;
+  let lead: Lead | null = null;
 
   try {
-    booking = await (await serverApi()).getBooking(id);
+    const sapi = await serverApi();
+    booking = await sapi.getBooking(id);
+    if (booking.lead_id) {
+      // Conversation summary lives on the lead; surface it here so owners
+      // can read the call/chat context without bouncing to /leads.
+      lead = await sapi.getLead(booking.lead_id).catch(() => null);
+    }
   } catch {
     return (
       <div>
@@ -215,6 +222,21 @@ export default async function BookingDetailPage({
               </dl>
             </CardContent>
           </Card>
+
+          {lead?.conversation_summary && (
+            <Card className="mt-6">
+              <CardHeader>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Conversation summary
+                </h2>
+              </CardHeader>
+              <CardContent>
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">
+                  {lead.conversation_summary}
+                </p>
+              </CardContent>
+            </Card>
+          )}
         </div>
 
         {/* Edit sidebar */}
