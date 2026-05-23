@@ -122,6 +122,29 @@ VP_BOOKING_2_ID          = UUID("77777777-7777-7777-7777-777777777782")
 VP_FOLLOWUP_REMINDER_ID  = UUID("88888888-8888-8888-8888-888888888821")
 VP_FOLLOWUP_MISSED_ID    = UUID("88888888-8888-8888-8888-888888888822")
 
+# NuMe Aesthetics (Seattle, WA) — med spa; business ID must match numeaesthetics_demo.html widget
+NUME_BUSINESS_ID            = UUID("22222222-2222-2222-2222-222222222226")
+NUME_OWNER_ID               = UUID("11111111-1111-1111-1111-111111111116")
+NUME_PROVIDER_FUNG_ID       = UUID("33333333-3333-3333-3333-333333333361")
+NUME_PROVIDER_GLORIA_ID     = UUID("33333333-3333-3333-3333-333333333362")
+NUME_PROVIDER_BAILEY_ID     = UUID("33333333-3333-3333-3333-333333333363")
+NUME_SVC_WRINKLE_ID         = UUID("44444444-4444-4444-4444-444444444461")
+NUME_SVC_FILLER_ID          = UUID("44444444-4444-4444-4444-444444444462")
+NUME_SVC_PRF_ID             = UUID("44444444-4444-4444-4444-444444444463")
+NUME_SVC_FAT_CHIN_ID        = UUID("44444444-4444-4444-4444-444444444464")
+NUME_SVC_XERF_ID            = UUID("44444444-4444-4444-4444-444444444465")
+NUME_SVC_ULTHERAPY_ID       = UUID("44444444-4444-4444-4444-444444444466")
+NUME_SVC_LUTRONIC_ULTRA_ID  = UUID("44444444-4444-4444-4444-444444444467")
+NUME_SVC_LUTRONIC_GENIUS_ID = UUID("44444444-4444-4444-4444-444444444468")
+NUME_SVC_LUTRONIC_CLARITY_ID= UUID("44444444-4444-4444-4444-444444444469")
+NUME_SVC_SKIN_REJUV_ID      = UUID("44444444-4444-4444-4444-44444444446a")
+NUME_SVC_SCAR_REVISION_ID   = UUID("44444444-4444-4444-4444-44444444446b")
+NUME_SVC_MEDICAL_SKIN_ID    = UUID("44444444-4444-4444-4444-44444444446c")
+NUME_SVC_EMSCULPT_ID        = UUID("44444444-4444-4444-4444-44444444446d")
+NUME_SVC_LASER_HAIR_ID      = UUID("44444444-4444-4444-4444-44444444446e")
+NUME_SVC_HAIR_RESTORE_ID    = UUID("44444444-4444-4444-4444-44444444446f")
+NUME_SVC_IV_THERAPY_ID      = UUID("44444444-4444-4444-4444-444444444470")
+
 
 async def upsert(session: AsyncSession, model, pk_value, defaults: dict):
     """Get-or-create by primary key. Returns the row."""
@@ -1286,6 +1309,335 @@ async def seed(session: AsyncSession) -> None:
             )
     await ensure_default_agents(session, VISION_PLUS_ID)
 
+    # ── NuMe Aesthetics (med spa, Seattle WA) ─────────────────────────────
+    await upsert(
+        session,
+        Business,
+        NUME_BUSINESS_ID,
+        dict(
+            name="NuMe Aesthetics",
+            timezone="America/Los_Angeles",
+            vertical="med_spa",
+            business_phone=None,
+            plan="pilot",
+            settings_json={
+                **default_business_settings(),
+                "address": "10564 5th Ave NE Suite 401, Seattle, WA 98125",
+                "service_area_radius_miles": 15,
+            },
+        ),
+    )
+
+    # Owner — login as avanza.biz3@gmail.com to land in this tenant.
+    await upsert_demo_user(
+        session,
+        pk=NUME_OWNER_ID,
+        business_id=NUME_BUSINESS_ID,
+        email=os.getenv("DEMO_OWNER3_EMAIL", "avansa.biz3@gmail.com"),
+        auth_provider_id=os.getenv("DEMO_OWNER3_AUTH_PROVIDER_ID"),
+    )
+
+    # Providers
+    await upsert(
+        session,
+        Provider,
+        NUME_PROVIDER_FUNG_ID,
+        dict(
+            business_id=NUME_BUSINESS_ID,
+            name="Dr. Kevin Fung",
+            skills_json=[
+                "injectables", "wrinkle_relaxers", "dermal_fillers",
+                "xerf", "ultherapy", "lutronic_laser", "scar_revision",
+            ],
+            home_base_address="Seattle, WA 98125",
+        ),
+    )
+    await upsert(
+        session,
+        Provider,
+        NUME_PROVIDER_GLORIA_ID,
+        dict(
+            business_id=NUME_BUSINESS_ID,
+            name="Gloria Chang",
+            skills_json=[
+                "injectables", "wrinkle_relaxers", "dermal_fillers",
+                "prf_therapy", "medical_skincare", "skin_rejuvenation",
+            ],
+            home_base_address="Seattle, WA 98125",
+        ),
+    )
+    await upsert(
+        session,
+        Provider,
+        NUME_PROVIDER_BAILEY_ID,
+        dict(
+            business_id=NUME_BUSINESS_ID,
+            name="Bailey Caturia",
+            skills_json=[
+                "laser_hair_removal", "lutronic_clarity",
+                "emsculpt", "iv_therapy", "skin_rejuvenation",
+            ],
+            home_base_address="Seattle, WA 98125",
+        ),
+    )
+
+    # Availability — Tue–Sat 9a–6p (typical med spa schedule)
+    nume_slots = [(weekday, time(9, 0), time(18, 0)) for weekday in range(1, 6)]
+    for nume_provider_id in (
+        NUME_PROVIDER_FUNG_ID,
+        NUME_PROVIDER_GLORIA_ID,
+        NUME_PROVIDER_BAILEY_ID,
+    ):
+        await ensure_provider_availability(session, nume_provider_id, nume_slots)
+
+    # Service catalog — mirrors numeaesthetics.com Services dropdown
+    # (sid, name, duration_min, price_min, price_max, intake_schema, resources)
+    nume_services = [
+        # Injectables
+        (
+            NUME_SVC_WRINKLE_ID,
+            "Wrinkle Relaxers (Botox/Dysport)",
+            30,
+            Decimal("12.00"),    # per-unit, displayed as $12+/unit
+            Decimal("650.00"),   # typical full treatment
+            {"questions": ["treatment_area", "prior_injectables", "pregnant_or_nursing", "desired_timeline"]},
+            ["injector"],
+        ),
+        (
+            NUME_SVC_FILLER_ID,
+            "Dermal Fillers",
+            45,
+            Decimal("650.00"),
+            Decimal("1200.00"),
+            {"questions": ["treatment_area", "prior_fillers", "pregnant_or_nursing", "event_date"]},
+            ["injector"],
+        ),
+        (
+            NUME_SVC_PRF_ID,
+            "PRF Therapy (Face)",
+            60,
+            Decimal("650.00"),
+            Decimal("1500.00"),
+            {"questions": ["primary_concern", "prior_treatments", "current_medications"]},
+            ["injector"],
+        ),
+        (
+            NUME_SVC_FAT_CHIN_ID,
+            "Fat / Chin Reduction (Kybella)",
+            30,
+            Decimal("600.00"),
+            Decimal("1200.00"),
+            {"questions": ["treatment_area", "prior_treatments", "pregnant_or_nursing"]},
+            ["injector"],
+        ),
+        # Face — Skin Tightening
+        (
+            NUME_SVC_XERF_ID,
+            "Xerf Structural Skin Tightening",
+            60,
+            Decimal("1500.00"),
+            Decimal("4500.00"),
+            {"questions": ["treatment_area", "skin_concerns", "prior_treatments"]},
+            ["provider"],
+        ),
+        (
+            NUME_SVC_ULTHERAPY_ID,
+            "Ultherapy",
+            90,
+            Decimal("2500.00"),
+            Decimal("5500.00"),
+            {"questions": ["treatment_area", "skin_concerns", "prior_treatments"]},
+            ["provider"],
+        ),
+        # Face — Lutronic family
+        (
+            NUME_SVC_LUTRONIC_ULTRA_ID,
+            "Lutronic ULTRA Laser Resurfacing",
+            75,
+            Decimal("750.00"),
+            Decimal("2500.00"),
+            {"questions": ["skin_concerns", "skin_type", "recent_sun_exposure", "isotretinoin_history"]},
+            ["provider", "laser_room"],
+        ),
+        (
+            NUME_SVC_LUTRONIC_GENIUS_ID,
+            "Lutronic GENIUS RF Microneedling",
+            60,
+            Decimal("750.00"),
+            Decimal("1800.00"),
+            {"questions": ["skin_concerns", "scarring", "prior_microneedling"]},
+            ["provider", "treatment_room"],
+        ),
+        (
+            NUME_SVC_LUTRONIC_CLARITY_ID,
+            "Lutronic Clarity II Laser",
+            60,
+            Decimal("400.00"),
+            Decimal("1200.00"),
+            {"questions": ["treatment_goal", "skin_type", "recent_sun_exposure", "prior_laser_treatments"]},
+            ["provider", "laser_room"],
+        ),
+        # Face — Skin
+        (
+            NUME_SVC_SKIN_REJUV_ID,
+            "Skin Rejuvenation",
+            60,
+            Decimal("250.00"),
+            Decimal("750.00"),
+            {"questions": ["skin_concerns", "skin_type", "current_routine"]},
+            ["provider"],
+        ),
+        (
+            NUME_SVC_SCAR_REVISION_ID,
+            "Skin Resurfacing / Scar Revision",
+            60,
+            Decimal("450.00"),
+            Decimal("1800.00"),
+            {"questions": ["scar_type", "scar_age", "prior_treatments", "skin_type"]},
+            ["provider"],
+        ),
+        (
+            NUME_SVC_MEDICAL_SKIN_ID,
+            "Medical-Grade Skin Care Consult",
+            30,
+            Decimal("0.00"),
+            Decimal("150.00"),
+            {"questions": ["skin_concerns", "current_products", "sensitivity"]},
+            ["provider"],
+        ),
+        # Body
+        (
+            NUME_SVC_EMSCULPT_ID,
+            "EMSCULPT® Body Contouring",
+            30,
+            Decimal("750.00"),
+            Decimal("4000.00"),
+            {"questions": ["treatment_area", "fitness_level", "pregnant_or_nursing", "metal_implants"]},
+            ["technician"],
+        ),
+        (
+            NUME_SVC_LASER_HAIR_ID,
+            "Laser Hair Removal",
+            45,
+            Decimal("100.00"),
+            Decimal("600.00"),
+            {"questions": ["treatment_area", "skin_type", "hair_color", "recent_sun_exposure"]},
+            ["technician", "laser_room"],
+        ),
+        # Hair
+        (
+            NUME_SVC_HAIR_RESTORE_ID,
+            "Hair Restoration (PRF)",
+            60,
+            Decimal("800.00"),
+            Decimal("2400.00"),
+            {"questions": ["hair_loss_pattern", "duration", "prior_treatments", "current_medications"]},
+            ["provider"],
+        ),
+        # Wellness
+        (
+            NUME_SVC_IV_THERAPY_ID,
+            "IV Therapy",
+            45,
+            Decimal("150.00"),
+            Decimal("350.00"),
+            {"questions": ["primary_goal", "allergies", "current_medications"]},
+            ["nurse"],
+        ),
+    ]
+    for sid, name, duration, pmin, pmax, schema, resources in nume_services:
+        await upsert(
+            session,
+            ServiceCatalogItem,
+            sid,
+            dict(
+                business_id=NUME_BUSINESS_ID,
+                name=name,
+                duration_min=duration,
+                price_range_min=pmin,
+                price_range_max=pmax,
+                intake_schema_json=schema,
+                resources_required_json=resources,
+            ),
+        )
+
+    _nume_knowledge = [
+        (
+            "About NuMe Aesthetics — Providers & Services",
+            "NuMe Aesthetics is a medical aesthetics clinic in North Seattle specializing in "
+            "nonsurgical, noninvasive cosmetic and skin care procedures. Located at "
+            "10564 5th Ave NE Suite 401, Seattle, WA 98125.\n"
+            "Hours: Tuesday–Saturday 9:00 AM – 6:00 PM. Closed Sunday and Monday.\n\n"
+            "Providers:\n"
+            "- Dr. Kevin Fung, MD — Medical Director. Performs Xerf Structural Skin Tightening, "
+            "Ultherapy, advanced injectables, and complex aesthetic procedures. Known for a "
+            "personable, knowledgeable approach that puts nervous patients at ease.\n"
+            "- Gloria Chang — Master Injector. Specializes in wrinkle relaxers, dermal fillers, "
+            "and PRF therapy. Celebrated for an artistic eye that brings out natural beauty rather "
+            "than masking it. Every treatment is customized and thoughtful.\n"
+            "- Bailey Caturia — Laser & Aesthetics Specialist. Expert in laser hair removal, "
+            "Lutronic Clarity II treatments, EMSCULPT body contouring, and IV therapy. Patients "
+            "describe her technique as efficient yet very gentle, especially on sensitive areas.\n\n"
+            "Service categories:\n"
+            "FACE — Skin Tightening (Xerf, Ultherapy), Skin Resurfacing & Scar Revision, "
+            "Skin Rejuvenation, Medical-Grade Skin Care, Lutronic ULTRA Laser Resurfacing, "
+            "Lutronic GENIUS RF Microneedling, Lutronic Clarity II Laser.\n"
+            "INJECTABLES — Wrinkle Relaxers (Botox/Dysport), Dermal Fillers, PRF Therapy, "
+            "Fat/Chin Reduction (Kybella).\n"
+            "BODY — EMSCULPT® Body Contouring, Laser Hair Removal.\n"
+            "HAIR — Hair Restoration (PRF).\n"
+            "WELLNESS — IV Therapy.",
+        ),
+        (
+            "Pricing, Consultations & Policies",
+            "Most new patients start with a complimentary consultation to discuss goals and build "
+            "a customized treatment plan.\n\n"
+            "Pricing overview (starting prices, vary by area and complexity):\n"
+            "- Wrinkle Relaxers: $12+/unit; typical full treatment $300–$650.\n"
+            "- Dermal Fillers: $650–$1,200 per syringe.\n"
+            "- PRF Therapy (face): $650–$1,500 per session.\n"
+            "- Kybella (chin reduction): $600–$1,200 per session, 2–3 sessions typical.\n"
+            "- Xerf Skin Tightening: starts at $1,500; full-face package $3,500–$4,500.\n"
+            "- Ultherapy: $2,500–$5,500 depending on area.\n"
+            "- Lutronic ULTRA / GENIUS / Clarity II laser: $400–$2,500 per session.\n"
+            "- Skin Rejuvenation: $250–$750.\n"
+            "- EMSCULPT: $750/session, package of 4 from $3,000.\n"
+            "- Laser Hair Removal: $100–$600 depending on area; packages available.\n"
+            "- Hair Restoration (PRF): $800/session, package of 3 typical.\n"
+            "- IV Therapy: $150–$350 depending on infusion.\n\n"
+            "Policies:\n"
+            "- 24-hour cancellation notice required. Late cancellations charged 50% of service.\n"
+            "- Pregnant or nursing patients: please disclose at booking; some treatments "
+            "(injectables, lasers, RF) are contraindicated.\n"
+            "- Recent sun exposure (within 2 weeks) is a contraindication for most laser treatments.\n"
+            "- Isotretinoin (Accutane) use within the past 6 months excludes patients from most "
+            "resurfacing lasers.\n"
+            "- Payment: Visa, Mastercard, Amex, HSA/FSA. CareCredit financing available.\n"
+            "- Parking: free on-site lot at the 10564 5th Ave NE building.",
+        ),
+    ]
+    for ks_name, ks_content in _nume_knowledge:
+        existing_ks = (
+            await session.execute(
+                select(KnowledgeSource).where(
+                    KnowledgeSource.business_id == NUME_BUSINESS_ID,
+                    KnowledgeSource.name == ks_name,
+                ).limit(1)
+            )
+        ).scalars().first()
+        if existing_ks is None:
+            session.add(
+                KnowledgeSource(
+                    business_id=NUME_BUSINESS_ID,
+                    source_type="text",
+                    name=ks_name,
+                    status="pending",
+                    source_uri=None,
+                    content=ks_content,
+                )
+            )
+    await ensure_default_agents(session, NUME_BUSINESS_ID)
+
     print("✓ seeded Mike's HVAC")
     print(f"   business_id:        {BUSINESS_ID}")
     print(f"   owner_id:           {OWNER_ID}")
@@ -1298,6 +1650,10 @@ async def seed(session: AsyncSession) -> None:
     print(f"   business_id:        {VISION_PLUS_ID}")
     print(f"   owner_id:           {VP_OWNER_ID}")
     print(f"   widget data-business-id matches: {VISION_PLUS_ID}")
+    print(f"✓ seeded NuMe Aesthetics")
+    print(f"   business_id:        {NUME_BUSINESS_ID}")
+    print(f"   owner_id:           {NUME_OWNER_ID}")
+    print(f"   widget data-business-id matches: {NUME_BUSINESS_ID}")
 
 
 async def main() -> None:

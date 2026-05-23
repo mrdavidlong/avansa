@@ -1,0 +1,954 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NuMe Aesthetics (DEMO) — Med Spa · Seattle, WA</title>
+  <meta name="description" content="Nonsurgical aesthetic treatments in Seattle, WA. Injectables, laser, skin tightening, body contouring, and more. Schedule a complimentary consultation today." />
+  <link rel="icon" href="avansa-icon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: 'Inter', ui-sans-serif, Helvetica, Arial, sans-serif;
+      color: #2A2422;
+      background: #FBF8F4;
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.6;
+    }
+    a { color: inherit; text-decoration: none; }
+    img { display: block; max-width: 100%; }
+    h1, h2, h3 { font-family: 'Cormorant Garamond', Georgia, serif; }
+
+    /* ── PALETTE ── (warm cream + rose-gold + charcoal) */
+    :root {
+      --charcoal: #2A2422;
+      --rose:     #C9A28C;
+      --rose-dk:  #B0856B;
+      --rose-lt:  #F5E9DF;
+      --cream:    #FBF8F4;
+      --cream-dk: #F2EBE0;
+      --gold:     #C7A875;
+      --muted:    #8C7E73;
+      --border:   #E5DCD2;
+    }
+
+    /* ── NAV ── */
+    nav {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(251,248,244,0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 48px; height: 76px;
+    }
+    .logo { display: flex; align-items: center; gap: 12px; }
+    .logo-mark {
+      width: 42px; height: 42px;
+      border: 1.5px solid var(--rose-dk);
+      border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-family: 'Cormorant Garamond', serif;
+      font-weight: 600; font-size: 20px;
+      color: var(--rose-dk); letter-spacing: -0.04em;
+    }
+    .logo-name {
+      font-family: 'Cormorant Garamond', serif;
+      font-weight: 600; font-size: 24px; color: var(--charcoal);
+      letter-spacing: 0.02em;
+    }
+    .logo-name em { font-style: italic; color: var(--rose-dk); font-weight: 500; }
+    .nav-links { display: flex; align-items: center; gap: 32px; }
+    .nav-links a { font-size: 14px; font-weight: 500; color: var(--charcoal); transition: color .15s; }
+    .nav-links a:hover { color: var(--rose-dk); }
+    .nav-cta {
+      background: var(--charcoal); color: #fff !important;
+      padding: 11px 22px; border-radius: 999px;
+      font-weight: 600 !important; font-size: 13px !important;
+      letter-spacing: 0.04em; text-transform: uppercase;
+      transition: background .15s, transform .1s;
+    }
+    .nav-cta:hover { background: var(--rose-dk); transform: translateY(-1px); }
+    @media (max-width: 760px) {
+      nav { padding: 0 20px; }
+      .nav-links a:not(.nav-cta) { display: none; }
+    }
+
+    /* ── DEMO BANNER (Avansa wrapper) ── */
+    .demo-banner {
+      background: #fef3c7;
+      border-bottom: 1px solid #fde68a;
+      padding: 9px 20px;
+      text-align: center;
+      font-size: 13px;
+      font-weight: 500;
+      color: #92400e;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .demo-banner a { color: #92400e; text-decoration: underline; font-weight: 600; }
+
+    /* ── TOP BANNER ── */
+    .top-banner {
+      background: var(--charcoal); color: #fff;
+      text-align: center; padding: 9px 20px;
+      font-size: 12px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase;
+    }
+    .top-banner a { color: var(--rose); font-weight: 600; }
+
+    /* ── HERO ── */
+    .hero {
+      background: linear-gradient(135deg, #F2EBE0 0%, #E8D9C8 100%);
+      padding: 110px 48px 100px;
+      position: relative; overflow: hidden;
+    }
+    .hero::before {
+      content: '';
+      position: absolute; top: -80px; right: -120px;
+      width: 480px; height: 480px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(201,162,140,0.35) 0%, transparent 70%);
+      pointer-events: none;
+    }
+    .hero::after {
+      content: '';
+      position: absolute; bottom: -120px; left: -100px;
+      width: 380px; height: 380px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(199,168,117,0.25) 0%, transparent 70%);
+      pointer-events: none;
+    }
+    .hero-inner {
+      max-width: 1140px; margin: 0 auto;
+      display: grid; grid-template-columns: 1.1fr 1fr; gap: 70px; align-items: center;
+      position: relative; z-index: 1;
+    }
+    .hero-eyebrow {
+      display: inline-flex; align-items: center; gap: 10px;
+      color: var(--rose-dk);
+      font-size: 11px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
+      margin-bottom: 24px;
+    }
+    .hero-eyebrow::before, .hero-eyebrow::after {
+      content: ''; width: 32px; height: 1px; background: var(--rose-dk);
+    }
+    .hero h1 {
+      font-size: clamp(40px, 5.5vw, 68px); font-weight: 500;
+      line-height: 1.05; letter-spacing: -0.015em;
+      color: var(--charcoal); margin: 0 0 22px;
+    }
+    .hero h1 em { font-style: italic; color: var(--rose-dk); font-weight: 500; }
+    .hero-sub {
+      font-size: 17px; color: var(--muted);
+      line-height: 1.7; margin: 0 0 38px; max-width: 480px;
+    }
+    .hero-actions { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+    .btn-primary {
+      background: var(--charcoal); color: #fff;
+      padding: 15px 32px; border-radius: 999px;
+      font-size: 13px; font-weight: 600; letter-spacing: 0.1em;
+      text-transform: uppercase; border: none; cursor: pointer;
+      transition: background .15s, transform .1s;
+    }
+    .btn-primary:hover { background: var(--rose-dk); transform: translateY(-2px); }
+    .btn-text {
+      color: var(--charcoal); font-size: 14px; font-weight: 600;
+      padding: 15px 8px; border-bottom: 1.5px solid var(--charcoal);
+      transition: color .15s, border-color .15s;
+    }
+    .btn-text:hover { color: var(--rose-dk); border-color: var(--rose-dk); }
+
+    /* Hero visual */
+    .hero-visual {
+      position: relative;
+      aspect-ratio: 4/5;
+      max-width: 460px;
+      margin-left: auto;
+    }
+    .hero-frame {
+      position: absolute; inset: 0;
+      border-radius: 220px 220px 12px 12px;
+      background:
+        linear-gradient(135deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.1) 100%),
+        url('https://assets.numeaesthetics.com/Images/Sites/N/NuMeAestheticsALMAUpgrade/MasterPage/hero-poster.jpg') center center/cover no-repeat;
+      box-shadow: 0 30px 80px rgba(42,36,34,0.15), 0 10px 30px rgba(176,133,107,0.12);
+    }
+    .hero-frame::after {
+      content: '';
+      position: absolute; inset: 0;
+      border-radius: inherit;
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.4);
+      pointer-events: none;
+    }
+    .hero-badge {
+      position: absolute; bottom: -24px; right: -24px;
+      background: #fff;
+      border-radius: 50%;
+      width: 130px; height: 130px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      box-shadow: 0 12px 28px rgba(42,36,34,0.12);
+      text-align: center;
+      transform: rotate(-8deg);
+    }
+    .hero-badge-num {
+      font-family: 'Cormorant Garamond', serif;
+      font-size: 38px; font-weight: 600; color: var(--rose-dk);
+      line-height: 1;
+    }
+    .hero-badge-label {
+      font-size: 9px; font-weight: 700; letter-spacing: 0.18em;
+      text-transform: uppercase; color: var(--charcoal); margin-top: 4px;
+      max-width: 90px;
+    }
+
+    @media (max-width: 860px) {
+      .hero { padding: 60px 24px; }
+      .hero-inner { grid-template-columns: 1fr; gap: 50px; }
+      .hero-visual { max-width: 360px; margin: 0 auto; }
+    }
+
+    /* ── TRUST ROW ── */
+    .trust-row {
+      background: #fff; border-bottom: 1px solid var(--border);
+      padding: 22px 48px;
+    }
+    .trust-row-inner {
+      max-width: 1140px; margin: 0 auto;
+      display: flex; align-items: center; justify-content: space-around;
+      flex-wrap: wrap; gap: 24px;
+    }
+    .trust-item {
+      display: flex; align-items: center; gap: 10px;
+      font-size: 12px; font-weight: 600; color: var(--muted);
+      letter-spacing: 0.08em; text-transform: uppercase;
+    }
+    .trust-item svg { stroke: var(--rose-dk); flex-shrink: 0; }
+
+    /* ── SECTIONS ── */
+    .section { padding: 110px 48px; }
+    .section-inner { max-width: 1140px; margin: 0 auto; }
+    .section-label {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase;
+      color: var(--rose-dk); margin-bottom: 14px;
+      display: flex; align-items: center; gap: 12px;
+    }
+    .section-label::before {
+      content: ''; width: 28px; height: 1px; background: var(--rose-dk);
+    }
+    .section-title {
+      font-family: 'Cormorant Garamond', serif;
+      font-size: clamp(34px, 4.5vw, 52px); font-weight: 500;
+      letter-spacing: -0.01em; line-height: 1.1;
+      color: var(--charcoal); margin: 0 0 20px;
+    }
+    .section-title em { font-style: italic; color: var(--rose-dk); font-weight: 500; }
+    .section-sub {
+      font-size: 16px; color: var(--muted); max-width: 560px; line-height: 1.7;
+    }
+    @media (max-width: 640px) { .section { padding: 72px 24px; } }
+
+    /* ── SERVICES ── */
+    .service-categories {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 28px; margin-top: 64px;
+    }
+    .service-cat {
+      background: #fff; border: 1px solid var(--border);
+      border-radius: 4px; padding: 38px 32px;
+      transition: border-color .25s, box-shadow .25s, transform .25s;
+      position: relative;
+    }
+    .service-cat:hover {
+      border-color: var(--rose);
+      box-shadow: 0 18px 50px rgba(176,133,107,0.12);
+      transform: translateY(-4px);
+    }
+    .service-cat-icon {
+      width: 56px; height: 56px; border-radius: 50%;
+      background: var(--rose-lt);
+      display: flex; align-items: center; justify-content: center; margin-bottom: 22px;
+    }
+    .service-cat-icon svg { stroke: var(--rose-dk); }
+    .service-cat-name {
+      font-family: 'Cormorant Garamond', serif;
+      font-size: 14px; font-weight: 600; letter-spacing: 0.2em;
+      color: var(--rose-dk); text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+    .service-cat h3 {
+      font-size: 26px; font-weight: 500;
+      color: var(--charcoal); margin: 0 0 14px; line-height: 1.2;
+    }
+    .service-cat p {
+      font-size: 14px; color: var(--muted); line-height: 1.7; margin: 0 0 22px;
+    }
+    .service-cat-list {
+      list-style: none; padding: 0; margin: 0;
+      border-top: 1px solid var(--border); padding-top: 18px;
+    }
+    .service-cat-list li {
+      font-size: 13px; color: var(--charcoal);
+      padding: 5px 0;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .service-cat-list li::before {
+      content: ''; width: 5px; height: 5px;
+      background: var(--rose); border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    /* ── PRICING TABLE ── */
+    .pricing { background: var(--cream-dk); }
+    .pricing-table {
+      background: #fff; border: 1px solid var(--border);
+      border-radius: 4px; margin-top: 56px;
+      overflow: hidden;
+    }
+    .pricing-row {
+      display: grid; grid-template-columns: 1.5fr 1fr 0.8fr;
+      gap: 20px;
+      padding: 22px 32px;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+    }
+    .pricing-row:last-child { border-bottom: none; }
+    .pricing-row.header {
+      background: var(--charcoal); color: #fff;
+      font-size: 11px; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase;
+    }
+    .pricing-row.header > div { color: rgba(255,255,255,0.85); }
+    .pricing-svc { font-family: 'Cormorant Garamond', serif; font-size: 19px; font-weight: 500; color: var(--charcoal); }
+    .pricing-svc small {
+      display: block; font-family: 'Inter', sans-serif;
+      font-size: 12px; color: var(--muted); font-weight: 400; letter-spacing: 0.05em;
+      text-transform: uppercase; margin-top: 4px;
+    }
+    .pricing-price { font-size: 16px; font-weight: 600; color: var(--rose-dk); letter-spacing: 0.02em; }
+    .pricing-dur { font-size: 12px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; text-align: right; }
+    @media (max-width: 640px) {
+      .pricing-row { grid-template-columns: 1fr; gap: 4px; padding: 18px 22px; }
+      .pricing-row.header { display: none; }
+      .pricing-dur { text-align: left; }
+    }
+
+    /* ── PROVIDERS ── */
+    .providers-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 32px; margin-top: 64px;
+    }
+    .provider-card {
+      background: #fff; border: 1px solid var(--border);
+      border-radius: 4px; overflow: hidden;
+      transition: box-shadow .25s, transform .25s;
+    }
+    .provider-card:hover { box-shadow: 0 18px 50px rgba(176,133,107,0.12); transform: translateY(-5px); }
+    .provider-photo {
+      height: 280px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 72px;
+      position: relative;
+    }
+    .provider-photo::after {
+      content: '';
+      position: absolute; inset: 0;
+      background: linear-gradient(to bottom, transparent 60%, rgba(0,0,0,0.06));
+    }
+    .provider-photo.fung    { background: linear-gradient(135deg, #E8D9C8 0%, #C9A28C 100%); }
+    .provider-photo.gloria  { background: linear-gradient(135deg, #F5E9DF 0%, #E8D2C2 100%); }
+    .provider-photo.bailey  { background: linear-gradient(135deg, #F2EBE0 0%, #DDC9B5 100%); }
+    .provider-info { padding: 28px 30px 32px; }
+    .provider-name { font-size: 26px; font-weight: 500; color: var(--charcoal); margin: 0 0 4px; line-height: 1.2; }
+    .provider-role {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--rose-dk); margin-bottom: 16px;
+    }
+    .provider-info p { font-size: 14px; color: var(--muted); line-height: 1.7; margin: 0; }
+    .provider-tags {
+      display: flex; flex-wrap: wrap; gap: 6px; margin-top: 18px;
+    }
+    .provider-tag {
+      font-size: 11px; font-weight: 500; padding: 5px 12px;
+      background: var(--rose-lt); color: var(--rose-dk);
+      border-radius: 999px; letter-spacing: 0.04em;
+    }
+
+    /* ── MISSION ── */
+    .mission { background: var(--charcoal); color: #fff; }
+    .mission .section-title { color: #fff; }
+    .mission .section-title em { color: var(--rose); }
+    .mission .section-label { color: var(--rose); }
+    .mission .section-label::before { background: var(--rose); }
+    .mission-inner {
+      max-width: 1140px; margin: 0 auto;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 80px; align-items: center;
+    }
+    .mission p { font-size: 16px; color: rgba(255,255,255,0.72); line-height: 1.8; margin: 0 0 28px; }
+    .mission-pillars { display: flex; flex-direction: column; gap: 18px; margin-top: 32px; }
+    .mission-pillar {
+      display: flex; align-items: flex-start; gap: 14px;
+      font-size: 15px; font-weight: 400; color: rgba(255,255,255,0.85);
+    }
+    .mission-pillar-num {
+      font-family: 'Cormorant Garamond', serif;
+      font-size: 22px; font-weight: 500; color: var(--rose);
+      flex-shrink: 0; line-height: 1; padding-top: 2px;
+    }
+    .mission-quote {
+      background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
+      border-left: 3px solid var(--rose);
+      border-radius: 2px; padding: 44px 38px;
+    }
+    .mission-quote blockquote {
+      font-family: 'Cormorant Garamond', serif;
+      font-size: 24px; font-style: italic; font-weight: 400;
+      color: rgba(255,255,255,0.95); line-height: 1.5; margin: 0 0 24px;
+    }
+    .mission-quote cite { font-size: 12px; color: var(--rose); font-style: normal; font-weight: 600; letter-spacing: 0.15em; text-transform: uppercase; }
+    @media (max-width: 860px) {
+      .mission-inner { grid-template-columns: 1fr; gap: 40px; }
+    }
+
+    /* ── BOOKING CTA ── */
+    .booking-cta {
+      background: linear-gradient(135deg, var(--rose-lt) 0%, #F2EBE0 100%);
+      text-align: center;
+    }
+    .booking-cta .section-title { max-width: 640px; margin: 0 auto 18px; }
+    .booking-cta-sub { font-size: 17px; color: var(--muted); margin: 0 0 40px; max-width: 540px; margin-left: auto; margin-right: auto; }
+    .cta-actions { display: flex; justify-content: center; gap: 16px; flex-wrap: wrap; }
+    .btn-rose {
+      background: var(--rose-dk); color: #fff;
+      padding: 16px 36px; border-radius: 999px;
+      font-size: 13px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase;
+      border: none; cursor: pointer;
+      transition: background .15s, transform .1s;
+    }
+    .btn-rose:hover { background: var(--charcoal); transform: translateY(-2px); }
+    .btn-outline-dark {
+      background: transparent; color: var(--charcoal);
+      padding: 16px 36px; border-radius: 999px;
+      font-size: 13px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase;
+      border: 1.5px solid var(--charcoal);
+      display: inline-flex; align-items: center; gap: 10px;
+      transition: background .15s, color .15s;
+    }
+    .btn-outline-dark:hover { background: var(--charcoal); color: #fff; }
+
+    /* ── CONTACT ── */
+    .contact { background: #fff; }
+    .contact-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 60px;
+      margin-top: 56px; align-items: start;
+    }
+    .contact-info h3 {
+      font-family: 'Cormorant Garamond', serif;
+      font-size: 26px; font-weight: 500; color: var(--charcoal); margin: 0 0 24px;
+    }
+    .contact-row {
+      display: flex; align-items: flex-start; gap: 16px; margin-bottom: 22px;
+    }
+    .contact-row-icon {
+      width: 42px; height: 42px; border-radius: 50%;
+      background: var(--rose-lt);
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .contact-row-icon svg { stroke: var(--rose-dk); }
+    .contact-row-body strong {
+      display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.15em;
+      text-transform: uppercase; color: var(--muted); margin-bottom: 3px;
+    }
+    .contact-row-body span, .contact-row-body a {
+      font-size: 15px; color: var(--charcoal); line-height: 1.6;
+    }
+    .hours-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; margin-top: 8px; }
+    .hours-row { font-size: 14px; color: var(--charcoal); }
+    .hours-row strong {
+      font-family: 'Inter', sans-serif;
+      color: var(--muted); font-weight: 600;
+      font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase;
+    }
+    .map-placeholder {
+      height: 360px; border-radius: 4px; overflow: hidden;
+      background: linear-gradient(135deg, var(--rose-lt) 0%, #E8D2C2 100%);
+      display: flex; align-items: center; justify-content: center;
+      border: 1px solid var(--border); flex-direction: column; gap: 14px;
+      position: relative;
+    }
+    .map-placeholder svg { stroke: var(--rose-dk); opacity: 0.6; }
+    .map-placeholder span { font-size: 13px; color: var(--charcoal); letter-spacing: 0.05em; }
+    .map-placeholder strong { font-family: 'Cormorant Garamond', serif; font-size: 22px; font-weight: 500; color: var(--charcoal); }
+    @media (max-width: 760px) { .contact-grid { grid-template-columns: 1fr; } }
+
+    /* ── FOOTER ── */
+    footer {
+      background: var(--charcoal); color: rgba(255,255,255,0.6);
+      padding: 50px 48px 36px; text-align: center; font-size: 13px;
+    }
+    footer a { color: rgba(255,255,255,0.55); }
+    footer a:hover { color: var(--rose); }
+    .footer-logo {
+      font-family: 'Cormorant Garamond', serif;
+      font-size: 28px; font-weight: 600; color: #fff; margin-bottom: 18px;
+    }
+    .footer-logo em { color: var(--rose); font-style: italic; font-weight: 500; }
+    .footer-links { display: flex; justify-content: center; gap: 32px; flex-wrap: wrap; margin-bottom: 28px; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; }
+  </style>
+</head>
+<body>
+
+  <!-- Demo notice -->
+  <div class="demo-banner">
+    🎯 This is a demo page showing Avansa embedded on a business website.
+    <a href="index.html">← Back to Avansa</a>
+  </div>
+
+  <!-- Top Banner -->
+  <div class="top-banner">
+    New patients · complimentary consultation — <a href="#book">Schedule today</a> · (425) 380-7216
+  </div>
+
+  <!-- Nav -->
+  <nav>
+    <div class="logo">
+      <div class="logo-mark">N</div>
+      <span class="logo-name">NuMe <em>Aesthetics</em></span>
+    </div>
+    <div class="nav-links">
+      <a href="#services">Services</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#providers">Our Team</a>
+      <a href="#contact">Visit</a>
+      <a href="#book" class="nav-cta">Book Consult</a>
+    </div>
+  </nav>
+
+  <!-- Hero -->
+  <section class="hero">
+    <div class="hero-inner">
+      <div>
+        <div class="hero-eyebrow">Seattle · DEMO</div>
+        <h1>A visibly<br>better <em>you</em>.</h1>
+        <p class="hero-sub">
+          Nonsurgical aesthetic medicine in North Seattle, grounded in scientific excellence and tailored to your unique beauty goals. From injectables to laser to skin tightening — under one roof.
+        </p>
+        <div class="hero-actions">
+          <button class="btn-primary" onclick="document.querySelector('#book').scrollIntoView({behavior:'smooth'})">
+            Book a Consultation
+          </button>
+          <a href="#services" class="btn-text">Explore Services</a>
+        </div>
+      </div>
+
+      <div class="hero-visual">
+        <div class="hero-frame"></div>
+        <div class="hero-badge">
+          <div class="hero-badge-num">15+</div>
+          <div class="hero-badge-label">Treatments Offered</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Trust Row -->
+  <div class="trust-row">
+    <div class="trust-row-inner">
+      <div class="trust-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        </svg>
+        Board-Certified Medical Director
+      </div>
+      <div class="trust-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+        </svg>
+        Same-Week Availability
+      </div>
+      <div class="trust-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 11H1l5-5m0 0v3a4 4 0 0 0 4 4h3M15 13h8l-5 5m0 0v-3a4 4 0 0 0-4-4h-3"/>
+        </svg>
+        FDA-Cleared Technology
+      </div>
+      <div class="trust-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="20 6 9 17 4 12"/>
+        </svg>
+        Personalized Treatment Plans
+      </div>
+    </div>
+  </div>
+
+  <!-- Services -->
+  <section class="section" id="services">
+    <div class="section-inner">
+      <div class="section-label">What We Do</div>
+      <h2 class="section-title">Treatments, thoughtfully <em>curated</em>.</h2>
+      <p class="section-sub">
+        Our menu is built around evidence-based, nonsurgical procedures — anti-aging facials, injectables, laser skin tightening, and body contouring — chosen and combined to deliver lasting results in the shortest time possible.
+      </p>
+
+      <div class="service-categories">
+
+        <!-- Injectables -->
+        <div class="service-cat">
+          <div class="service-cat-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>
+            </svg>
+          </div>
+          <div class="service-cat-name">Injectables</div>
+          <h3>Refresh & Sculpt</h3>
+          <p>Subtle volume, smoother expression lines, and a natural look — never frozen.</p>
+          <ul class="service-cat-list">
+            <li>Wrinkle Relaxers (Botox / Dysport)</li>
+            <li>Dermal Fillers</li>
+            <li>PRF Therapy</li>
+            <li>Fat / Chin Reduction (Kybella)</li>
+          </ul>
+        </div>
+
+        <!-- Face -->
+        <div class="service-cat">
+          <div class="service-cat-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>
+            </svg>
+          </div>
+          <div class="service-cat-name">Face</div>
+          <h3>Skin & Tightening</h3>
+          <p>Stimulate collagen, resurface texture, and lift contours with no downtime surgery.</p>
+          <ul class="service-cat-list">
+            <li>Xerf Structural Skin Tightening</li>
+            <li>Ultherapy</li>
+            <li>Lutronic ULTRA / GENIUS / Clarity II</li>
+            <li>Skin Rejuvenation & Scar Revision</li>
+            <li>Medical-Grade Skin Care</li>
+          </ul>
+        </div>
+
+        <!-- Body -->
+        <div class="service-cat">
+          <div class="service-cat-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+            </svg>
+          </div>
+          <div class="service-cat-name">Body</div>
+          <h3>Tone & Refine</h3>
+          <p>Build muscle, reduce fat, and clear hair — no needles, no recovery time.</p>
+          <ul class="service-cat-list">
+            <li>EMSCULPT® Body Contouring</li>
+            <li>Laser Hair Removal</li>
+          </ul>
+        </div>
+
+        <!-- Hair & Wellness -->
+        <div class="service-cat">
+          <div class="service-cat-icon">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+            </svg>
+          </div>
+          <div class="service-cat-name">Hair & Wellness</div>
+          <h3>Restore & Recharge</h3>
+          <p>From thinning hair to immune support — restoration starts at the cellular level.</p>
+          <ul class="service-cat-list">
+            <li>Hair Restoration (PRF)</li>
+            <li>IV Therapy</li>
+          </ul>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- Pricing -->
+  <section class="section pricing" id="pricing">
+    <div class="section-inner">
+      <div class="section-label">Transparent Pricing</div>
+      <h2 class="section-title">No surprises — just <em>great results</em>.</h2>
+      <p class="section-sub">Starting prices for our most-requested treatments. Many services include package pricing and financing through CareCredit.</p>
+
+      <div class="pricing-table">
+        <div class="pricing-row header">
+          <div>Treatment</div>
+          <div>Starting From</div>
+          <div>Duration</div>
+        </div>
+
+        <div class="pricing-row">
+          <div class="pricing-svc">Wrinkle Relaxers<small>Botox · Dysport</small></div>
+          <div class="pricing-price">$12 / unit</div>
+          <div class="pricing-dur">30 min</div>
+        </div>
+        <div class="pricing-row">
+          <div class="pricing-svc">Dermal Fillers<small>Per syringe</small></div>
+          <div class="pricing-price">$650</div>
+          <div class="pricing-dur">45 min</div>
+        </div>
+        <div class="pricing-row">
+          <div class="pricing-svc">PRF Therapy<small>Face</small></div>
+          <div class="pricing-price">$650</div>
+          <div class="pricing-dur">60 min</div>
+        </div>
+        <div class="pricing-row">
+          <div class="pricing-svc">Fat / Chin Reduction<small>Kybella</small></div>
+          <div class="pricing-price">$600</div>
+          <div class="pricing-dur">30 min</div>
+        </div>
+        <div class="pricing-row">
+          <div class="pricing-svc">Xerf Structural Skin Tightening<small>Per area</small></div>
+          <div class="pricing-price">$1,500</div>
+          <div class="pricing-dur">60 min</div>
+        </div>
+        <div class="pricing-row">
+          <div class="pricing-svc">Ultherapy<small>Per zone</small></div>
+          <div class="pricing-price">$2,500</div>
+          <div class="pricing-dur">90 min</div>
+        </div>
+        <div class="pricing-row">
+          <div class="pricing-svc">Lutronic ULTRA Laser Resurfacing</div>
+          <div class="pricing-price">$750</div>
+          <div class="pricing-dur">75 min</div>
+        </div>
+        <div class="pricing-row">
+          <div class="pricing-svc">Lutronic GENIUS RF Microneedling</div>
+          <div class="pricing-price">$750</div>
+          <div class="pricing-dur">60 min</div>
+        </div>
+        <div class="pricing-row">
+          <div class="pricing-svc">Lutronic Clarity II Laser</div>
+          <div class="pricing-price">$400</div>
+          <div class="pricing-dur">60 min</div>
+        </div>
+        <div class="pricing-row">
+          <div class="pricing-svc">EMSCULPT®<small>Per session</small></div>
+          <div class="pricing-price">$750</div>
+          <div class="pricing-dur">30 min</div>
+        </div>
+        <div class="pricing-row">
+          <div class="pricing-svc">Laser Hair Removal<small>Per area</small></div>
+          <div class="pricing-price">$100</div>
+          <div class="pricing-dur">45 min</div>
+        </div>
+        <div class="pricing-row">
+          <div class="pricing-svc">Hair Restoration (PRF)<small>Per session</small></div>
+          <div class="pricing-price">$800</div>
+          <div class="pricing-dur">60 min</div>
+        </div>
+        <div class="pricing-row">
+          <div class="pricing-svc">IV Therapy<small>Starting infusion</small></div>
+          <div class="pricing-price">$150</div>
+          <div class="pricing-dur">45 min</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Mission -->
+  <section class="section mission">
+    <div class="mission-inner">
+      <div>
+        <div class="section-label">Our Philosophy</div>
+        <h2 class="section-title">Empowered <em>transformation</em>.</h2>
+        <p>
+          We believe great aesthetic medicine combines artistry with rigor — natural-looking results, treatments anchored in science, and time spent listening to what you actually want.
+        </p>
+        <div class="mission-pillars">
+          <div class="mission-pillar"><span class="mission-pillar-num">01.</span><div>Scientifically grounded treatments — every recommendation explained.</div></div>
+          <div class="mission-pillar"><span class="mission-pillar-num">02.</span><div>An unhurried, consultative experience — never rushed.</div></div>
+          <div class="mission-pillar"><span class="mission-pillar-num">03.</span><div>Transparent, predictable pricing — no surprise upsells.</div></div>
+          <div class="mission-pillar"><span class="mission-pillar-num">04.</span><div>Customized plans that bring out your natural beauty.</div></div>
+        </div>
+      </div>
+
+      <div class="mission-quote">
+        <blockquote>
+          "Gloria sees each person's face in a way that is unique. Her approach brings out natural beauty rather than masking it — every treatment feels customized, thoughtful, and elevated."
+        </blockquote>
+        <cite>— NuMe Aesthetics patient</cite>
+      </div>
+    </div>
+  </section>
+
+  <!-- Providers -->
+  <section class="section" id="providers" style="background: var(--cream-dk);">
+    <div class="section-inner">
+      <div class="section-label">Meet The Team</div>
+      <h2 class="section-title">Artistry meets <em>medicine</em>.</h2>
+      <p class="section-sub">Three providers, each with a distinct specialty, working from a shared philosophy of natural-looking results.</p>
+
+      <div class="providers-grid">
+
+        <div class="provider-card">
+          <div class="provider-photo fung">👨‍⚕️</div>
+          <div class="provider-info">
+            <h3 class="provider-name">Dr. Kevin Fung</h3>
+            <div class="provider-role">Medical Director</div>
+            <p>
+              Dr. Fung leads NuMe Aesthetics and personally performs Xerf, Ultherapy, and advanced injectable procedures. Patients describe him as personable and deeply knowledgeable — the kind of provider who makes nervous first-timers feel completely at ease.
+            </p>
+            <div class="provider-tags">
+              <span class="provider-tag">Xerf</span>
+              <span class="provider-tag">Ultherapy</span>
+              <span class="provider-tag">Injectables</span>
+              <span class="provider-tag">Skin Tightening</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="provider-card">
+          <div class="provider-photo gloria">💉</div>
+          <div class="provider-info">
+            <h3 class="provider-name">Gloria Chang</h3>
+            <div class="provider-role">Master Injector</div>
+            <p>
+              Gloria is an artist at heart. She sees each face uniquely and crafts injectable plans that enhance natural beauty rather than mask it. Patients leave feeling heard, seen, and confident in subtle, elevated results.
+            </p>
+            <div class="provider-tags">
+              <span class="provider-tag">Wrinkle Relaxers</span>
+              <span class="provider-tag">Dermal Fillers</span>
+              <span class="provider-tag">PRF</span>
+              <span class="provider-tag">Skin Rejuvenation</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="provider-card">
+          <div class="provider-photo bailey">✨</div>
+          <div class="provider-info">
+            <h3 class="provider-name">Bailey Caturia</h3>
+            <div class="provider-role">Laser & Aesthetics Specialist</div>
+            <p>
+              Bailey turns nerve-wracking treatments into a breeze. Her laser hair removal technique is efficient yet remarkably gentle, especially on sensitive areas — patients regularly call her their go-to for everything from hair removal to body contouring.
+            </p>
+            <div class="provider-tags">
+              <span class="provider-tag">Laser Hair Removal</span>
+              <span class="provider-tag">Clarity II Laser</span>
+              <span class="provider-tag">EMSCULPT</span>
+              <span class="provider-tag">IV Therapy</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- Booking CTA -->
+  <section class="section booking-cta" id="book">
+    <div class="section-inner">
+      <div class="section-label" style="justify-content:center;">Begin Your Journey</div>
+      <h2 class="section-title">Ready to feel <em>radiant</em>?</h2>
+      <p class="booking-cta-sub">Same-week appointments are typically available. Chat with our AI receptionist 24/7 or give us a call.</p>
+      <div class="cta-actions">
+        <button class="btn-rose" onclick="window.__avansaChat && window.__avansaChat.open()">
+          💬 Chat with AI Receptionist
+        </button>
+        <a href="tel:+14253807216" class="btn-outline-dark">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 12 19.79 19.79 0 0 1 1.63 3.42a2 2 0 0 1 1.995-2.18h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L7.91 8.07a16 16 0 0 0 6 6l.92-.92a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 21.73 16l.19.92z"/>
+          </svg>
+          (425) 380-7216
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Contact -->
+  <section class="section contact" id="contact">
+    <div class="section-inner">
+      <div class="section-label">Visit Us</div>
+      <h2 class="section-title">A calm space, in <em>North Seattle</em>.</h2>
+
+      <div class="contact-grid">
+        <div class="contact-info">
+          <h3>Location, Hours & Phone</h3>
+
+          <div class="contact-row">
+            <div class="contact-row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+              </svg>
+            </div>
+            <div class="contact-row-body">
+              <strong>Address</strong>
+              <span>10564 5th Ave NE Suite 401<br>Seattle, WA 98125</span>
+            </div>
+          </div>
+
+          <div class="contact-row">
+            <div class="contact-row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round">
+                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 12 19.79 19.79 0 0 1 1.63 3.42a2 2 0 0 1 1.995-2.18h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L7.91 8.07a16 16 0 0 0 6 6l.92-.92a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 21.73 16l.19.92z"/>
+              </svg>
+            </div>
+            <div class="contact-row-body">
+              <strong>Phone</strong>
+              <a href="tel:+14253807216">(425) 380-7216</a>
+            </div>
+          </div>
+
+          <div class="contact-row">
+            <div class="contact-row-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/>
+                <line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
+              </svg>
+            </div>
+            <div class="contact-row-body">
+              <strong>Hours</strong>
+              <div class="hours-grid">
+                <div class="hours-row"><strong>Tue – Sat</strong></div>
+                <div class="hours-row">9:00 AM – 6:00 PM</div>
+                <div class="hours-row"><strong>Sun – Mon</strong></div>
+                <div class="hours-row">Closed</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="map-placeholder">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+          </svg>
+          <strong>North Seattle</strong>
+          <span>Free on-site parking</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer>
+    <div class="footer-logo">NuMe <em>Aesthetics</em></div>
+    <div class="footer-links">
+      <a href="#services">Services</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#providers">Our Team</a>
+      <a href="#contact">Visit</a>
+    </div>
+    <p style="margin:0 0 8px;">© 2026 NuMe Aesthetics · Seattle, WA · (425) 380-7216</p>
+    <p style="margin:0;font-size:11px;opacity:0.6;">
+      AI receptionist powered by <a href="index.html">Avansa</a>
+    </p>
+  </footer>
+
+  <!--
+    Avansa chat widget. data-business-id matches NuMe Aesthetics in api/scripts/seed.py.
+  -->
+  <script
+    src="/widget.js"
+    data-business-id="22222222-2222-2222-2222-222222222226"
+    data-widget-url="http://localhost:3000"
+  ></script>
+
+</body>
+</html>
