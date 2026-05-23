@@ -14,10 +14,11 @@ function setCookie(name: string, value: string) {
 }
 
 export function BusinessSwitcher() {
-  // null = unknown (still loading), false = not admin (render nothing),
+  // null = unknown (still loading), false = not admin (show plain name),
   // true = admin (render the switcher).
   const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
   const [businesses, setBusinesses] = useState<Business[]>([]);
+  const [ownBusinessName, setOwnBusinessName] = useState<string>("");
   const [current, setCurrent] = useState<string>("");
 
   useEffect(() => {
@@ -29,13 +30,23 @@ export function BusinessSwitcher() {
         if (me.platform_admin) {
           return api.listAdminBusinesses().then(setBusinesses);
         }
+        return api
+          .getBusiness()
+          .then((b) => setOwnBusinessName(b.name))
+          .catch(() => undefined);
       })
       .catch(() => setIsAdmin(false));
   }, []);
 
-  // Non-admins: this UI doesn't belong to them. Render nothing — the sidebar
-  // footer collapses to just the Sign out button.
-  if (isAdmin === false) return null;
+  // Non-admin (regular owner/staff): show the business name as plain text.
+  if (isAdmin === false) {
+    if (!ownBusinessName) return null;
+    return (
+      <div className="truncate text-xs font-medium text-slate-200" title={ownBusinessName}>
+        {ownBusinessName}
+      </div>
+    );
+  }
 
   // Admin path still resolving, or business list still loading.
   if (isAdmin === null || businesses.length === 0) {

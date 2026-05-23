@@ -42,7 +42,7 @@ export function Sidebar() {
   }
 
   return (
-    <aside className="hidden w-60 shrink-0 border-r border-slate-200 bg-navy-950 text-slate-100 md:flex md:flex-col">
+    <aside className="sticky top-0 hidden h-screen w-60 shrink-0 border-r border-slate-200 bg-navy-950 text-slate-100 md:flex md:flex-col">
       {/* Brand */}
       <div className="flex h-16 items-center px-6">
         <Link
@@ -54,7 +54,7 @@ export function Sidebar() {
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 space-y-1 px-3 py-4">
+      <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
         {navItems.map(({ href, label, icon: Icon }) => {
           const active = pathname === href || pathname.startsWith(`${href}/`);
           return (
