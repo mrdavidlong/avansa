@@ -228,26 +228,27 @@ async def ensure_provider_availability(
     provider_id: UUID,
     slots: list[tuple[int, time, time]],
 ) -> None:
+    """Set this provider's availability to exactly `slots`, replacing any
+    existing rows.
+
+    Replace-all semantics keep seed runs idempotent across config changes —
+    add-if-missing would leave stale rows behind when the configured hours
+    change (e.g. tightening Sat 6a–6p to 9a–1p would silently keep both).
+    """
+    from sqlalchemy import delete
+
+    await session.execute(
+        delete(ProviderAvailability).where(ProviderAvailability.provider_id == provider_id)
+    )
     for weekday, start_at, end_at in slots:
-        existing_slot = (
-            await session.execute(
-                select(ProviderAvailability).where(
-                    ProviderAvailability.provider_id == provider_id,
-                    ProviderAvailability.weekday == weekday,
-                    ProviderAvailability.start_time == start_at,
-                    ProviderAvailability.end_time == end_at,
-                )
+        session.add(
+            ProviderAvailability(
+                provider_id=provider_id,
+                weekday=weekday,
+                start_time=start_at,
+                end_time=end_at,
             )
-        ).scalar_one_or_none()
-        if existing_slot is None:
-            session.add(
-                ProviderAvailability(
-                    provider_id=provider_id,
-                    weekday=weekday,
-                    start_time=start_at,
-                    end_time=end_at,
-                )
-            )
+        )
 
 
 async def seed(session: AsyncSession) -> None:
@@ -381,24 +382,11 @@ async def seed(session: AsyncSession) -> None:
     )
 
     # Availability — both Mon–Fri 8a–6p, Sat 9a–1p.
+    hvac_slots = [(weekday, time(8, 0), time(18, 0)) for weekday in range(0, 5)] + [
+        (5, time(9, 0), time(13, 0))
+    ]
     for provider_id in (PROVIDER_MIKE_ID, PROVIDER_CARLOS_ID):
-        for weekday in range(0, 5):  # Mon–Fri
-            session.add(
-                ProviderAvailability(
-                    provider_id=provider_id,
-                    weekday=weekday,
-                    start_time=time(8, 0),
-                    end_time=time(18, 0),
-                )
-            )
-        session.add(
-            ProviderAvailability(
-                provider_id=provider_id,
-                weekday=5,  # Sat
-                start_time=time(9, 0),
-                end_time=time(13, 0),
-            )
-        )
+        await ensure_provider_availability(session, provider_id, hvac_slots)
 
     # ── Service catalog ────────────────────────────────────────────────────
     services = [
@@ -1083,24 +1071,11 @@ async def seed(session: AsyncSession) -> None:
         ),
     )
     # Mon–Fri 9a–5:30p, Sat 9a–1p for both providers
+    vp_slots = [(weekday, time(9, 0), time(17, 30)) for weekday in range(0, 5)] + [
+        (5, time(9, 0), time(13, 0))
+    ]
     for vp_provider_id in (VP_PROVIDER_WONG_ID, VP_PROVIDER_AMY_ID):
-        for weekday in range(0, 5):  # Mon–Fri
-            session.add(
-                ProviderAvailability(
-                    provider_id=vp_provider_id,
-                    weekday=weekday,
-                    start_time=time(9, 0),
-                    end_time=time(17, 30),
-                )
-            )
-        session.add(
-            ProviderAvailability(
-                provider_id=vp_provider_id,
-                weekday=5,  # Sat
-                start_time=time(9, 0),
-                end_time=time(13, 0),
-            )
-        )
+        await ensure_provider_availability(session, vp_provider_id, vp_slots)
 
     # Service catalog — prices match optometry_demo.html
     vp_services = [
