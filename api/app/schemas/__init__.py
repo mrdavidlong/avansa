@@ -168,6 +168,7 @@ class LeadRead(ORMSchema, LeadBase):
     customer: CustomerSummary | None = None
     service_id: UUID | None
     service_name: str | None = None
+    conversation_summary_updated_at: datetime | None = None
     created_at: datetime
 
 

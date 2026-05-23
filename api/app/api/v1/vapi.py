@@ -419,15 +419,16 @@ async def vapi_webhook(
             persisted_messages_count=persisted_messages_count,
         )
 
-        # Generate the conversation summary on call end even when no booking
-        # was created (e.g. quote-only call, hand-off, customer hung up after
-        # intake). The lead detail page expects a summary regardless of
-        # booking outcome. Skipped if the agent already set one mid-call.
+        # Generate the conversation summary on call end. force=True because
+        # the end-of-call transcript is the canonical record of the call —
+        # any earlier summary (from the agent's update_lead_intake or an
+        # in-call create_booking) was based on partial info and may miss
+        # post-booking turns ("oh, the gate code is 1234").
         if conv.lead_id:
             lead = await db.get(Lead, conv.lead_id)
             if lead is not None:
                 try:
-                    await ensure_lead_summary(db, lead)
+                    await ensure_lead_summary(db, lead, force=True)
                 except Exception as exc:
                     log.warning(
                         "vapi.end_of_call.summary_error",

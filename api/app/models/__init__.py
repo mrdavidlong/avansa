@@ -187,6 +187,11 @@ class Lead(Base, UUIDPKMixin, TimestampMixin):
     source: Mapped[str | None] = mapped_column(String(64))  # web_chat, phone, sms, etc.
     intake_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     conversation_summary: Mapped[str | None] = mapped_column(Text)
+    # Timestamp of the last summary write — drives the freshness check in
+    # ensure_lead_summary so post-booking chat turns trigger a regeneration.
+    conversation_summary_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
     score: Mapped[int | None] = mapped_column(Integer)
 
     @property

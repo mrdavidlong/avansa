@@ -16,6 +16,7 @@ persist the result on ``lead.conversation_summary``.
 from __future__ import annotations
 
 import structlog
+from datetime import datetime, timezone
 from uuid import UUID
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -103,16 +104,69 @@ async def summarize_lead_conversation(
     return summary or None
 
 
-async def ensure_lead_summary(db: AsyncSession, lead: Lead) -> None:
-    """Populate ``lead.conversation_summary`` if it's missing and a transcript exists.
+def _as_utc(dt: datetime | None) -> datetime | None:
+    """Coerce a datetime to UTC-aware, treating naive values as already UTC.
 
-    Idempotent: if a summary is already set, this is a no-op. Errors during
-    generation are swallowed so they never block the calling request.
+    SQLite (used in unit tests) drops tzinfo on read, so the same column round-
+    trips as aware in Postgres and naive in SQLite. Comparing the two raises
+    ``TypeError``; normalizing here keeps the logic identical across both.
     """
-    if lead.conversation_summary:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+async def _latest_message_timestamp(db: AsyncSession, lead_id: UUID) -> datetime | None:
+    """Return the created_at of the newest Message for this lead's conversation."""
+    stmt = (
+        select(Message.created_at)
+        .join(Conversation, Conversation.id == Message.conversation_id)
+        .where(Conversation.lead_id == lead_id)
+        .order_by(Message.created_at.desc())
+        .limit(1)
+    )
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def ensure_lead_summary(
+    db: AsyncSession, lead: Lead, force: bool = False
+) -> None:
+    """Populate ``lead.conversation_summary`` when it's missing or stale.
+
+    Freshness rule:
+      * ``force=True`` → always regenerate (use at end-of-call when the full
+        transcript has just been persisted and is canonical).
+      * No existing summary → generate.
+      * Summary exists but a Message is newer than
+        ``conversation_summary_updated_at`` → regenerate.
+      * Otherwise → skip.
+
+    Errors during generation are swallowed so they never block the calling
+    request.
+    """
+    should_generate = force or not lead.conversation_summary
+    if not should_generate:
+        latest = await _latest_message_timestamp(db, lead.id)
+        stamped = lead.conversation_summary_updated_at
+        # Normalize to UTC-aware so naive datetimes (SQLite in tests strips
+        # tzinfo on read) compare cleanly against timezone-aware ones.
+        latest = _as_utc(latest)
+        stamped = _as_utc(stamped)
+        if latest and (stamped is None or latest > stamped):
+            should_generate = True
+
+    if not should_generate:
         return
+
     summary = await summarize_lead_conversation(db, lead.id)
     if summary:
         lead.conversation_summary = summary
+        lead.conversation_summary_updated_at = datetime.now(timezone.utc)
         await db.flush()
-        log.info("lead.conversation_summary.backfilled", lead_id=str(lead.id))
+        log.info(
+            "lead.conversation_summary.written",
+            lead_id=str(lead.id),
+            forced=force,
+        )

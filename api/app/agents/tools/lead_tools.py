@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 import structlog
 from langchain_core.tools import tool
@@ -255,6 +256,9 @@ async def update_lead_intake(
 
         if conversation_summary:
             lead.conversation_summary = conversation_summary
+            # Stamp so the freshness check in ensure_lead_summary won't
+            # regenerate over a still-fresh agent-supplied summary.
+            lead.conversation_summary_updated_at = datetime.now(timezone.utc)
 
         await db.flush()
 
