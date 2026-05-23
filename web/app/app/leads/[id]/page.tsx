@@ -324,7 +324,7 @@ export default async function LeadDetailPage({
                 : "Conversation exists but has no messages yet."}
             </p>
           ) : (
-            <div className="flex flex-col gap-3 max-h-[480px] overflow-y-auto py-1 pr-1">
+            <div className="flex h-[480px] min-h-[200px] resize-y flex-col gap-3 overflow-y-auto py-1 pr-1">
               {conversation.messages.map((msg) => {
                 const isOutbound = msg.direction === "out";
                 return (
