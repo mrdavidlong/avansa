@@ -237,10 +237,12 @@ async def run_vapi_tool_call(
     needs to run. We execute the tool and return the result string.
     """
     from app.agents.tools import (
+        cancel_booking,
         create_booking,
         create_lead,
         get_availability,
         handoff_to_human,
+        reschedule_booking,
         search_knowledge,
         update_lead_intake,
     )
@@ -251,6 +253,8 @@ async def run_vapi_tool_call(
         "update_lead_intake": update_lead_intake,
         "get_availability": get_availability,
         "create_booking": create_booking,
+        "reschedule_booking": reschedule_booking,
+        "cancel_booking": cancel_booking,
         "handoff_to_human": handoff_to_human,
     }
 

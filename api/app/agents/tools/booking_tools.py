@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.agents.context import current_business_id, current_conversation_id, db_session
 from app.agents.tools.tool_logger import write_tool_log
-from app.models import Business, Conversation, Lead, Provider, ServiceCatalogItem
+from app.models import Booking, Business, Conversation, Lead, Provider, ServiceCatalogItem
 
 log = structlog.get_logger()
 MAX_AVAILABILITY_SLOTS = 6
@@ -697,3 +697,211 @@ async def create_booking(
             error=str(exc),
         )
         return f"Unable to create booking: {exc}"
+
+
+async def _active_booking_for_lead(db, biz_uuid, lead_uuid):
+    """Return the latest scheduled booking for a lead, or None.
+
+    Used by reschedule/cancel tools so the agent never has to handle booking
+    UUIDs directly — it always operates against the lead it just created or is
+    currently working with.
+    """
+    stmt = (
+        select(Booking)
+        .where(
+            Booking.business_id == biz_uuid,
+            Booking.lead_id == lead_uuid,
+            Booking.status == "scheduled",
+        )
+        .order_by(Booking.start_time.desc())
+        .limit(1)
+    )
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+@tool
+async def reschedule_booking(
+    lead_id: str,
+    new_start_time: str,
+) -> str:
+    """Move this customer's existing booking to a new time.
+
+    Use when the customer asks to change, move, or reschedule their
+    appointment. Do NOT call create_booking for a change — that creates a
+    second appointment and leaves the original on the calendar.
+
+    Call get_availability first to confirm the new slot is open, then pass the
+    exact start_time from that slot.
+
+    Args:
+        lead_id: The lead UUID returned by create_lead.
+        new_start_time: ISO 8601 datetime string for the new appointment start
+            (e.g. "2026-05-26T14:00:00-07:00"). Copy exactly from
+            get_availability output.
+    """
+    from datetime import datetime
+    from uuid import UUID
+    import re as _re
+    import pytz
+
+    db = db_session.get()
+    business_id = current_business_id.get()
+    inputs = {"lead_id": lead_id, "new_start_time": new_start_time}
+
+    try:
+        biz_uuid = UUID(business_id)
+
+        # Strip surrounding text the agent might pass alongside the UUID.
+        _UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+        m = _re.search(_UUID_RE, lead_id, _re.I)
+        if m:
+            lead_id = m.group()
+
+        # Fall back to the conversation's lead if the agent passed something
+        # that isn't a usable UUID (mirrors create_booking's behavior).
+        if not _re.fullmatch(_UUID_RE, lead_id, _re.I):
+            conv_id = current_conversation_id.get(None)
+            if conv_id:
+                conv = await db.get(Conversation, UUID(conv_id))
+                if conv and conv.lead_id:
+                    lead_id = str(conv.lead_id)
+        if not _re.fullmatch(_UUID_RE, lead_id, _re.I):
+            return (
+                "Unable to reschedule: lead_id must be the UUID returned by "
+                "create_lead. Call create_lead first."
+            )
+
+        booking = await _active_booking_for_lead(db, biz_uuid, UUID(lead_id))
+        if booking is None:
+            return (
+                "Unable to reschedule: no active booking found for this customer. "
+                "If they don't have an existing appointment, use create_booking instead."
+            )
+
+        business = await db.get(Business, biz_uuid)
+        tz_name = business.timezone if business else "America/Los_Angeles"
+        local_tz = pytz.timezone(tz_name)
+
+        start_dt = datetime.fromisoformat(new_start_time)
+        if start_dt.tzinfo is None:
+            start_dt = local_tz.localize(start_dt)
+
+        duration = booking.end_time - booking.start_time
+        end_dt = start_dt + duration
+
+        from app.adapters.booking.factory import get_booking_adapter
+        from app.adapters.booking.base import ReschedulePayload
+
+        adapter = await get_booking_adapter(db, biz_uuid)
+        result = await adapter.reschedule_booking(
+            booking.id,
+            ReschedulePayload(start_time=start_dt, end_time=end_dt),
+        )
+
+        log.info(
+            "db.booking.reschedule",
+            business_id=business_id,
+            booking_id=str(result.booking_id),
+            lead_id=lead_id,
+            new_start_utc=start_dt.astimezone(pytz.UTC).isoformat(),
+            new_end_utc=end_dt.astimezone(pytz.UTC).isoformat(),
+            sync_status=result.sync_status,
+        )
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="reschedule_booking",
+            input_data=inputs,
+            output_data={"booking_id": str(result.booking_id)},
+        )
+
+        local_start = start_dt.astimezone(local_tz)
+        return (
+            f"Booking rescheduled (ID: {result.booking_id}). "
+            f"New time: {local_start.strftime('%A %B %-d at %-I:%M %p')}."
+        )
+
+    except Exception as exc:
+        log.error("reschedule_booking.error", error=str(exc))
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="reschedule_booking",
+            input_data=inputs,
+            error=str(exc),
+        )
+        return f"Unable to reschedule booking: {exc}"
+
+
+@tool
+async def cancel_booking(
+    lead_id: str,
+    reason: str | None = None,
+) -> str:
+    """Cancel this customer's existing booking.
+
+    Use when the customer explicitly asks to cancel their appointment.
+
+    Args:
+        lead_id: The lead UUID returned by create_lead.
+        reason: Optional short reason for the cancellation (e.g. "customer
+            request").
+    """
+    from uuid import UUID
+    import re as _re
+
+    db = db_session.get()
+    business_id = current_business_id.get()
+    inputs = {"lead_id": lead_id, "reason": reason}
+
+    try:
+        biz_uuid = UUID(business_id)
+
+        _UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+        m = _re.search(_UUID_RE, lead_id, _re.I)
+        if m:
+            lead_id = m.group()
+        if not _re.fullmatch(_UUID_RE, lead_id, _re.I):
+            conv_id = current_conversation_id.get(None)
+            if conv_id:
+                conv = await db.get(Conversation, UUID(conv_id))
+                if conv and conv.lead_id:
+                    lead_id = str(conv.lead_id)
+        if not _re.fullmatch(_UUID_RE, lead_id, _re.I):
+            return "Unable to cancel: lead_id must be the UUID returned by create_lead."
+
+        booking = await _active_booking_for_lead(db, biz_uuid, UUID(lead_id))
+        if booking is None:
+            return "Unable to cancel: no active booking found for this customer."
+
+        from app.adapters.booking.factory import get_booking_adapter
+
+        adapter = await get_booking_adapter(db, biz_uuid)
+        result = await adapter.cancel_booking(booking.id, reason=reason or "customer request")
+
+        log.info(
+            "db.booking.cancel",
+            business_id=business_id,
+            booking_id=str(result.booking_id),
+            lead_id=lead_id,
+            reason=result.reason,
+        )
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="cancel_booking",
+            input_data=inputs,
+            output_data={"booking_id": str(result.booking_id)},
+        )
+        return f"Booking cancelled (ID: {result.booking_id})."
+
+    except Exception as exc:
+        log.error("cancel_booking.error", error=str(exc))
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="cancel_booking",
+            input_data=inputs,
+            error=str(exc),
+        )
+        return f"Unable to cancel booking: {exc}"

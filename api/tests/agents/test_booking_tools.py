@@ -10,7 +10,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.context import current_business_id, current_conversation_id, db_session
-from app.agents.tools.booking_tools import _parse_date_preference, create_booking, get_availability
+from app.agents.tools.booking_tools import (
+    _parse_date_preference,
+    cancel_booking,
+    create_booking,
+    get_availability,
+    reschedule_booking,
+)
 from app.models import (
     Booking,
     Business,
@@ -835,3 +841,156 @@ async def test_create_booking_routes_to_google_calendar_when_integration_exists(
     assert booking.external_system == "google_calendar"
     assert booking.external_booking_id == "gcal-event-123"
     assert booking.sync_status == "synced"
+
+
+async def _seed_lead_with_booking(
+    db: AsyncSession,
+    booking_start: datetime,
+    booking_end: datetime,
+) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID]:
+    """Return (business_id, lead_id, provider_id, booking_id) for a seeded fixture.
+
+    Provider availability spans the whole work day Monday–Friday so the
+    rescheduled slot in the reschedule test (an arbitrary weekday slot) won't
+    collide with availability gaps inside the adapter.
+    """
+    business_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    lead_id = uuid.uuid4()
+    booking_id = uuid.uuid4()
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="Furnace Repair",
+            duration_min=90,
+        )
+    )
+    db.add(
+        Provider(
+            id=provider_id,
+            business_id=business_id,
+            name="Mike Patterson",
+            skills_json=[],
+        )
+    )
+    for weekday in range(5):
+        db.add(
+            ProviderAvailability(
+                provider_id=provider_id,
+                weekday=weekday,
+                start_time=time(8, 0),
+                end_time=time(17, 0),
+            )
+        )
+    db.add(Lead(id=lead_id, business_id=business_id, stage="booked", service_id=service_id))
+    db.add(
+        Booking(
+            id=booking_id,
+            business_id=business_id,
+            lead_id=lead_id,
+            service_id=service_id,
+            provider_id=provider_id,
+            start_time=booking_start,
+            end_time=booking_end,
+            status="scheduled",
+        )
+    )
+    await db.flush()
+    return business_id, lead_id, provider_id, booking_id
+
+
+async def test_reschedule_booking_updates_existing_row(db: AsyncSession) -> None:
+    """The customer's existing booking is updated in place — no duplicate row."""
+    original_start = datetime(2026, 5, 27, 16, 0, tzinfo=timezone.utc)  # Wed 9 AM PDT
+    original_end = original_start + timedelta(minutes=90)
+    business_id, lead_id, _provider_id, booking_id = await _seed_lead_with_booking(
+        db, original_start, original_end
+    )
+
+    new_start = datetime(2026, 5, 26, 21, 0, tzinfo=timezone.utc)  # Tue 2 PM PDT
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await reschedule_booking.ainvoke(
+            {"lead_id": str(lead_id), "new_start_time": new_start.isoformat()}
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    assert "rescheduled" in result.lower()
+
+    bookings = (await db.execute(select(Booking))).scalars().all()
+    assert len(bookings) == 1, "Reschedule must not create a duplicate booking row"
+    assert bookings[0].id == booking_id
+    assert bookings[0].start_time.replace(tzinfo=timezone.utc) == new_start
+    # Duration preserved (90 minutes).
+    assert (bookings[0].end_time - bookings[0].start_time) == timedelta(minutes=90)
+
+
+async def test_reschedule_returns_error_when_no_active_booking(db: AsyncSession) -> None:
+    """If the lead has no scheduled booking, the tool returns a helpful error."""
+    business_id = uuid.uuid4()
+    lead_id = uuid.uuid4()
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(Lead(id=lead_id, business_id=business_id, stage="new"))
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await reschedule_booking.ainvoke(
+            {
+                "lead_id": str(lead_id),
+                "new_start_time": datetime(2026, 5, 26, 21, 0, tzinfo=timezone.utc).isoformat(),
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    assert "no active booking" in result.lower()
+
+
+async def test_cancel_booking_marks_existing_as_cancelled(db: AsyncSession) -> None:
+    start = datetime(2026, 5, 27, 16, 0, tzinfo=timezone.utc)
+    end = start + timedelta(minutes=90)
+    business_id, lead_id, _provider_id, booking_id = await _seed_lead_with_booking(
+        db, start, end
+    )
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await cancel_booking.ainvoke(
+            {"lead_id": str(lead_id), "reason": "customer changed mind"}
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    assert "cancelled" in result.lower()
+    booking = await db.get(Booking, booking_id)
+    assert booking is not None
+    assert booking.status == "cancelled"

@@ -308,6 +308,57 @@ class AgentConfigService:
             {
                 "type": "function",
                 "function": {
+                    "name": "reschedule_booking",
+                    "description": (
+                        "Move the customer's existing booking to a new time. Use when "
+                        "the customer asks to change, move, or reschedule their "
+                        "appointment. Do NOT call create_booking to change an "
+                        "appointment — that creates a duplicate and leaves the "
+                        "original on the calendar."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "lead_id": {
+                                "type": "string",
+                                "description": "The lead_id returned by create_lead.",
+                            },
+                            "new_start_time": {
+                                "type": "string",
+                                "description": (
+                                    "The ISO 8601 start_time of the new slot, copied "
+                                    "exactly from the accepted get_availability output."
+                                ),
+                            },
+                        },
+                        "required": ["lead_id", "new_start_time"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "cancel_booking",
+                    "description": "Cancel the customer's existing booking when they explicitly ask to cancel.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "lead_id": {
+                                "type": "string",
+                                "description": "The lead_id returned by create_lead.",
+                            },
+                            "reason": {
+                                "type": "string",
+                                "description": "Optional short reason (e.g. 'customer request').",
+                            },
+                        },
+                        "required": ["lead_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "search_knowledge",
                     "description": (
                         "Search the knowledge base for business-specific context: service areas, "
