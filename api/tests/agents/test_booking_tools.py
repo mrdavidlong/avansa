@@ -604,12 +604,13 @@ async def test_get_availability_does_not_cursor_without_more_times_intent(
     assert "8:00 AM" in result
 
 
-async def test_get_availability_excludes_lead_own_booking_when_for_reschedule(
+async def test_get_availability_auto_excludes_lead_own_booking(
     db: AsyncSession,
 ) -> None:
-    """When for_reschedule=True, the customer's own booking must not block
-    nearby slots — otherwise they can never move to a time that overlaps with
-    their current appointment.
+    """When a conversation lead already has a scheduled booking, it must be
+    auto-excluded from overlap — otherwise the customer can never reschedule
+    onto a time that overlaps with their current appointment. The agent does
+    NOT need to pass for_reschedule; auto-detect handles it.
     """
     import pytz
 
@@ -660,41 +661,44 @@ async def test_get_availability_excludes_lead_own_booking_when_for_reschedule(
 
     token_db = db_session.set(db)
     token_biz = current_business_id.set(str(business_id))
-    token_conv = current_conversation_id.set(str(conversation_id))
     try:
-        # Without for_reschedule: 1:00-2:30 should be unbookable.
-        blocking_result = await get_availability.ainvoke({
+        # No conversation context — the booking is unknown to the request,
+        # so its time blocks any overlapping slot (1:00-2:30 PM zone).
+        no_context_result = await get_availability.ainvoke({
             "service_type": "AC Repair",
             "date_preference": target_day.isoformat(),
         })
 
-        # With for_reschedule: 1:00 PM (and other overlapping times) should
-        # appear as available.
-        reschedule_result = await get_availability.ainvoke({
-            "service_type": "AC Repair",
-            "date_preference": target_day.isoformat(),
-            "for_reschedule": True,
-        })
+        # With conversation context (lead has the booking) — auto-excluded
+        # from overlap. for_reschedule is NOT passed; auto-detect alone is
+        # enough.
+        token_conv = current_conversation_id.set(str(conversation_id))
+        try:
+            with_context_result = await get_availability.ainvoke({
+                "service_type": "AC Repair",
+                "date_preference": target_day.isoformat(),
+            })
+        finally:
+            current_conversation_id.reset(token_conv)
     finally:
         db_session.reset(token_db)
         current_business_id.reset(token_biz)
-        current_conversation_id.reset(token_conv)
 
-    assert "1:00 PM" not in blocking_result
-    assert "2:00 PM" not in blocking_result
+    assert "1:00 PM" not in no_context_result
+    assert "2:00 PM" not in no_context_result
     # Nearby times (which overlap with the current booking) reappear once the
-    # booking is excluded from the overlap check.
-    assert "2:00 PM" in reschedule_result
+    # booking is auto-excluded from the overlap check.
+    assert "2:00 PM" in with_context_result
     # But the customer's EXACT current slot (1:00 PM start) must still be
     # hidden — no point offering them the time they're trying to move away from.
-    reschedule_slot_lines = [
+    with_context_slot_lines = [
         line
-        for line in reschedule_result.splitlines()
+        for line in with_context_result.splitlines()
         if line.strip().startswith(("1.", "2.", "3.", "4.", "5.", "6."))
     ]
-    assert reschedule_slot_lines
-    assert all("1:00 PM to" not in line for line in reschedule_slot_lines), (
-        f"current 1:00 PM slot must be hidden: {reschedule_slot_lines}"
+    assert with_context_slot_lines
+    assert all("1:00 PM to" not in line for line in with_context_slot_lines), (
+        f"current 1:00 PM slot must be hidden: {with_context_slot_lines}"
     )
 
 
@@ -1138,6 +1142,42 @@ async def test_reschedule_booking_updates_existing_row(db: AsyncSession) -> None
     assert bookings[0].start_time.replace(tzinfo=timezone.utc) == new_start
     # Duration preserved (90 minutes).
     assert (bookings[0].end_time - bookings[0].start_time) == timedelta(minutes=90)
+
+
+async def test_create_booking_refuses_when_lead_has_active_booking(db: AsyncSession) -> None:
+    """create_booking must refuse if the lead already has an active scheduled
+    booking — otherwise the agent's "should-have-rescheduled" bug produces
+    duplicate calendar rows. Agent should be told to use reschedule_booking.
+    """
+    original_start = datetime(2026, 5, 27, 16, 0, tzinfo=timezone.utc)  # Wed 9 AM PDT
+    original_end = original_start + timedelta(minutes=90)
+    business_id, lead_id, provider_id, booking_id = await _seed_lead_with_booking(
+        db, original_start, original_end
+    )
+
+    # Try to create a second booking on Tue 2 PM PDT.
+    new_start = datetime(2026, 5, 26, 21, 0, tzinfo=timezone.utc)
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await create_booking.ainvoke({
+            "lead_id": str(lead_id),
+            "provider_id": str(provider_id),
+            "service_type": "Furnace Repair",
+            "start_time": new_start.isoformat(),
+        })
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    assert "already has an active appointment" in result.lower()
+    assert "reschedule_booking" in result
+    # Original booking untouched, no duplicate row created.
+    bookings = (await db.execute(select(Booking))).scalars().all()
+    assert len(bookings) == 1
+    assert bookings[0].id == booking_id
+    assert bookings[0].start_time.replace(tzinfo=timezone.utc) == original_start
 
 
 async def test_reschedule_rejects_time_outside_provider_availability(db: AsyncSession) -> None:

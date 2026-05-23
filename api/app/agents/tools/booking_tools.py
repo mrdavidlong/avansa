@@ -264,9 +264,10 @@ async def get_availability(
         service_type: The service name (e.g. "AC Repair", "Furnace Tune-Up").
         date_preference: When the customer wants the appointment. Examples:
             "tomorrow", "this week", "next week", "2026-05-15".
-        for_reschedule: Set True when checking availability for a customer who
-            already has a booking and is moving it. Excludes that booking from
-            the overlap check so its current slot is offered as available.
+        for_reschedule: Optional hint that the customer is moving an existing
+            booking. The tool auto-detects this case anyway (any active booking
+            on the conversation's lead is excluded from overlap), so this is
+            purely diagnostic — safe to omit.
     """
     from datetime import datetime, timedelta
     from uuid import UUID
@@ -275,7 +276,11 @@ async def get_availability(
 
     db = db_session.get()
     business_id = current_business_id.get()
-    inputs = {"service_type": service_type, "date_preference": date_preference}
+    inputs = {
+        "service_type": service_type,
+        "date_preference": date_preference,
+        "for_reschedule": for_reschedule,
+    }
 
     try:
         biz_uuid = UUID(business_id)
@@ -323,26 +328,27 @@ async def get_availability(
 
         adapter = NativeCalendarAdapter(db)
 
-        # When the customer is rescheduling, look up their active booking IDs
-        # so the overlap check ignores them (otherwise their current slot
-        # blocks itself and nearby times).
+        # Auto-exclude this lead's existing active bookings from the overlap
+        # check. If the customer has a booking and is asking about times, they
+        # are almost certainly rescheduling — their own slot shouldn't block
+        # itself or nearby times. The `for_reschedule` flag is kept as a hint
+        # for clarity but is no longer load-bearing for correctness.
         exclude_booking_ids: tuple[str, ...] = ()
-        if for_reschedule:
-            conv_id = current_conversation_id.get(None)
-            if conv_id:
-                try:
-                    conv = await db.get(Conversation, UUID(conv_id))
-                except ValueError:
-                    conv = None
-                if conv and conv.lead_id:
-                    booking_rows = await db.execute(
-                        select(Booking.id).where(
-                            Booking.business_id == biz_uuid,
-                            Booking.lead_id == conv.lead_id,
-                            Booking.status == "scheduled",
-                        )
+        conv_id = current_conversation_id.get(None)
+        if conv_id:
+            try:
+                conv = await db.get(Conversation, UUID(conv_id))
+            except ValueError:
+                conv = None
+            if conv and conv.lead_id:
+                booking_rows = await db.execute(
+                    select(Booking.id).where(
+                        Booking.business_id == biz_uuid,
+                        Booking.lead_id == conv.lead_id,
+                        Booking.status == "scheduled",
                     )
-                    exclude_booking_ids = tuple(str(bid) for bid in booking_rows.scalars().all())
+                )
+                exclude_booking_ids = tuple(str(bid) for bid in booking_rows.scalars().all())
 
         local_start_hour, local_end_hour = _time_preference_bounds(date_preference)
         wants_more_times = _is_more_times_intent(date_preference)
@@ -575,6 +581,24 @@ async def create_booking(
                 "Unable to create booking: lead_id must be the UUID returned by "
                 "create_lead for this customer. Call create_lead first, then pass "
                 "that returned lead_id to create_booking."
+            )
+
+        # Refuse if this lead already has an active scheduled booking — that's
+        # almost always a "should have rescheduled" bug. Caller should switch
+        # to reschedule_booking. Without this guard, duplicate bookings end up
+        # on the calendar (the original is never freed).
+        existing = await _active_booking_for_lead(db, biz_uuid, UUID(lead_id))
+        if existing is not None:
+            log.warning(
+                "create_booking.duplicate_blocked",
+                lead_id=lead_id,
+                existing_booking_id=str(existing.id),
+            )
+            return (
+                "Unable to create booking: this customer already has an active "
+                "appointment. To change the time, call reschedule_booking with the "
+                "new start_time instead — create_booking would leave a duplicate "
+                "on the calendar."
             )
 
         provider = await db.get(Provider, UUID(provider_id))
