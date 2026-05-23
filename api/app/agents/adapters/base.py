@@ -46,6 +46,10 @@ class AvailabilityRequest:
     local_start_hour: int | None = None
     local_end_hour: int | None = None
     after_start_time: datetime | None = None
+    # Bookings to treat as if they didn't exist when computing overlaps.
+    # Used during reschedule so the customer's own existing booking doesn't
+    # block the slot they're trying to move into.
+    exclude_booking_ids: tuple[str, ...] = ()
 
 
 @dataclass

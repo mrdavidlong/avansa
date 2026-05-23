@@ -48,6 +48,27 @@ def _is_today_preference(preference: str) -> bool:
     )
 
 
+def _is_more_times_intent(preference: str) -> bool:
+    """Detect whether the customer is asking for slots AFTER the ones already offered.
+
+    The cursor in _last_offered_after_start_time skips past previously-offered
+    slots. That's right for "any later options?" but wrong for a same-day
+    re-call where the customer is picking a slot they already saw — the cursor
+    would hide the slot they want. Only fire the cursor on explicit
+    later/more/after intent.
+    """
+    preference_lower = preference.lower()
+    more_phrases = (
+        "later", "after that", "after this", "afterwards",
+        "more option", "more options", "more slot", "more slots", "more time", "more times",
+        "another time", "another option", "another slot",
+        "different time", "different option", "different slot",
+        "any other", "anything else", "what else", "else available",
+        "next available", "show more", "show me more", "any more",
+    )
+    return any(phrase in preference_lower for phrase in more_phrases)
+
+
 async def _save_last_offered_slots(
     *,
     conversation_id: str | None,
@@ -232,6 +253,7 @@ def _parse_date_preference(preference: str, today: "date | None" = None) -> tupl
 async def get_availability(
     service_type: str,
     date_preference: str = "this week",
+    for_reschedule: bool = False,
 ) -> str:
     """Check available appointment slots for a service.
 
@@ -242,6 +264,9 @@ async def get_availability(
         service_type: The service name (e.g. "AC Repair", "Furnace Tune-Up").
         date_preference: When the customer wants the appointment. Examples:
             "tomorrow", "this week", "next week", "2026-05-15".
+        for_reschedule: Set True when checking availability for a customer who
+            already has a booking and is moving it. Excludes that booking from
+            the overlap check so its current slot is offered as available.
     """
     from datetime import datetime, timedelta
     from uuid import UUID
@@ -297,14 +322,39 @@ async def get_availability(
         from app.agents.adapters.base import AvailabilityRequest
 
         adapter = NativeCalendarAdapter(db)
+
+        # When the customer is rescheduling, look up their active booking IDs
+        # so the overlap check ignores them (otherwise their current slot
+        # blocks itself and nearby times).
+        exclude_booking_ids: tuple[str, ...] = ()
+        if for_reschedule:
+            conv_id = current_conversation_id.get(None)
+            if conv_id:
+                try:
+                    conv = await db.get(Conversation, UUID(conv_id))
+                except ValueError:
+                    conv = None
+                if conv and conv.lead_id:
+                    booking_rows = await db.execute(
+                        select(Booking.id).where(
+                            Booking.business_id == biz_uuid,
+                            Booking.lead_id == conv.lead_id,
+                            Booking.status == "scheduled",
+                        )
+                    )
+                    exclude_booking_ids = tuple(str(bid) for bid in booking_rows.scalars().all())
+
         local_start_hour, local_end_hour = _time_preference_bounds(date_preference)
-        after_start_time = await _last_offered_after_start_time(
-            conversation_id=current_conversation_id.get(None),
-            service_name=service.name,
-            date_start=date_start,
-            date_end=date_end,
-            local_tz=local_tz,
-        )
+        wants_more_times = _is_more_times_intent(date_preference)
+        after_start_time = None
+        if wants_more_times:
+            after_start_time = await _last_offered_after_start_time(
+                conversation_id=current_conversation_id.get(None),
+                service_name=service.name,
+                date_start=date_start,
+                date_end=date_end,
+                local_tz=local_tz,
+            )
         raw_slots = await adapter.get_availability(
             AvailabilityRequest(
                 business_id=business_id,
@@ -315,6 +365,7 @@ async def get_availability(
                 local_start_hour=local_start_hour,
                 local_end_hour=local_end_hour,
                 after_start_time=after_start_time,
+                exclude_booking_ids=exclude_booking_ids,
             )
         )
         raw_slots = sorted(raw_slots, key=lambda slot: (slot.start, slot.provider_name))
@@ -327,13 +378,15 @@ async def get_availability(
         if not slots and date_start == date_end:
             fallback_date_start = date_start + timedelta(days=1)
             fallback_date_end = date_start + timedelta(days=7)
-            fallback_after_start_time = await _last_offered_after_start_time(
-                conversation_id=current_conversation_id.get(None),
-                service_name=service.name,
-                date_start=fallback_date_start,
-                date_end=fallback_date_end,
-                local_tz=local_tz,
-            )
+            fallback_after_start_time = None
+            if wants_more_times:
+                fallback_after_start_time = await _last_offered_after_start_time(
+                    conversation_id=current_conversation_id.get(None),
+                    service_name=service.name,
+                    date_start=fallback_date_start,
+                    date_end=fallback_date_end,
+                    local_tz=local_tz,
+                )
             # Drop time-of-day constraint for fallback: the customer's primary request
             # failed, so we want the nearest available slot regardless of time of day.
             fallback_raw_slots = await adapter.get_availability(
@@ -344,6 +397,7 @@ async def get_availability(
                     date_range_end=fallback_date_end,
                     limit=MAX_AVAILABILITY_SLOTS,
                     after_start_time=fallback_after_start_time,
+                    exclude_booking_ids=exclude_booking_ids,
                 )
             )
             fallback_raw_slots = sorted(
@@ -788,6 +842,45 @@ async def reschedule_booking(
 
         duration = booking.end_time - booking.start_time
         end_dt = start_dt + duration
+
+        # Validate the new slot the same way create_booking does — otherwise
+        # reschedule can land outside provider working hours. Exclude this
+        # booking so it doesn't block itself as an overlap.
+        from app.agents.adapters.native import NativeCalendarAdapter
+        from app.agents.adapters.base import AvailabilityRequest
+
+        native_adapter = NativeCalendarAdapter(db)
+        local_start = start_dt.astimezone(local_tz)
+        valid_slots = await native_adapter.get_availability(
+            AvailabilityRequest(
+                business_id=business_id,
+                service_id=str(booking.service_id),
+                date_range_start=local_start.date(),
+                date_range_end=local_start.date(),
+                exclude_booking_ids=(str(booking.id),),
+            )
+        )
+        selected_start_utc = start_dt.astimezone(pytz.UTC)
+        slot_is_available = any(
+            slot.provider_id == str(booking.provider_id)
+            and slot.start.astimezone(pytz.UTC) == selected_start_utc
+            for slot in valid_slots
+        )
+        if not slot_is_available:
+            log.warning(
+                "reschedule_booking.slot_not_available",
+                business_id=business_id,
+                lead_id=lead_id,
+                booking_id=str(booking.id),
+                provider_id=str(booking.provider_id),
+                requested_start_utc=selected_start_utc.isoformat(),
+                requested_start_local=local_start.strftime("%a %b %-d %-I:%M %p %Z"),
+                available_slot_count=len(valid_slots),
+            )
+            return (
+                "Unable to reschedule: that time is not available for this provider. "
+                "Call get_availability with for_reschedule=true and offer one of the returned slots."
+            )
 
         from app.adapters.booking.factory import get_booking_adapter
         from app.adapters.booking.base import ReschedulePayload

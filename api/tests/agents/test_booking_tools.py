@@ -482,10 +482,12 @@ async def test_get_availability_uses_last_offered_slots_as_more_times_cursor(
     token_biz = current_business_id.set(str(business_id))
     token_conv = current_conversation_id.set(str(conversation_id))
     try:
+        # "more options" intent must trigger the cursor — earlier offered slots
+        # are skipped, only later ones returned.
         result = await get_availability.ainvoke(
             {
                 "service_type": "Furnace Repair",
-                "date_preference": target_day.isoformat(),
+                "date_preference": f"more options {target_day.isoformat()}",
             }
         )
     finally:
@@ -497,6 +499,203 @@ async def test_get_availability_uses_last_offered_slots_as_more_times_cursor(
     assert "10:30 AM" not in result
     assert "11:00 AM" in result
     assert "11:30 AM" in result
+
+
+async def test_get_availability_does_not_cursor_without_more_times_intent(
+    db: AsyncSession,
+) -> None:
+    """A same-day re-call with a bare date phrase must NOT skip earlier slots.
+
+    Regression: previously, any second call with the same service/date triggered
+    the cursor, hiding slots the customer was actively trying to pick (e.g. they
+    say "2pm" and the agent re-calls get_availability with date_preference="today"
+    — earlier slots like 2:00 PM should still appear).
+    """
+    import pytz
+
+    business_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    target_day = date.today() + timedelta(days=7)
+    local_tz = pytz.timezone("America/Los_Angeles")
+
+    previous_start_times = [
+        local_tz.localize(datetime.combine(target_day, time(hour, minute))).astimezone(timezone.utc)
+        for hour, minute in [(8, 0), (8, 30), (9, 0), (9, 30), (10, 0), (10, 30)]
+    ]
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        Conversation(
+            id=conversation_id,
+            business_id=business_id,
+            channel="chat",
+            status="open",
+            state_json={
+                "last_offered_slots": [
+                    {
+                        "label": "previous",
+                        "service_name": "Furnace Repair",
+                        "provider": "Carlos Reyes",
+                        "provider_id": str(provider_id),
+                        "start_time": start.isoformat(),
+                        "end_time": (start + timedelta(minutes=90)).isoformat(),
+                        "local_date": target_day.isoformat(),
+                        "local_start_time": start.astimezone(local_tz).strftime("%-I:%M %p"),
+                        "local_end_time": (start + timedelta(minutes=90)).astimezone(local_tz).strftime("%-I:%M %p"),
+                    }
+                    for start in previous_start_times
+                ]
+            },
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="Furnace Repair",
+            duration_min=90,
+        )
+    )
+    db.add(
+        Provider(
+            id=provider_id,
+            business_id=business_id,
+            name="Carlos Reyes",
+            skills_json=[],
+        )
+    )
+    db.add(
+        ProviderAvailability(
+            provider_id=provider_id,
+            weekday=target_day.weekday(),
+            start_time=time(8, 0),
+            end_time=time(18, 0),
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation_id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": "Furnace Repair",
+                "date_preference": target_day.isoformat(),
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    # Earlier offered slots must still be reachable on a same-day re-call without
+    # explicit "more/later" intent.
+    assert "8:00 AM" in result
+
+
+async def test_get_availability_excludes_lead_own_booking_when_for_reschedule(
+    db: AsyncSession,
+) -> None:
+    """When for_reschedule=True, the customer's own booking must not block
+    nearby slots — otherwise they can never move to a time that overlaps with
+    their current appointment.
+    """
+    import pytz
+
+    business_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    lead_id = uuid.uuid4()
+    booking_id = uuid.uuid4()
+    target_day = date.today() + timedelta(days=7)
+    local_tz = pytz.timezone("America/Los_Angeles")
+
+    # Booking 1:00 PM - 2:30 PM on target_day. Without exclusion this would
+    # block any slot from 12:40 PM (with 20-min travel buffer) through 2:50 PM.
+    booking_start_utc = local_tz.localize(
+        datetime.combine(target_day, time(13, 0))
+    ).astimezone(timezone.utc)
+    booking_end_utc = booking_start_utc + timedelta(minutes=90)
+
+    db.add(Business(id=business_id, name="Test HVAC", timezone="America/Los_Angeles", vertical="hvac", plan="standard"))
+    db.add(ServiceCatalogItem(id=service_id, business_id=business_id, name="AC Repair", duration_min=90))
+    db.add(Provider(id=provider_id, business_id=business_id, name="Mike Patterson", skills_json=[]))
+    # Window 12 PM - 6 PM: the 1-2:30 PM booking blocks 12:00-2:30 PM slots,
+    # leaving 3:00 PM+ free. So without for_reschedule we get later-only slots
+    # (no "1:00 PM" / "2:00 PM" in labels). With for_reschedule those earlier
+    # times reappear. Wide enough that the fallback-to-next-week path doesn't
+    # trigger (which would return next week's free slots and pollute assertions).
+    db.add(ProviderAvailability(provider_id=provider_id, weekday=target_day.weekday(), start_time=time(12, 0), end_time=time(18, 0)))
+    db.add(Lead(id=lead_id, business_id=business_id, stage="booked", service_id=service_id))
+    db.add(Booking(
+        id=booking_id,
+        business_id=business_id,
+        lead_id=lead_id,
+        service_id=service_id,
+        provider_id=provider_id,
+        start_time=booking_start_utc,
+        end_time=booking_end_utc,
+        status="scheduled",
+    ))
+    db.add(Conversation(
+        id=conversation_id,
+        business_id=business_id,
+        lead_id=lead_id,
+        channel="chat",
+        status="open",
+    ))
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation_id))
+    try:
+        # Without for_reschedule: 1:00-2:30 should be unbookable.
+        blocking_result = await get_availability.ainvoke({
+            "service_type": "AC Repair",
+            "date_preference": target_day.isoformat(),
+        })
+
+        # With for_reschedule: 1:00 PM (and other overlapping times) should
+        # appear as available.
+        reschedule_result = await get_availability.ainvoke({
+            "service_type": "AC Repair",
+            "date_preference": target_day.isoformat(),
+            "for_reschedule": True,
+        })
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    assert "1:00 PM" not in blocking_result
+    assert "2:00 PM" not in blocking_result
+    # Nearby times (which overlap with the current booking) reappear once the
+    # booking is excluded from the overlap check.
+    assert "2:00 PM" in reschedule_result
+    # But the customer's EXACT current slot (1:00 PM start) must still be
+    # hidden — no point offering them the time they're trying to move away from.
+    reschedule_slot_lines = [
+        line
+        for line in reschedule_result.splitlines()
+        if line.strip().startswith(("1.", "2.", "3.", "4.", "5.", "6."))
+    ]
+    assert reschedule_slot_lines
+    assert all("1:00 PM to" not in line for line in reschedule_slot_lines), (
+        f"current 1:00 PM slot must be hidden: {reschedule_slot_lines}"
+    )
 
 
 async def test_get_availability_honors_afternoon_preference(
@@ -939,6 +1138,40 @@ async def test_reschedule_booking_updates_existing_row(db: AsyncSession) -> None
     assert bookings[0].start_time.replace(tzinfo=timezone.utc) == new_start
     # Duration preserved (90 minutes).
     assert (bookings[0].end_time - bookings[0].start_time) == timedelta(minutes=90)
+
+
+async def test_reschedule_rejects_time_outside_provider_availability(db: AsyncSession) -> None:
+    """Rescheduling to a time outside the provider's working hours must fail.
+
+    Regression: previously reschedule only checked overlap with other bookings,
+    so e.g. moving a Saturday booking to 3 PM when the provider works
+    Saturday 9 AM-1 PM would silently succeed.
+    """
+    original_start = datetime(2026, 5, 27, 16, 0, tzinfo=timezone.utc)  # Wed 9 AM PDT
+    original_end = original_start + timedelta(minutes=90)
+    business_id, lead_id, _provider_id, booking_id = await _seed_lead_with_booking(
+        db, original_start, original_end
+    )
+
+    # Saturday 3 PM PDT = 22:00 UTC. Provider has no Saturday availability in
+    # the fixture (Mon–Fri only), so this must be rejected.
+    new_start = datetime(2026, 5, 30, 22, 0, tzinfo=timezone.utc)
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await reschedule_booking.ainvoke(
+            {"lead_id": str(lead_id), "new_start_time": new_start.isoformat()}
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    assert "not available" in result.lower()
+    # Booking must be untouched.
+    booking = await db.get(Booking, booking_id)
+    assert booking is not None
+    assert booking.start_time.replace(tzinfo=timezone.utc) == original_start
 
 
 async def test_reschedule_returns_error_when_no_active_booking(db: AsyncSession) -> None:

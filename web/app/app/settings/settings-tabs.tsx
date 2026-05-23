@@ -1776,7 +1776,7 @@ function VoiceAgentTab({
                 onChange={(e) => setIntakeInstructions(e.target.value)}
                 disabled={!live}
                 rows={10}
-                placeholder={`Leave blank for the default. Or list the questions you want the AI to ask, one per line, e.g.:\n1. What service do they need?\n2. How urgent is the service request?\n3. Customer name and best callback number\n4. Other information that the customer wants to provide?\n5. Preferred appointment day/time window — offer two specific options`}
+                placeholder={`Leave blank for the default. Or list the questions you want the AI to ask, one per line, e.g.:\n1. What service do you need?\n2. How urgent is the service request?\n3. Customer name and best callback number\n4. Other information that the customer wants to provide?\n5. Preferred appointment day/time window — offer two specific options`}
                 className="rounded-md border border-slate-200 px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-400 resize-none font-mono"
               />
               <span className="text-xs text-slate-400">Replaces the default intake list in the AI&apos;s system prompt. Customize per your vertical.</span>

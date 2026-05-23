@@ -104,6 +104,18 @@ class NativeCalendarAdapter(BookingAdapter):
             .order_by(Booking.start_time.asc())
         )
         existing_bookings = bookings_result.scalars().all()
+        # During reschedule, the customer's own booking is going to vacate the
+        # slot — don't let it block the new time they're trying to pick. But
+        # we still want to hide its EXACT current slot from the offer list
+        # (no point offering the time the customer is moving away from).
+        current_slot_keys: set[tuple[str, datetime]] = set()
+        if request.exclude_booking_ids:
+            excluded = set(request.exclude_booking_ids)
+            current_bookings = [b for b in existing_bookings if str(b.id) in excluded]
+            existing_bookings = [b for b in existing_bookings if str(b.id) not in excluded]
+            for b in current_bookings:
+                start_utc = b.start_time if b.start_time.tzinfo else b.start_time.replace(tzinfo=timezone.utc)
+                current_slot_keys.add((str(b.provider_id), start_utc))
         # Group by provider_id for fast lookup.
         # Treat naive datetimes as UTC (SQLite test DB doesn't persist tzinfo).
         # Inflate each booking with the same travel buffer enforced at booking
@@ -208,8 +220,14 @@ class NativeCalendarAdapter(BookingAdapter):
                             slot_start_local += timedelta(minutes=30)
                             continue
 
-                        # Check overlap with existing bookings.
                         pid_str = str(provider.id)
+                        # Hide the customer's exact current slot during reschedule —
+                        # they wouldn't pick the time they're trying to leave.
+                        if (pid_str, slot_start_utc) in current_slot_keys:
+                            slot_start_local += timedelta(minutes=30)
+                            continue
+
+                        # Check overlap with existing bookings.
                         overlap = any(
                             b_start < slot_end_utc and b_end > slot_start_utc
                             for b_start, b_end in booked_windows.get(pid_str, [])
