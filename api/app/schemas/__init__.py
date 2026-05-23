@@ -355,6 +355,7 @@ class AgentRead(ORMSchema):
     business_id: UUID
     type: str
     instructions: str | None
+    intake_instructions: str | None
     opening_message: str | None
     use_knowledge: bool
     tone: str
@@ -365,6 +366,7 @@ class AgentRead(ORMSchema):
 
 class AgentUpdate(BaseModel):
     instructions: str | None = None
+    intake_instructions: str | None = None
     opening_message: str | None = None
     tone: str | None = None
     voice_agent_enabled: bool | None = None

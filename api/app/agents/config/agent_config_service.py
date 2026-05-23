@@ -119,6 +119,7 @@ class AgentConfigService:
         description = business.settings_json.get("description", "")
         hours_text = self._hours_text(business.settings_json)
         agent_instructions = agent.instructions if agent else None
+        intake_instructions = agent.intake_instructions if agent else None
 
         biz_tz = pytz.timezone(business.timezone or "America/Los_Angeles")
         now_local = datetime.now(biz_tz)
@@ -139,6 +140,7 @@ class AgentConfigService:
             services=services,
             hours_text=hours_text,
             agent_instructions=agent_instructions,
+            intake_instructions=intake_instructions,
             today=today,
         )
 
@@ -353,7 +355,7 @@ class AgentConfigService:
             "firstMessage": first_message,
             "endCallMessage": "Thanks for calling. Have a great day!",
             "endCallPhrases": ["goodbye", "bye now", "thanks bye"],
-            "maxDurationSeconds": 240,
+            "maxDurationSeconds": 600,
             "silenceTimeoutSeconds": 8 if not voice_agent_enabled else 15,
             "responseDelaySeconds": 0.4,
             "llmRequestDelaySeconds": 0.1,
@@ -392,20 +394,64 @@ class AgentConfigService:
 
         return assistant
 
+    async def _find_existing_vapi_assistant(
+        self, business_id: str, client: httpx.AsyncClient, headers: dict
+    ) -> str | None:
+        """List Vapi assistants and return the id of any one stamped with our
+        business_id in metadata. Self-heals an out-of-sync DB and prevents
+        duplicate creation if a prior deploy raced or crashed before persisting.
+        """
+        try:
+            resp = await client.get("https://api.vapi.ai/assistant", headers=headers)
+            resp.raise_for_status()
+            assistants = resp.json() or []
+        except Exception as exc:
+            log.warning("vapi.list_assistants_failed", error=str(exc))
+            return None
+
+        matches = [
+            a for a in assistants
+            if (a.get("metadata") or {}).get("business_id") == business_id
+        ]
+        if not matches:
+            return None
+        if len(matches) > 1:
+            log.warning(
+                "vapi.duplicate_assistants_detected",
+                business_id=business_id,
+                ids=[a.get("id") for a in matches],
+            )
+        return matches[0].get("id")
+
     async def deploy_to_vapi(self, business_id: str, db: AsyncSession) -> VapiDeployResult:
         """Render the assistant JSON and push it to the Vapi Management API.
 
         Stores the returned vapi_assistant_id in business.settings_json so
         subsequent deploys do a PATCH instead of POST.
+
+        Concurrent-deploy safety:
+          - Layer 1: SELECT business FOR UPDATE serializes deploys per business
+            so a second caller waits and sees the first call's persisted id.
+          - Layer 2: if our DB has no id, list Vapi by metadata.business_id and
+            adopt any existing assistant before falling back to POST.
         """
         from datetime import datetime, timezone
+        from sqlalchemy import select
 
         if not settings.vapi_api_key:
             raise ValueError("VAPI_API_KEY is not configured")
 
-        assistant_json = await self.render_vapi_assistant(business_id, db)
+        # Layer 1: serialize concurrent deploys for the same business.
+        # The lock is released when the surrounding transaction commits (in
+        # get_db) so a second caller reads the just-saved vapi_assistant_id.
+        biz_uuid = UUID(business_id)
+        business = (
+            await db.execute(
+                select(Business).where(Business.id == biz_uuid).with_for_update()
+            )
+        ).scalar_one_or_none()
 
-        business = await db.get(Business, UUID(business_id))
+        assistant_json = await self.render_vapi_assistant(business_id, db)
         existing_id: str | None = business.settings_json.get("vapi_assistant_id") if business else None
 
         headers = {
@@ -414,6 +460,19 @@ class AgentConfigService:
         }
 
         async with httpx.AsyncClient(timeout=30) as client:
+            # Layer 2: if our DB doesn't know about an assistant, check Vapi
+            # before creating a new one. Adopts orphans and prevents duplicates
+            # if our DB ever drifted from Vapi state.
+            if not existing_id:
+                adopted = await self._find_existing_vapi_assistant(business_id, client, headers)
+                if adopted:
+                    log.info(
+                        "vapi.adopted_existing_assistant",
+                        business_id=business_id,
+                        assistant_id=adopted,
+                    )
+                    existing_id = adopted
+
             if existing_id:
                 resp = await client.patch(
                     f"https://api.vapi.ai/assistant/{existing_id}",

@@ -343,6 +343,10 @@ class Agent(Base, UUIDPKMixin, TimestampMixin):
     type: Mapped[str] = mapped_column(String(32), nullable=False)
     # concierge | qualification | booking | followup
     instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Per-business intake questions. Replaces the hardcoded intake block in the
+    # concierge system prompt when set; otherwise the template falls back to a
+    # generic default. Editable from Settings → AI Receptionist.
+    intake_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     opening_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     use_knowledge: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     tone: Mapped[str] = mapped_column(String(64), nullable=False, default="friendly_concise")

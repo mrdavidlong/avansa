@@ -43,9 +43,41 @@ const TIMEZONE_OPTIONS = [
 
 // ── Shared sync helper ─────────────────────────────────────────────────────
 
+// Module-level so every save handler in this tab shares one timer/promise.
+// Rapid saves across tabs (service edit + profile save + voice-agent save…)
+// coalesce into a single Vapi deploy. Without this, each save fires its own
+// deploy and concurrent ones can race the DB-vs-Vapi state.
+const VAPI_DEBOUNCE_MS = 2000;
+let _vapiTimer: ReturnType<typeof setTimeout> | null = null;
+let _vapiPending: Promise<string> | null = null;
+let _vapiResolve: ((v: string) => void) | null = null;
+let _vapiReject: ((e: unknown) => void) | null = null;
+
 async function syncToVapi(): Promise<string> {
-  const result = await api.deployToVapi();
-  return result.deployed_at;
+  // Every caller awaits the same promise — only one underlying API call fires
+  // per debounce window, but every caller sees the deployed_at result.
+  if (!_vapiPending) {
+    _vapiPending = new Promise<string>((res, rej) => {
+      _vapiResolve = res;
+      _vapiReject = rej;
+    });
+  }
+  if (_vapiTimer) clearTimeout(_vapiTimer);
+  _vapiTimer = setTimeout(async () => {
+    const resolve = _vapiResolve;
+    const reject = _vapiReject;
+    _vapiTimer = null;
+    _vapiPending = null;
+    _vapiResolve = null;
+    _vapiReject = null;
+    try {
+      const result = await api.deployToVapi();
+      resolve?.(result.deployed_at);
+    } catch (err) {
+      reject?.(err);
+    }
+  }, VAPI_DEBOUNCE_MS);
+  return _vapiPending;
 }
 
 // ── Root ───────────────────────────────────────────────────────────────────
@@ -1501,6 +1533,7 @@ function VoiceAgentTab({
   const sj = initialBusiness?.settings_json ?? {};
   const [tone, setTone] = useState(initialAgent?.tone ?? "friendly_concise");
   const [instructions, setInstructions] = useState(initialAgent?.instructions ?? "");
+  const [intakeInstructions, setIntakeInstructions] = useState(initialAgent?.intake_instructions ?? "");
   const [useKnowledge, setUseKnowledge] = useState(initialAgent?.use_knowledge ?? true);
   const [firstMessage, setFirstMessage] = useState(initialAgent?.opening_message ?? "");
   const [phoneNumber, setPhoneNumber] = useState((sj.vapi_phone_number as string) ?? "");
@@ -1537,6 +1570,7 @@ function VoiceAgentTab({
       const updatedAgent = await api.updateAgent(initialAgent.id, {
         tone,
         instructions: instructions.trim() || null,
+        intake_instructions: intakeInstructions.trim() || null,
         opening_message: firstMessage.trim() || null,
         use_knowledge: useKnowledge,
       });
@@ -1734,6 +1768,20 @@ function VoiceAgentTab({
               <span className="text-xs text-slate-400">What your AI says when it picks up.</span>
             </label>
 
+            {/* Intake questions */}
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium text-slate-600">Intake questions</span>
+              <textarea
+                value={intakeInstructions}
+                onChange={(e) => setIntakeInstructions(e.target.value)}
+                disabled={!live}
+                rows={10}
+                placeholder={`Leave blank for the default. Or list the questions you want the AI to ask, one per line, e.g.:\n1. What service do they need?\n2. How urgent is the service request?\n3. Customer name and best callback number\n4. Other information that the customer wants to provide?\n5. Preferred appointment day/time window — offer two specific options`}
+                className="rounded-md border border-slate-200 px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-400 resize-none font-mono"
+              />
+              <span className="text-xs text-slate-400">Replaces the default intake list in the AI&apos;s system prompt. Customize per your vertical.</span>
+            </label>
+
             {/* Custom instructions */}
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium text-slate-600">Custom instructions</span>
@@ -1745,7 +1793,7 @@ function VoiceAgentTab({
                 placeholder="e.g. Always ask if the customer has a home warranty before quoting. Never quote over the phone without a site visit."
                 className="rounded-md border border-slate-200 px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-400 resize-none"
               />
-              <span className="text-xs text-slate-400">Specific guidance added verbatim to your AI&apos;s instructions.</span>
+              <span className="text-xs text-slate-400">Additional guidance added verbatim at the end of the AI&apos;s instructions.</span>
             </label>
 
             {/* Knowledge base toggle */}
