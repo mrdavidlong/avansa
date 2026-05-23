@@ -618,6 +618,18 @@ async def create_booking(
                 "Please call get_availability again and offer one of the returned slots."
             )
 
+        # Generate the conversation summary BEFORE the adapter call so the
+        # Google Calendar event description (built inside the adapter) picks it
+        # up on first sync. Without this ordering, GCal events would always
+        # render without the summary for the booking we just created.
+        if lead:
+            try:
+                from app.agents.summarize import ensure_lead_summary
+
+                await ensure_lead_summary(db, lead)
+            except Exception as exc:
+                log.warning("create_booking.summary_error", lead_id=lead_id, error=str(exc))
+
         booking_adapter = await get_booking_adapter(db, biz_uuid)
         result = await booking_adapter.create_booking(
             AdapterBookingPayload(

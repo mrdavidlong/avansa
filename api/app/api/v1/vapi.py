@@ -26,9 +26,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import run_vapi_tool_call
 from app.agents.config import AgentConfigService
+from app.agents.summarize import ensure_lead_summary
 from app.core.config import settings
 from app.core.database import get_db
-from app.models import Agent, Business, Conversation, Message
+from app.models import Agent, Business, Conversation, Lead, Message
 
 log = structlog.get_logger()
 router = APIRouter()
@@ -417,6 +418,24 @@ async def vapi_webhook(
             transcript_messages_count=len(transcript_messages),
             persisted_messages_count=persisted_messages_count,
         )
+
+        # Generate the conversation summary on call end even when no booking
+        # was created (e.g. quote-only call, hand-off, customer hung up after
+        # intake). The lead detail page expects a summary regardless of
+        # booking outcome. Skipped if the agent already set one mid-call.
+        if conv.lead_id:
+            lead = await db.get(Lead, conv.lead_id)
+            if lead is not None:
+                try:
+                    await ensure_lead_summary(db, lead)
+                except Exception as exc:
+                    log.warning(
+                        "vapi.end_of_call.summary_error",
+                        call_id=call_id,
+                        lead_id=str(conv.lead_id),
+                        error=str(exc),
+                    )
+
         return {"status": "ok"}
 
     # ── status-update ─────────────────────────────────────────────────────────

@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.agents.summarize import ensure_lead_summary
 from app.core.auth import AuthUser, get_current_user
 from app.core.database import get_db
 from app.models import Lead
@@ -76,6 +77,11 @@ async def get_lead(
     lead = result.scalar_one_or_none()
     if lead is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
+    # Lazy backfill: existing leads (created before deterministic summarization
+    # was wired into create_booking) often have a null summary. On first view,
+    # generate one from the transcript so the detail page and any downstream
+    # consumer (booking detail) display it. Idempotent + swallows errors.
+    await ensure_lead_summary(db, lead)
     return lead
 
 
