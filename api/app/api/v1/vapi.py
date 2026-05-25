@@ -29,7 +29,7 @@ from app.agents.config import AgentConfigService
 from app.agents.summarize import ensure_lead_summary
 from app.core.config import settings
 from app.core.database import get_db
-from app.models import Agent, Business, Conversation, Lead, Message
+from app.models import Agent, Booking, Business, Conversation, Lead, Message
 
 log = structlog.get_logger()
 router = APIRouter()
@@ -432,6 +432,36 @@ async def vapi_webhook(
                 except Exception as exc:
                     log.warning(
                         "vapi.end_of_call.summary_error",
+                        call_id=call_id,
+                        lead_id=str(conv.lead_id),
+                        error=str(exc),
+                    )
+
+                # Voice-call transcripts don't reach the DB until this handler,
+                # so any in-call create_booking synced a GCal event without a
+                # summary. Re-patch the event description now that the summary
+                # exists on the lead.
+                try:
+                    booking_rows = await db.execute(
+                        select(Booking).where(
+                            Booking.lead_id == conv.lead_id,
+                            Booking.status == "scheduled",
+                            Booking.external_system == "google_calendar",
+                            Booking.external_booking_id.is_not(None),
+                        )
+                    )
+                    bookings_to_resync = list(booking_rows.scalars().all())
+                    if bookings_to_resync:
+                        from app.adapters.booking.factory import get_booking_adapter
+
+                        adapter = await get_booking_adapter(db, business_uuid)
+                        sync = getattr(adapter, "sync_event_metadata", None)
+                        if sync is not None:
+                            for bk in bookings_to_resync:
+                                await sync(bk.id)
+                except Exception as exc:
+                    log.warning(
+                        "vapi.end_of_call.gcal_resync_error",
                         call_id=call_id,
                         lead_id=str(conv.lead_id),
                         error=str(exc),

@@ -1267,3 +1267,68 @@ async def test_cancel_booking_marks_existing_as_cancelled(db: AsyncSession) -> N
     booking = await db.get(Booking, booking_id)
     assert booking is not None
     assert booking.status == "cancelled"
+
+
+async def test_google_calendar_sync_event_metadata_patches_description(
+    db: AsyncSession,
+) -> None:
+    """sync_event_metadata must re-pull the lead's conversation_summary and
+    patch the GCal event so end-of-call summary regeneration shows up on the
+    calendar event (voice flow: messages don't reach the DB until after the
+    in-call booking has already synced to Google Calendar)."""
+    from unittest.mock import MagicMock, patch
+
+    from app.adapters.booking.google_calendar import GoogleCalendarAdapter
+
+    business_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    lead_id = uuid.uuid4()
+    booking_id = uuid.uuid4()
+
+    db.add(Business(id=business_id, name="Test HVAC", timezone="America/Los_Angeles", vertical="hvac", plan="standard"))
+    db.add(ServiceCatalogItem(id=service_id, business_id=business_id, name="Furnace Repair", duration_min=90))
+    db.add(Provider(id=provider_id, business_id=business_id, name="Mike", skills_json=[]))
+    db.add(Lead(
+        id=lead_id,
+        business_id=business_id,
+        stage="booked",
+        service_id=service_id,
+        conversation_summary="Customer reported no heat upstairs; booked Mike for furnace diagnostic.",
+    ))
+    db.add(Booking(
+        id=booking_id,
+        business_id=business_id,
+        lead_id=lead_id,
+        service_id=service_id,
+        provider_id=provider_id,
+        start_time=datetime(2026, 5, 27, 16, 0, tzinfo=timezone.utc),
+        end_time=datetime(2026, 5, 27, 17, 30, tzinfo=timezone.utc),
+        status="scheduled",
+        external_system="google_calendar",
+        external_booking_id="gcal-event-abc",
+        sync_status="synced",
+    ))
+    integration = Integration(
+        business_id=business_id,
+        provider="google_calendar",
+        access_token="fake-token",
+        refresh_token="fake-refresh",
+    )
+    db.add(integration)
+    await db.flush()
+
+    mock_service = MagicMock()
+    patch_call = mock_service.events.return_value.patch
+    patch_call.return_value.execute.return_value = {"id": "gcal-event-abc"}
+
+    with patch("app.adapters.booking.google_calendar._build_service", return_value=mock_service):
+        adapter = GoogleCalendarAdapter(db, business_id, integration)
+        ok = await adapter.sync_event_metadata(booking_id)
+
+    assert ok is True
+    patch_call.assert_called_once()
+    kwargs = patch_call.call_args.kwargs
+    assert kwargs["eventId"] == "gcal-event-abc"
+    assert "Customer reported no heat upstairs" in kwargs["body"]["description"]
+    assert "--- Summary ---" in kwargs["body"]["description"]

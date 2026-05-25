@@ -148,6 +148,29 @@ class GoogleCalendarAdapter(BookingAdapter):
         # V1: delegate to native DB-backed availability. V1.5: cross-check GCal freebusy.
         return await self._native.get_availability(request)
 
+    async def _build_event_body_from_db(self, booking: Booking) -> dict:
+        """Rebuild the event body for an existing booking from current DB state.
+
+        Used on both create and post-call re-sync, so the GCal description picks
+        up the latest conversation_summary even when it was generated after the
+        original booking event was created (the common case for voice calls,
+        where transcript messages don't land in the DB until end-of-call).
+        """
+        customer = await self.session.get(Customer, booking.customer_id) if booking.customer_id else None
+        svc = await self.session.get(ServiceCatalogItem, booking.service_id) if booking.service_id else None
+        lead = await self.session.get(Lead, booking.lead_id) if booking.lead_id else None
+        provider = await self.session.get(Provider, booking.provider_id) if booking.provider_id else None
+        return _event_body(
+            booking,
+            service_name=svc.name if svc else None,
+            customer_name=customer.name if customer else None,
+            customer_phone=customer.phone if customer else None,
+            address=(lead.intake_json.get("address") if lead else None) or (customer.address if customer else None),
+            intake_json=lead.intake_json if lead else None,
+            conversation_summary=lead.conversation_summary if lead else None,
+            provider_name=provider.name if provider else None,
+        )
+
     async def create_booking(self, payload: BookingPayload) -> BookingResult:
         # Create in DB first (native handles overlap check and row insertion).
         native_result = await self._native.create_booking(payload)
@@ -156,28 +179,13 @@ class GoogleCalendarAdapter(BookingAdapter):
         if booking is None:
             return native_result  # shouldn't happen
 
-        # Load related objects separately — session.get doesn't eager-load relationships.
-        customer = await self.session.get(Customer, payload.customer_id) if payload.customer_id else None
-        svc = await self.session.get(ServiceCatalogItem, payload.service_id) if payload.service_id else None
-        lead = await self.session.get(Lead, payload.lead_id) if payload.lead_id else None
-        provider = await self.session.get(Provider, payload.provider_id) if payload.provider_id else None
-
         # Stamp as google_calendar immediately so it shows up correctly even if GCal fails.
         booking.external_system = EXTERNAL_SYSTEM
         booking.sync_status = "pending"
 
         try:
             gcal_service = _build_service(self.integration)
-            body = _event_body(
-                booking,
-                service_name=svc.name if svc else None,
-                customer_name=customer.name if customer else None,
-                customer_phone=customer.phone if customer else None,
-                address=(lead.intake_json.get("address") if lead else None) or (customer.address if customer else None),
-                intake_json=lead.intake_json if lead else None,
-                conversation_summary=lead.conversation_summary if lead else None,
-                provider_name=provider.name if provider else None,
-            )
+            body = await self._build_event_body_from_db(booking)
             event = gcal_service.events().insert(calendarId=self._calendar_id, body=body).execute()
             booking.external_booking_id = event["id"]
             booking.sync_status = "synced"
@@ -195,6 +203,42 @@ class GoogleCalendarAdapter(BookingAdapter):
             external_booking_id=booking.external_booking_id,
             sync_status=booking.sync_status,
         )
+
+    async def sync_event_metadata(self, booking_id: UUID) -> bool:
+        """Patch the GCal event's title/description/location from current DB state.
+
+        Used after end-of-call summary regeneration so the calendar event picks
+        up the conversation_summary that wasn't available when the event was
+        first created. Returns True if a patch was sent successfully.
+        """
+        booking = await self.session.get(Booking, booking_id)
+        if booking is None or not booking.external_booking_id:
+            return False
+        try:
+            body = await self._build_event_body_from_db(booking)
+            patch = {
+                "summary": body["summary"],
+                "description": body["description"],
+            }
+            if "location" in body:
+                patch["location"] = body["location"]
+            gcal_service = _build_service(self.integration)
+            gcal_service.events().patch(
+                calendarId=self._calendar_id,
+                eventId=booking.external_booking_id,
+                body=patch,
+            ).execute()
+            booking.sync_status = "synced"
+            await self.session.flush()
+            return True
+        except HttpError as exc:
+            log.error("Google Calendar metadata sync failed for booking %s: %s", booking_id, exc)
+            booking.sync_status = "error"
+            await self.session.flush()
+            return False
+        except Exception as exc:
+            log.error("Unexpected error syncing GCal metadata for booking %s: %s", booking_id, exc)
+            return False
 
     async def reschedule_booking(self, booking_id: UUID, payload: ReschedulePayload) -> BookingResult:
         result = await self._native.reschedule_booking(booking_id, payload)
