@@ -13,9 +13,11 @@ from uuid import UUID
 
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
+from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.booking.base import (
@@ -38,7 +40,12 @@ EXTERNAL_SYSTEM = "google_calendar"
 
 
 def _build_service(integration: Integration):
-    """Build an authenticated Google Calendar API service, refreshing token if needed."""
+    """Build an authenticated Google Calendar API service, refreshing token if needed.
+
+    A refresh failure (revoked / expired refresh token) is *not* swallowed: it
+    propagates as ``RefreshError`` so callers can mark the integration dead
+    instead of silently producing 401s on every subsequent API call.
+    """
     creds = Credentials(
         token=integration.access_token,
         refresh_token=integration.refresh_token,
@@ -47,13 +54,10 @@ def _build_service(integration: Integration):
         client_secret=settings.google_client_secret,
     )
     if integration.token_expiry and integration.token_expiry < datetime.now(timezone.utc):
-        try:
-            creds.refresh(Request())
-            integration.access_token = creds.token
-            if creds.expiry:
-                integration.token_expiry = creds.expiry.replace(tzinfo=timezone.utc)
-        except Exception:
-            log.warning("Failed to refresh Google token for integration %s", integration.id)
+        creds.refresh(Request())
+        integration.access_token = creds.token
+        if creds.expiry:
+            integration.token_expiry = creds.expiry.replace(tzinfo=timezone.utc)
     return build("calendar", "v3", credentials=creds, cache_discovery=False)
 
 
@@ -148,6 +152,39 @@ class GoogleCalendarAdapter(BookingAdapter):
         # V1: delegate to native DB-backed availability. V1.5: cross-check GCal freebusy.
         return await self._native.get_availability(request)
 
+    async def _handle_dead_integration(self, booking: Booking | None, exc: RefreshError) -> None:
+        """The Google refresh token is revoked/expired — the integration is dead.
+
+        Treat this the same as a manual disconnect: re-label any business
+        bookings still pointing at GCal back to native (no error badges left
+        behind) and drop the Integration row so the Settings page reflects
+        "not connected" until the owner reconnects. The push subscription is
+        intentionally not stopped — we have no working credentials to call
+        ``channels.stop``, and Google expires orphan channels on its own.
+        """
+        log.warning(
+            "Google Calendar integration auth failed for business %s — marking integration dead: %s",
+            self.business_id, exc,
+        )
+        if booking is not None:
+            booking.external_system = NativeCalendarAdapter.EXTERNAL_SYSTEM
+            booking.external_booking_id = None
+            booking.sync_status = "synced"
+        await self.session.execute(
+            update(Booking)
+            .where(
+                Booking.business_id == self.business_id,
+                Booking.external_system == EXTERNAL_SYSTEM,
+            )
+            .values(
+                external_system=NativeCalendarAdapter.EXTERNAL_SYSTEM,
+                external_booking_id=None,
+                sync_status="synced",
+            )
+        )
+        await self.session.delete(self.integration)
+        await self.session.flush()
+
     async def _build_event_body_from_db(self, booking: Booking) -> dict:
         """Rebuild the event body for an existing booking from current DB state.
 
@@ -189,6 +226,14 @@ class GoogleCalendarAdapter(BookingAdapter):
             event = gcal_service.events().insert(calendarId=self._calendar_id, body=body).execute()
             booking.external_booking_id = event["id"]
             booking.sync_status = "synced"
+        except RefreshError as exc:
+            await self._handle_dead_integration(booking, exc)
+            return BookingResult(
+                booking_id=booking.id,
+                external_system=NativeCalendarAdapter.EXTERNAL_SYSTEM,
+                external_booking_id=None,
+                sync_status="synced",
+            )
         except HttpError as exc:
             log.error("Google Calendar create failed for booking %s: %s", booking.id, exc)
             booking.sync_status = "error"
@@ -231,6 +276,9 @@ class GoogleCalendarAdapter(BookingAdapter):
             booking.sync_status = "synced"
             await self.session.flush()
             return True
+        except RefreshError as exc:
+            await self._handle_dead_integration(booking, exc)
+            return False
         except HttpError as exc:
             log.error("Google Calendar metadata sync failed for booking %s: %s", booking_id, exc)
             booking.sync_status = "error"
@@ -259,6 +307,14 @@ class GoogleCalendarAdapter(BookingAdapter):
                 body=patch,
             ).execute()
             booking.sync_status = "synced"
+        except RefreshError as exc:
+            await self._handle_dead_integration(booking, exc)
+            return BookingResult(
+                booking_id=booking_id,
+                external_system=NativeCalendarAdapter.EXTERNAL_SYSTEM,
+                external_booking_id=None,
+                sync_status="synced",
+            )
         except HttpError as exc:
             log.error("Google Calendar patch failed for booking %s: %s", booking_id, exc)
             booking.sync_status = "error"
@@ -284,6 +340,11 @@ class GoogleCalendarAdapter(BookingAdapter):
                     calendarId=self._calendar_id,
                     eventId=external_booking_id,
                 ).execute()
+            except RefreshError as exc:
+                # Cancel succeeded locally — drop the dead integration so the
+                # caller isn't left thinking sync still works. Booking row is
+                # cancelled regardless.
+                await self._handle_dead_integration(None, exc)
             except HttpError as exc:
                 # 410 = already deleted in GCal — that's fine
                 if exc.resp.status != 410:
