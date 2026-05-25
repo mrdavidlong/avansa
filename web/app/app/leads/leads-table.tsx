@@ -52,6 +52,18 @@ function getLeadServiceName(lead: Partial<Lead>): string {
   return lead.service_name ?? intake?.service_type ?? intake?.service ?? "—";
 }
 
+// Lead-capture-mode intake fields set by the agent when booking is off.
+type LeadCaptureIntake = {
+  preferred_time?: string;
+  requires_booking_followup?: boolean;
+  change_request?: boolean;
+  cancellation_request?: boolean;
+};
+
+function getLeadCaptureIntake(lead: Partial<Lead>): LeadCaptureIntake {
+  return (lead.intake_json ?? {}) as LeadCaptureIntake;
+}
+
 function buildBookingsByLead(bookings: Partial<Booking>[]) {
   return [...bookings]
     .sort((a, b) => {
@@ -138,9 +150,31 @@ export function LeadsTable({
                   >
                     {booking.id.slice(0, 8)}
                   </Link>
-                ) : (
-                  "—"
-                )}
+                ) : (() => {
+                  // No booking row exists. If the agent captured this in
+                  // lead-capture mode, show a "needs booking" badge plus the
+                  // customer's preferred time so the owner can act on it.
+                  const intake = getLeadCaptureIntake(lead);
+                  if (intake.requires_booking_followup) {
+                    return (
+                      <div className="flex flex-col gap-1">
+                        <span className="inline-flex w-fit rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700">
+                          {intake.cancellation_request
+                            ? "Cancel request"
+                            : intake.change_request
+                              ? "Change request"
+                              : "Needs booking"}
+                        </span>
+                        {intake.preferred_time && (
+                          <span className="font-sans text-[11px] normal-case text-slate-500">
+                            Prefers: {intake.preferred_time}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  }
+                  return "—";
+                })()}
               </td>
               <td className="px-5 py-3 text-xs text-slate-500">
                 {renderDateTime(lead.created_at)}

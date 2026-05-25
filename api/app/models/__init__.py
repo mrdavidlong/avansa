@@ -42,12 +42,29 @@ DEFAULT_BUSINESS_HOURS: dict[str, dict[str, str]] = {
 
 
 def default_business_settings() -> dict[str, Any]:
+    # New businesses default to lead-capture-only mode so the AI never books
+    # without explicit owner opt-in. Owners turn booking on from the
+    # Availability tab once they've wired up a calendar (or accepted the
+    # native scheduler) — this becomes the upsell moment.
     return {
         "hours": {
             day: hours.copy()
             for day, hours in DEFAULT_BUSINESS_HOURS.items()
-        }
+        },
+        "booking_enabled": False,
     }
+
+
+def business_booking_enabled(business: "Business | None") -> bool:
+    """Single source of truth for the booking_enabled flag.
+
+    Defaults True for rows that pre-date the toggle (the key is missing) so
+    existing pilots keep the legacy book-by-default behavior. Brand-new rows
+    written via default_business_settings() get False explicitly.
+    """
+    if business is None:
+        return True
+    return bool((business.settings_json or {}).get("booking_enabled", True))
 
 
 # ── Business & user ─────────────────────────────────────────────

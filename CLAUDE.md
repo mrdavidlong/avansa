@@ -41,6 +41,16 @@ Building toward an a16z application on May 17.
 3. **Trust and fallback are P0.** Per PRD §11: owner-approval mode default ON
    for the first 14 days of any pilot. Conservative booking rules. Full audit
    trail. Don't ship features that break this.
+   - Booking is per-business and **off by default for new businesses**
+     (`businesses.settings_json.booking_enabled`). In off mode the agent
+     captures a `preferred_time` onto the lead and uses
+     `update_lead_change_request` for reschedule/cancel — it never offers
+     specific slots or creates calendar events. Owners turn booking on from
+     Settings → Availability. Single source of truth is
+     `app.models.business_booking_enabled()`; for legacy rows missing the
+     key it defaults to True so pre-toggle pilots keep working. The seed
+     business (Mike's HVAC) explicitly overrides to `True` so local dev
+     keeps exercising the full booking flow.
 4. **Tenant isolation is non-negotiable.** Every business-scoped table has a
    `business_id` FK with an index. Every API query filters by
    `user.business_id`. Don't write code that lets one business see another's

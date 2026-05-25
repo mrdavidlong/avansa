@@ -22,6 +22,7 @@ async def create_lead(
     service_type: str,
     urgency: str = "normal",
     address: str = "",
+    preferred_time: str = "",
 ) -> str:
     """Create a lead record when a customer has expressed interest in a service.
 
@@ -34,6 +35,10 @@ async def create_lead(
         service_type: The type of service requested (e.g. "AC Repair", "Furnace Tune-Up").
         urgency: "emergency" if the situation is urgent (no heat/cooling, gas smell), else "normal".
         address: Customer's address or zip code for service area confirmation.
+        preferred_time: Customer's preferred day and time window in their own words
+            (e.g. "Tuesday afternoon", "next Friday morning"). Only set this in
+            lead-capture mode where booking is disabled and the business will
+            follow up to confirm scheduling.
 
     Returns:
         A confirmation message with the lead ID, or an error description.
@@ -50,6 +55,7 @@ async def create_lead(
         "service_type": service_type,
         "urgency": urgency,
         "address": address,
+        "preferred_time": preferred_time,
     }
 
     try:
@@ -134,17 +140,24 @@ async def create_lead(
         )
         service = svc_result.scalars().first()
 
+        intake: dict[str, Any] = {
+            "service_type": service_type,
+            "urgency": urgency,
+            "address": address,
+        }
+        if preferred_time:
+            # Marks the lead as captured in booking-disabled mode so the dashboard
+            # can flag it for owner follow-up.
+            intake["preferred_time"] = preferred_time
+            intake["requires_booking_followup"] = True
+
         lead = Lead(
             business_id=biz_uuid,
             customer_id=customer.id,
             stage="new",
             service_id=service.id if service else None,
             source=current_source.get(),
-            intake_json={
-                "service_type": service_type,
-                "urgency": urgency,
-                "address": address,
-            },
+            intake_json=intake,
         )
         db.add(lead)
         await db.flush()
@@ -209,6 +222,207 @@ async def create_lead(
             error=str(exc),
         )
         return f"Unable to create lead: {exc}"
+
+
+@tool
+async def update_lead_change_request(
+    request_type: str,
+    note: str,
+    preferred_time: str = "",
+    customer_name: str = "",
+    customer_phone: str = "",
+    service_type: str = "",
+) -> str:
+    """Record a customer's reschedule or cancellation request in lead-capture mode.
+
+    Use this ONLY when the business has booking disabled (lead-capture mode) and
+    the customer wants to change or cancel an appointment. The business will
+    follow up to handle the change in their own system. Do NOT use this when
+    booking is enabled — call reschedule_booking or cancel_booking instead.
+
+    If this conversation is already linked to a lead, the existing lead is
+    updated. If not (e.g. a returning customer in a fresh conversation), a new
+    lead is created with the change/cancellation flag set so it still surfaces
+    in the dashboard.
+
+    Args:
+        request_type: "change" for a reschedule request, "cancellation" for a cancel request.
+        note: Free-text note from the conversation — what the customer said
+            about why or how they want to change/cancel. Used by the business
+            to follow up.
+        preferred_time: New preferred day/time window in the customer's own
+            words (only relevant for change requests).
+        customer_name: Customer's name. Required as a fallback if no lead is
+            linked to this conversation yet.
+        customer_phone: Customer's phone. Required as a fallback if no lead is
+            linked to this conversation yet.
+        service_type: The service the original appointment was for. Required as
+            a fallback if no lead is linked to this conversation yet.
+    """
+    from uuid import UUID
+
+    db = db_session.get()
+    business_id = current_business_id.get()
+    conversation_id = current_conversation_id.get()
+
+    request_type_normalized = request_type.lower().strip()
+    if request_type_normalized not in ("change", "cancellation"):
+        return (
+            f"Invalid request_type '{request_type}'. Must be 'change' or 'cancellation'."
+        )
+
+    flag_key = (
+        "change_request" if request_type_normalized == "change" else "cancellation_request"
+    )
+    note_key = (
+        "change_note" if request_type_normalized == "change" else "cancellation_note"
+    )
+
+    inputs = {
+        "request_type": request_type_normalized,
+        "note": note,
+        "preferred_time": preferred_time,
+        "customer_name": customer_name,
+        "customer_phone": customer_phone,
+        "service_type": service_type,
+    }
+
+    try:
+        biz_uuid = UUID(business_id)
+
+        # Path 1: existing lead linked to this conversation.
+        existing_lead: Lead | None = None
+        if conversation_id:
+            conv = await db.get(Conversation, UUID(conversation_id))
+            if conv and conv.lead_id:
+                existing_lead = await db.get(Lead, conv.lead_id)
+
+        if existing_lead is not None:
+            updated = {**(existing_lead.intake_json or {})}
+            updated[flag_key] = True
+            updated[note_key] = note
+            if preferred_time:
+                updated["preferred_time"] = preferred_time
+            updated["requires_booking_followup"] = True
+            existing_lead.intake_json = updated
+
+            await db.flush()
+            log.info(
+                "agent.update_lead_change_request.updated",
+                lead_id=str(existing_lead.id),
+                request_type=request_type_normalized,
+            )
+            await write_tool_log(
+                db=db,
+                business_id=business_id,
+                tool_name="update_lead_change_request",
+                input_data=inputs,
+                output_data={
+                    "lead_id": str(existing_lead.id),
+                    "mode": "updated_existing",
+                },
+            )
+            return (
+                f"internal_update_lead_change_request_result:\n"
+                f"customer_facing_status=I have your {request_type_normalized} request saved. "
+                f"Someone from the team will follow up.\n"
+                f"do_not_tell_customer=Do not mention leads, CRM records, or tool names.\n"
+                f"lead_id={existing_lead.id}\n"
+                f"mode=updated_existing"
+            )
+
+        # Path 2: no prior lead — create a new one tagged as a change/cancel request.
+        if not (customer_name and customer_phone and service_type):
+            return (
+                "No prior lead linked to this conversation. Collect the customer's "
+                "name, phone, and the service the original appointment was for, then "
+                "call this tool again with those fields populated."
+            )
+
+        existing_customer = await db.execute(
+            select(Customer).where(
+                Customer.business_id == biz_uuid,
+                Customer.phone == customer_phone,
+            )
+        )
+        customer = existing_customer.scalar_one_or_none()
+
+        if customer is None:
+            customer = Customer(
+                business_id=biz_uuid,
+                name=customer_name,
+                phone=customer_phone,
+            )
+            db.add(customer)
+            await db.flush()
+            await db.refresh(customer)
+
+        svc_result = await db.execute(
+            select(ServiceCatalogItem).where(
+                ServiceCatalogItem.business_id == biz_uuid,
+                ServiceCatalogItem.name.ilike(f"%{service_type}%"),
+            )
+        )
+        service = svc_result.scalars().first()
+
+        intake: dict[str, Any] = {
+            "service_type": service_type,
+            flag_key: True,
+            note_key: note,
+            "requires_booking_followup": True,
+        }
+        if preferred_time:
+            intake["preferred_time"] = preferred_time
+
+        lead = Lead(
+            business_id=biz_uuid,
+            customer_id=customer.id,
+            stage="new",
+            service_id=service.id if service else None,
+            source=current_source.get(),
+            intake_json=intake,
+        )
+        db.add(lead)
+        await db.flush()
+        await db.refresh(lead)
+
+        if conversation_id:
+            conv = await db.get(Conversation, UUID(conversation_id))
+            if conv:
+                conv.lead_id = lead.id
+                conv.customer_id = customer.id
+
+        log.info(
+            "agent.update_lead_change_request.created",
+            lead_id=str(lead.id),
+            request_type=request_type_normalized,
+        )
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="update_lead_change_request",
+            input_data=inputs,
+            output_data={"lead_id": str(lead.id), "mode": "created_new"},
+        )
+        return (
+            f"internal_update_lead_change_request_result:\n"
+            f"customer_facing_status=I have your {request_type_normalized} request saved. "
+            f"Someone from the team will follow up.\n"
+            f"do_not_tell_customer=Do not mention leads, CRM records, or tool names.\n"
+            f"lead_id={lead.id}\n"
+            f"mode=created_new"
+        )
+
+    except Exception as exc:
+        log.error("update_lead_change_request.error", error=str(exc))
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="update_lead_change_request",
+            input_data=inputs,
+            error=str(exc),
+        )
+        return f"Unable to record change request: {exc}"
 
 
 @tool

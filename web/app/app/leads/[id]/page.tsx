@@ -119,6 +119,23 @@ export default async function LeadDetailPage({
   }
 
   const intakeEntries = Object.entries(lead.intake_json ?? {});
+  // Lead-capture-mode intake fields. Surfaced as a banner at the top so the
+  // owner sees the follow-up state without scrolling through raw intake keys.
+  const intake = (lead.intake_json ?? {}) as {
+    preferred_time?: string;
+    requires_booking_followup?: boolean;
+    change_request?: boolean;
+    change_note?: string;
+    cancellation_request?: boolean;
+    cancellation_note?: string;
+  };
+  const needsFollowup = Boolean(intake.requires_booking_followup);
+  const followupLabel = intake.cancellation_request
+    ? "Cancellation request — needs follow-up"
+    : intake.change_request
+      ? "Change request — needs follow-up"
+      : "New request — needs booking";
+  const followupNote = intake.cancellation_note ?? intake.change_note ?? null;
   const primaryBooking = bookings[0];
   const primaryBookingRange = primaryBooking
     ? formatBookingRange(primaryBooking.start_time, primaryBooking.end_time)
@@ -142,6 +159,23 @@ export default async function LeadDetailPage({
           </Link>
         }
       />
+
+      {needsFollowup && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="font-semibold">{followupLabel}</div>
+          {intake.preferred_time && (
+            <div className="mt-1">
+              Customer prefers: <span className="font-medium">{intake.preferred_time}</span>
+            </div>
+          )}
+          {followupNote && (
+            <div className="mt-1 text-amber-800">Note: {followupNote}</div>
+          )}
+          <div className="mt-2 text-xs text-amber-700">
+            Online booking is off — confirm a time with the customer and create the appointment in your system.
+          </div>
+        </div>
+      )}
 
       {/* Details + Stage update */}
       <div className="grid grid-cols-3 gap-6">

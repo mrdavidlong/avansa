@@ -20,7 +20,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models import DEFAULT_BUSINESS_HOURS, Agent, Business, ServiceCatalogItem
+from app.models import (
+    DEFAULT_BUSINESS_HOURS,
+    Agent,
+    Business,
+    ServiceCatalogItem,
+    business_booking_enabled,
+)
 
 log = structlog.get_logger()
 
@@ -142,6 +148,9 @@ class AgentConfigService:
             agent_instructions=agent_instructions,
             intake_instructions=intake_instructions,
             today=today,
+            # Drives intake-step-5, tool list, and style rules. When False the
+            # agent collects a preferred_time and never offers slots.
+            booking_enabled=business_booking_enabled(business),
         )
 
     async def render_vapi_assistant(self, business_id: str, db: AsyncSession) -> dict[str, Any]:
@@ -181,26 +190,50 @@ class AgentConfigService:
         vapi_provider = "anthropic" if settings.llm_provider == "anthropic" else "openai"
         vapi_model = settings.anthropic_model if settings.llm_provider == "anthropic" else settings.openai_model
 
-        _tools = [
+        # Per-business switch — when off, Vapi never sees the booking tools.
+        # graph.run_vapi_tool_call also refuses booking tools on the server
+        # side in case a stale assistant config still exposes them.
+        booking_on = business_booking_enabled(business)
+
+        # create_lead changes shape based on the mode: in lead-capture mode the
+        # agent also passes preferred_time and waits until that's collected.
+        create_lead_properties: dict[str, Any] = {
+            "customer_name": {"type": "string"},
+            "customer_phone": {"type": "string"},
+            "service_type": {"type": "string"},
+            "urgency": {"type": "string", "enum": ["normal", "emergency"]},
+            "address": {"type": "string"},
+        }
+        if not booking_on:
+            create_lead_properties["preferred_time"] = {
+                "type": "string",
+                "description": (
+                    "Customer's preferred appointment window in their own words "
+                    "(e.g. 'Tuesday afternoon', 'next Friday morning'). The "
+                    "business will follow up to confirm a real time."
+                ),
+            }
+        create_lead_description = (
+            "Internal tool: save the customer's request immediately once you have their name, "
+            "phone number, and the service they need. Do not wait until a slot "
+            "is confirmed. Never tell the customer you created a lead, record, "
+            "CRM entry, or lead ID; simply say you have their information."
+        ) if booking_on else (
+            "Internal tool: save the customer's complete request. Wait until you have "
+            "name, phone, service type, AND preferred_time before calling — the goal is "
+            "a single complete record for the business to act on. Never tell the customer "
+            "you created a lead, record, or CRM entry."
+        )
+
+        _tools: list[dict[str, Any]] = [
             {
                 "type": "function",
                 "function": {
                     "name": "create_lead",
-                    "description": (
-                        "Internal tool: save the customer's request immediately once you have their name, "
-                        "phone number, and the service they need. Do not wait until a slot "
-                        "is confirmed. Never tell the customer you created a lead, record, "
-                        "CRM entry, or lead ID; simply say you have their information."
-                    ),
+                    "description": create_lead_description,
                     "parameters": {
                         "type": "object",
-                        "properties": {
-                            "customer_name": {"type": "string"},
-                            "customer_phone": {"type": "string"},
-                            "service_type": {"type": "string"},
-                            "urgency": {"type": "string", "enum": ["normal", "emergency"]},
-                            "address": {"type": "string"},
-                        },
+                        "properties": create_lead_properties,
                         "required": ["customer_name", "customer_phone", "service_type"],
                     },
                 },
@@ -242,6 +275,11 @@ class AgentConfigService:
                     },
                 },
             },
+        ]
+
+        # Booking tools — only exposed when the business has booking enabled.
+        # When off, the agent should never offer specific times.
+        booking_tools: list[dict[str, Any]] = [
             {
                 "type": "function",
                 "function": {
@@ -356,6 +394,49 @@ class AgentConfigService:
                     },
                 },
             },
+        ]
+
+        # Lead-capture-only tools — used when booking is off so the agent has
+        # an explicit way to record reschedule/cancel intent on a lead.
+        lead_capture_tools: list[dict[str, Any]] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "update_lead_change_request",
+                    "description": (
+                        "Use ONLY when an existing customer asks to reschedule or cancel a "
+                        "previously requested appointment in lead-capture mode (no calendar "
+                        "booking exists). Tag the existing lead — or create a new one as "
+                        "fallback — so the business can follow up."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "request_type": {
+                                "type": "string",
+                                "enum": ["change", "cancellation"],
+                            },
+                            "note": {
+                                "type": "string",
+                                "description": "Brief note in the customer's own words about the request.",
+                            },
+                            "preferred_time": {
+                                "type": "string",
+                                "description": "New preferred time window (only for change requests).",
+                            },
+                            "customer_name": {"type": "string"},
+                            "customer_phone": {"type": "string"},
+                            "service_type": {"type": "string"},
+                        },
+                        "required": ["request_type", "note"],
+                    },
+                },
+            },
+        ]
+
+        _tools.extend(booking_tools if booking_on else lead_capture_tools)
+
+        _tools.extend([
             {
                 "type": "function",
                 "function": {
@@ -390,7 +471,7 @@ class AgentConfigService:
                     },
                 },
             },
-        ]
+        ])
 
         assistant: dict[str, Any] = {
             "name": f"Avansa — {business.name}",

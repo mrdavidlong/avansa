@@ -265,6 +265,11 @@ async def seed(session: AsyncSession) -> None:
             plan="standard",
             settings_json={
                 **default_business_settings(),
+                # Demo business explicitly opts into the full booking flow so
+                # local dev, regression tests, and the marketing demo continue
+                # to exercise get_availability / create_booking end to end.
+                # Real new businesses default to lead-capture-only mode.
+                "booking_enabled": True,
                 "address": "Bellevue, WA",
                 "service_area_radius_miles": 25,
                 "emergency_after_hours": True,

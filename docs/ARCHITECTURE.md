@@ -170,10 +170,15 @@ No LangGraph checkpointer: state is reconstructed from DB messages each turn (V1
 
 **Tools** (`api/app/agents/tools/`):
 - `search_knowledge(query)` — pgvector cosine search on `knowledge_chunks`, falls back gracefully if no embeddings
-- `create_lead(customer_name, phone, service_type, urgency, address)` — creates `Customer` + `Lead`, links to conversation
-- `get_availability(service_type, date_preference)` — calls `NativeCalendarAdapter`, returns formatted slot list
-- `create_booking(lead_id, provider_id, service_type, start_time)` — confirms booking via adapter, advances lead stage to "booked"
+- `create_lead(customer_name, phone, service_type, urgency, address, preferred_time?)` — creates `Customer` + `Lead`, links to conversation. When `preferred_time` is set (lead-capture mode), the lead is also flagged with `requires_booking_followup=true` for dashboard surfacing.
+- `update_lead_intake(lead_id, intake_details, conversation_summary?)` — merges additional intake fields and a summary into the existing lead
+- `update_lead_change_request(request_type, note, preferred_time?, customer_name?, customer_phone?, service_type?)` — **lead-capture mode only.** Updates the conversation's existing lead with `change_request=true` or `cancellation_request=true`; creates a new tagged lead as fallback if no prior lead is linked.
+- `get_availability(service_type, date_preference)` — **booking mode only.** Calls `NativeCalendarAdapter`, returns formatted slot list
+- `create_booking(lead_id, provider_id, service_type, start_time)` — **booking mode only.** Confirms booking via adapter, advances lead stage to "booked"
+- `reschedule_booking(lead_id, new_start_time)` / `cancel_booking(lead_id, reason?)` — **booking mode only.**
 - `handoff_to_human(reason)` — logs escalation to `tool_logs`, returns standard message for agent to deliver
+
+**Per-business tool filtering — `booking_enabled`:** `app/agents/tools/get_tools(booking_enabled: bool)` returns the right toolset. `run_chat_turn()` reads `business_booking_enabled(business)` from `settings_json.booking_enabled` (defaults to **False** for new businesses, **True** for legacy rows missing the key) and filters tools accordingly. The same flag drives the Vapi assistant tool list and the conditional branches in `concierge.j2` (intake step 5, tool descriptions, style rules). `run_vapi_tool_call()` also refuses booking tools on the server side as defense in depth against a stale Vapi assistant config.
 
 Every tool call writes to `tool_logs` via `write_tool_log()`.
 

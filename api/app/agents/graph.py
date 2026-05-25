@@ -17,9 +17,9 @@ from sqlalchemy.orm import selectinload
 
 from app.agents.config import AgentConfigService
 from app.agents.context import current_business_id, current_conversation_id, current_source, db_session
-from app.agents.tools import ALL_TOOLS
+from app.agents.tools import get_tools
 from app.core.config import settings
-from app.models import Booking, Business, Conversation, Message
+from app.models import Booking, Business, Conversation, Message, business_booking_enabled
 
 log = structlog.get_logger()
 
@@ -188,10 +188,19 @@ async def run_chat_turn(
     token_conv = current_conversation_id.set(conversation_id)
 
     try:
+        # Load the business once so we know which tools to wire in (skip
+        # booking tools when the owner has lead-capture-only mode enabled).
+        try:
+            business_uuid = UUID(business_id)
+            business = await db.get(Business, business_uuid)
+        except ValueError:
+            business = None
+        booking_on = business_booking_enabled(business)
+
         # Build fresh agent for this turn (cheap — just wires the graph).
         agent = create_react_agent(
             model=_build_llm(),
-            tools=ALL_TOOLS,
+            tools=get_tools(booking_enabled=booking_on),
             prompt=system_prompt,
         )
 
@@ -244,6 +253,7 @@ async def run_vapi_tool_call(
         handoff_to_human,
         reschedule_booking,
         search_knowledge,
+        update_lead_change_request,
         update_lead_intake,
     )
 
@@ -251,6 +261,7 @@ async def run_vapi_tool_call(
         "search_knowledge": search_knowledge,
         "create_lead": create_lead,
         "update_lead_intake": update_lead_intake,
+        "update_lead_change_request": update_lead_change_request,
         "get_availability": get_availability,
         "create_booking": create_booking,
         "reschedule_booking": reschedule_booking,
@@ -261,6 +272,27 @@ async def run_vapi_tool_call(
     tool_fn = tool_map.get(tool_name)
     if tool_fn is None:
         return f"Unknown tool: {tool_name}"
+
+    # Defense in depth: if a stale Vapi assistant still has booking tools
+    # exposed after the owner turned booking off, refuse to run them.
+    booking_only_tools = {
+        "get_availability",
+        "create_booking",
+        "reschedule_booking",
+        "cancel_booking",
+    }
+    if tool_name in booking_only_tools:
+        try:
+            business_uuid = UUID(business_id)
+            business = await db.get(Business, business_uuid)
+        except ValueError:
+            business = None
+        if not business_booking_enabled(business):
+            return (
+                f"Tool '{tool_name}' is disabled for this business. "
+                "Booking is turned off — capture the customer's preferred time "
+                "via create_lead or update_lead_change_request instead."
+            )
 
     token_db = db_session.set(db)
     token_biz = current_business_id.set(business_id)

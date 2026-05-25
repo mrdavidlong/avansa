@@ -130,8 +130,11 @@ export function SettingsTabs({
       <TabsContent value="availability">
         <AvailabilityTab
           initialProviders={providers}
+          initialBusiness={business}
+          voiceAgentEnabled={voiceAgentEnabled}
           live={live}
           onProvidersChange={setProviders}
+          onBusinessChange={setBusiness}
         />
       </TabsContent>
       <TabsContent value="profile">
@@ -471,18 +474,67 @@ function buildSchedule(provider: Provider): Schedule {
 
 function AvailabilityTab({
   initialProviders,
+  initialBusiness,
+  voiceAgentEnabled,
   live,
   onProvidersChange,
+  onBusinessChange,
 }: {
   initialProviders: Provider[];
+  initialBusiness: Business | null;
+  voiceAgentEnabled: boolean;
   live: boolean;
   onProvidersChange: (providers: Provider[]) => void;
+  onBusinessChange: (business: Business) => void;
 }) {
   const [schedules, setSchedules] = useState<Record<string, Schedule>>(
     Object.fromEntries(initialProviders.map((p) => [p.id, buildSchedule(p)]))
   );
   const [saving, setSaving] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+
+  // Per-business booking flag. When OFF, the AI captures a preferred time
+  // onto a lead instead of offering / creating calendar appointments. New
+  // businesses default to OFF — owner opts in here. Existing pre-toggle
+  // rows missing the key default to ON to preserve legacy behavior.
+  const bookingEnabledInitial = (() => {
+    const sj = (initialBusiness?.settings_json ?? {}) as Record<string, unknown>;
+    return sj.booking_enabled === undefined ? true : Boolean(sj.booking_enabled);
+  })();
+  const [bookingEnabled, setBookingEnabled] = useState(bookingEnabledInitial);
+  const [savingBooking, setSavingBooking] = useState(false);
+  const [bookingSaved, setBookingSaved] = useState(false);
+
+  async function toggleBookingEnabled(next: boolean) {
+    if (!live || !initialBusiness) {
+      setBookingEnabled(next);
+      return;
+    }
+    setSavingBooking(true);
+    setBookingEnabled(next);
+    try {
+      const updated = await api.updateBusiness({
+        settings_json: {
+          ...(initialBusiness.settings_json ?? {}),
+          booking_enabled: next,
+        },
+      });
+      onBusinessChange(updated);
+      // Vapi assistant exposes a different tool set per mode; resync so the
+      // voice agent matches the new flag.
+      if (voiceAgentEnabled) {
+        await syncToVapi();
+      }
+      setBookingSaved(true);
+      setTimeout(() => setBookingSaved(false), 2500);
+    } catch (err) {
+      // Revert local state on failure so the toggle doesn't lie.
+      setBookingEnabled(!next);
+      throw err;
+    } finally {
+      setSavingBooking(false);
+    }
+  }
 
   async function saveProvider(providerId: string) {
     setSaving(providerId);
@@ -533,7 +585,52 @@ function AvailabilityTab({
 
   return (
     <div className="space-y-6">
-      {initialProviders.map((provider) => (
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold text-slate-900">Online booking</h2>
+            {bookingSaved && <span className="text-xs text-emerald-600">Saved</span>}
+          </div>
+        </CardHeader>
+        <CardContent>
+          <label className="flex cursor-pointer items-start gap-3">
+            <input
+              type="checkbox"
+              checked={bookingEnabled}
+              onChange={(e) => toggleBookingEnabled(e.target.checked)}
+              disabled={!live || savingBooking}
+              className="mt-1 rounded border-slate-300"
+            />
+            <div className="text-sm">
+              <div className="font-medium text-slate-800">
+                Let the AI book appointments on your calendar
+              </div>
+              <div className="mt-1 text-slate-500">
+                When off, the AI captures customer requests with a preferred time
+                and saves them as leads for you to follow up — no appointments
+                are created on a calendar. Turn this on once you&apos;ve connected
+                Google Calendar or are ready to use the built-in scheduler.
+              </div>
+            </div>
+          </label>
+        </CardContent>
+      </Card>
+
+      {!bookingEnabled && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+          Provider availability is locked while online booking is off — the AI
+          isn&apos;t scheduling appointments. Turn online booking on above to
+          edit these schedules.
+        </div>
+      )}
+
+      {/* Lock the controls below when booking is off so owners can't accidentally
+          edit schedules that aren't doing anything. Each input combines the
+          existing !live (read-only) guard with !bookingEnabled. */}
+      <fieldset disabled={!bookingEnabled} className="space-y-6 disabled:cursor-not-allowed disabled:opacity-60">
+        {initialProviders.map((provider) => {
+          const controlsDisabled = !live || !bookingEnabled;
+          return (
         <Card key={provider.id}>
           <CardHeader>
             <div className="flex items-center justify-between">
@@ -545,7 +642,7 @@ function AvailabilityTab({
                   )}
                   <button
                     onClick={() => saveProvider(provider.id)}
-                    disabled={saving === provider.id}
+                    disabled={saving === provider.id || !bookingEnabled}
                     className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
                   >
                     {saving === provider.id ? "Saving…" : "Save schedule"}
@@ -564,8 +661,8 @@ function AvailabilityTab({
                       <input
                         type="checkbox"
                         checked={slot !== null}
-                        onChange={() => live && toggle(provider.id, dayIndex)}
-                        disabled={!live}
+                        onChange={() => !controlsDisabled && toggle(provider.id, dayIndex)}
+                        disabled={controlsDisabled}
                         className="rounded border-slate-300"
                       />
                       <span className={slot ? "font-medium text-slate-800" : "text-slate-400"}>
@@ -580,7 +677,7 @@ function AvailabilityTab({
                           onChange={(e) =>
                             setTime(provider.id, dayIndex, "start", e.target.value)
                           }
-                          disabled={!live}
+                          disabled={controlsDisabled}
                           className="rounded border border-slate-200 px-2 py-1 text-sm disabled:bg-slate-50 disabled:text-slate-400"
                         />
                         <span className="text-slate-400">–</span>
@@ -590,7 +687,7 @@ function AvailabilityTab({
                           onChange={(e) =>
                             setTime(provider.id, dayIndex, "end", e.target.value)
                           }
-                          disabled={!live}
+                          disabled={controlsDisabled}
                           className="rounded border border-slate-200 px-2 py-1 text-sm disabled:bg-slate-50 disabled:text-slate-400"
                         />
                       </div>
@@ -603,7 +700,9 @@ function AvailabilityTab({
             </div>
           </CardContent>
         </Card>
-      ))}
+          );
+        })}
+      </fieldset>
     </div>
   );
 }

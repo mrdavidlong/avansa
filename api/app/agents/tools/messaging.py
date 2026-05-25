@@ -36,8 +36,12 @@ async def handoff_to_human(reason: str) -> str:
     )
 
     log.info("agent.handoff_to_human", reason=reason)
+    # "One business day" matches reality today — there's no push-notification
+    # path to the owner on handoff (just a tool_logs row), so promising "one
+    # business hour" sets the customer up to feel ghosted. Tighten this when
+    # the owner-notification work lands.
     return (
         "Escalation recorded. Tell the customer: "
         "'I'll make sure a team member follows up with you shortly — "
-        "typically within one business hour. Is there anything else I can note for them?'"
+        "typically within one business day. Is there anything else I can note for them?'"
     )
