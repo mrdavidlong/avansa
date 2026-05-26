@@ -211,6 +211,13 @@ export default async function BookingDetailPage({
                     </span>
                   </dd>
                 </div>
+                {booking.sync_status === "error" && booking.sync_error_reason && (
+                  <div className="py-2.5">
+                    <p className="rounded-md bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                      {booking.sync_error_reason}
+                    </p>
+                  </div>
+                )}
                 <div className="flex justify-between py-2.5">
                   <dt className="text-slate-500">Created</dt>
                   <dd className="text-slate-700">{formatDate(booking.created_at)}</dd>

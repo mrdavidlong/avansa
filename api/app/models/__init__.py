@@ -298,6 +298,9 @@ class Booking(Base, UUIDPKMixin, TimestampMixin):
     external_booking_id: Mapped[str | None] = mapped_column(String(255), index=True)
     sync_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     # pending | synced | error
+    # Human-readable explanation when sync_status="error" so the UI can show
+    # the owner *why* the booking didn't make it to the external calendar.
+    sync_error_reason: Mapped[str | None] = mapped_column(Text)
     owner_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     @property

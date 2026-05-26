@@ -135,11 +135,12 @@ export function BookingsTable({
                 <span className="text-xs text-slate-400">—</span>
               ) : (
                 <span
+                  title={b.sync_status === "error" && b.sync_error_reason ? b.sync_error_reason : undefined}
                   className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
                     b.sync_status === "synced"
                       ? "bg-emerald-50 text-emerald-700"
                       : b.sync_status === "error"
-                      ? "bg-rose-50 text-rose-700"
+                      ? "cursor-help bg-rose-50 text-rose-700"
                       : "bg-amber-50 text-amber-700"
                   }`}
                 >

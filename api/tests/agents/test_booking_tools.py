@@ -1334,20 +1334,22 @@ async def test_google_calendar_sync_event_metadata_patches_description(
     assert "--- Summary ---" in kwargs["body"]["description"]
 
 
-async def test_google_calendar_create_falls_back_to_native_when_token_revoked(
+async def test_google_calendar_create_marks_booking_errored_with_reason_when_token_revoked(
     db: AsyncSession,
 ) -> None:
-    """When the Google refresh token is revoked, create_booking must NOT leave
-    the booking marked as sync_status=error. It should fall back to a clean
-    native booking and drop the dead Integration row so future bookings skip
-    GCal entirely."""
+    """When the refresh token is revoked, create_booking must keep the booking
+    visible as ``google_calendar`` / ``error`` with a human-readable
+    ``sync_error_reason`` — the owner needs to see that this appointment
+    didn't make it to their calendar (PRD §11 trust). The dead Integration
+    row is dropped so future bookings route to native, and pre-existing
+    bookings are left alone."""
     from unittest.mock import patch
 
     from google.auth.exceptions import RefreshError
     from sqlalchemy import select as _select
 
     from app.adapters.booking.base import BookingPayload
-    from app.adapters.booking.google_calendar import GoogleCalendarAdapter
+    from app.adapters.booking.google_calendar import GoogleCalendarAdapter, TOKEN_REVOKED_REASON
 
     business_id = uuid.uuid4()
     provider_id = uuid.uuid4()
@@ -1358,8 +1360,9 @@ async def test_google_calendar_create_falls_back_to_native_when_token_revoked(
     db.add(ServiceCatalogItem(id=service_id, business_id=business_id, name="Furnace Repair", duration_min=90))
     db.add(Provider(id=provider_id, business_id=business_id, name="Mike", skills_json=[]))
     db.add(Lead(id=lead_id, business_id=business_id, stage="new", service_id=service_id))
-    # Pre-existing booking from a previous failed sync — should be cleaned up too.
-    stale_booking = Booking(
+    # Previously synced booking — the GCal event for it still exists on
+    # Google's side, so we must NOT silently re-label it to native.
+    prior_synced = Booking(
         business_id=business_id,
         lead_id=lead_id,
         service_id=service_id,
@@ -1368,9 +1371,10 @@ async def test_google_calendar_create_falls_back_to_native_when_token_revoked(
         end_time=datetime(2026, 5, 27, 17, 30, tzinfo=timezone.utc),
         status="scheduled",
         external_system="google_calendar",
-        sync_status="error",
+        external_booking_id="gcal-event-prior",
+        sync_status="synced",
     )
-    db.add(stale_booking)
+    db.add(prior_synced)
     integration = Integration(
         business_id=business_id,
         provider="google_calendar",
@@ -1397,18 +1401,21 @@ async def test_google_calendar_create_falls_back_to_native_when_token_revoked(
         adapter = GoogleCalendarAdapter(db, business_id, integration)
         result = await adapter.create_booking(payload)
 
-    # New booking lands as native + synced — no scary red badge.
-    assert result.external_system == "native"
-    assert result.sync_status == "synced"
-    assert result.external_booking_id is None
+    # Just-failed booking stays tagged as google_calendar / error with a reason.
+    assert result.external_system == "google_calendar"
+    assert result.sync_status == "error"
+    new_booking = await db.get(Booking, result.booking_id)
+    assert new_booking is not None
+    assert new_booking.sync_error_reason == TOKEN_REVOKED_REASON
 
-    # Stale errored booking from this business gets normalized too.
-    await db.refresh(stale_booking)
-    assert stale_booking.external_system == "native"
-    assert stale_booking.sync_status == "synced"
-    assert stale_booking.external_booking_id is None
+    # Previously synced booking is left alone — the GCal event still exists.
+    await db.refresh(prior_synced)
+    assert prior_synced.external_system == "google_calendar"
+    assert prior_synced.sync_status == "synced"
+    assert prior_synced.external_booking_id == "gcal-event-prior"
 
-    # Dead Integration row is gone — Settings will show "Not connected".
+    # Dead Integration row is dropped — Settings will show "Not connected"
+    # and the factory will pick the native adapter from now on.
     remaining = await db.scalar(
         _select(Integration).where(Integration.business_id == business_id)
     )
