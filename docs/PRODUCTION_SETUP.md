@@ -177,7 +177,7 @@ right of the Variables tab to paste many at once.
 | `DATABASE_URL` | `postgresql+asyncpg://postgres.<ref>:<pw>@aws-<N>-us-west-2.pooler.supabase.com:5432/postgres` | Prod Supabase URI. Paste raw — Railway handles quoting. Use the **rotated** password if you reset it after Step 1c. |
 | `SUPABASE_URL` | `https://<ref>.supabase.co` | Used to fetch the JWKS public key for JWT verification (`/auth/v1/.well-known/jwks.json`). |
 | `SUPABASE_SERVICE_ROLE_KEY` | `sb_secret_…` from Supabase **Settings → API Keys → Secret keys → Reveal** | Used by admin/invite flows. Without it, invites silently stub instead of sending email. |
-| `OPENAI_API_KEY` | `sk-…` from the **avansa-prod** OpenAI service-account key | LangGraph agent + knowledge-base embeddings. |
+| `OPENAI_API_KEY` | `sk-…` from the **avansa-prod** OpenAI service-account key (see `docs/LLM_KEYS_SETUP.md` for how to create dev/prod keys cleanly) | LangGraph agent + knowledge-base embeddings. |
 | `LLM_PROVIDER` | `openai` | Selects the agent's provider. `anthropic` is the alternative. |
 | `WEBHOOK_URL` | `https://api.avansa.ai` | Callback base URL for Vapi tool calls + Google Calendar push notifications. **No trailing slash.** Must match your custom domain in Step 2e (or temporarily use the Railway-assigned `*.up.railway.app` URL until DNS is live). |
 
@@ -197,7 +197,7 @@ right of the Variables tab to paste many at once.
 | `LOG_TO_FILE` | `false` | Railway containers are ephemeral; files vanish on redeploy. Just log to stdout (Railway captures it). |
 | `LOG_LEVEL` | `INFO` | Code default; explicit is clearer. |
 | `OPENAI_MODEL` | `gpt-4o` | Code default; only set if overriding. |
-| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | only if you want a runtime fallback to Anthropic | not needed for `LLM_PROVIDER=openai` |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | only if you want a runtime fallback to Anthropic | not needed for `LLM_PROVIDER=openai`. See `docs/LLM_KEYS_SETUP.md` for the workspace-based setup pattern. |
 | `LANGCHAIN_TRACING_V2=true`, `LANGCHAIN_API_KEY=lsv2_…`, `LANGCHAIN_PROJECT=avansa-prod` | LangSmith tracing | Useful for debugging agent runs in prod. Skip if you don't have LangSmith set up. |
 | `FOLLOWUP_DISPATCHER_ENABLED`, `FOLLOWUP_DISPATCHER_INTERVAL_SECONDS` | code defaults (`true`, `60`) | Only set if changing |
 
