@@ -48,7 +48,7 @@ that match the seeded `users` table rows.
    in `.env` if you want the link pre-baked).
 4. `cd api && make dev` and `cd web/app && pnpm dev` in separate terminals.
 5. Visit `http://localhost:3000` → should redirect to `/login`.
-6. Sign in as `avansa.biz1@gmail.com` / `avansa-demo-2026` → land on
+6. Sign in as `avansa.biz1@gmail.com` / `avansa-test-2026` → land on
    `/overview` with seeded Mike's HVAC data.
 7. Open DevTools → Network: requests should carry `Authorization: Bearer
    ey…`.

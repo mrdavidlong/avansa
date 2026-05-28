@@ -296,8 +296,8 @@ For each user below:
 
 | # | Email | Password | env var in `api/.env` | Lands you in |
 |---|---|---|---|---|
-| A | `avansa.biz1@gmail.com` | `avansa-demo-2026` | `DEMO_OWNER_AUTH_PROVIDER_ID` | Mike's HVAC |
-| B | `avansa.biz2@gmail.com` | `avansa-demo-2026` | `DEMO_OWNER2_AUTH_PROVIDER_ID` | Vision Plus |
+| A | `avansa.biz1@gmail.com` | `avansa-test-2026` | `DEMO_OWNER_AUTH_PROVIDER_ID` | Mike's HVAC |
+| B | `avansa.biz2@gmail.com` | `avansa-test-2026` | `DEMO_OWNER2_AUTH_PROVIDER_ID` | Vision Plus |
 | C | `david@avansa.ai` | your strong password | `ADMIN_AUTH_PROVIDER_ID` | Platform admin (any tenant via switcher) |
 
 > The admin user has `platform_admin=True` in the seed, so logging in as
@@ -356,7 +356,7 @@ In a browser:
 
 1. Visit `http://localhost:3000` → should **redirect to `/login`**. The
    navy-blue login screen appears.
-2. Type `avansa.biz1@gmail.com` / `avansa-demo-2026` → click **Sign in**
+2. Type `avansa.biz1@gmail.com` / `avansa-test-2026` → click **Sign in**
    → land on `/overview`. The Mike's HVAC KPI cards populate (70+ leads,
    33 bookings, recovered revenue, etc.).
 3. Open DevTools → **Network** tab → click any nav item. The request to
@@ -364,7 +364,7 @@ In a browser:
    header. (Not `X-Avansa-Dev-Admin: 1` anymore.)
 4. Click the **Sign out** button at the bottom of the left sidebar →
    returns to `/login`.
-5. Sign in as `avansa.biz2@gmail.com` / `avansa-demo-2026` → land on
+5. Sign in as `avansa.biz2@gmail.com` / `avansa-test-2026` → land on
    `/overview` with **Vision Plus** data instead. Confirms tenant
    isolation: same UI, different business's data.
 6. Sign out. With the session cleared, manually visit

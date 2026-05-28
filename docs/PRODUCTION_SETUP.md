@@ -108,9 +108,9 @@ For each row in the table:
 
 | # | Email | Password | env var | Lands you in |
 |---|---|---|---|---|
-| A | `avansa.biz1@gmail.com` | `avansa-demo-2026` | `DEMO_OWNER_AUTH_PROVIDER_ID` | Mike's HVAC |
-| B | `avansa.biz2@gmail.com` | `avansa-demo-2026` | `DEMO_OWNER2_AUTH_PROVIDER_ID` | Vision Plus |
-| C | `avansa.biz3@gmail.com` | `avansa-demo-2026` | `DEMO_OWNER3_AUTH_PROVIDER_ID` | NuMe Aesthetics |
+| A | `avansa.biz1@gmail.com` | `avansa-test-2026` | `DEMO_OWNER_AUTH_PROVIDER_ID` | Mike's HVAC |
+| B | `avansa.biz2@gmail.com` | `avansa-test-2026` | `DEMO_OWNER2_AUTH_PROVIDER_ID` | Vision Plus |
+| C | `avansa.biz3@gmail.com` | `avansa-test-2026` | `DEMO_OWNER3_AUTH_PROVIDER_ID` | NuMe Aesthetics |
 | D | `david@avansa.ai` | your strong password | `ADMIN_AUTH_PROVIDER_ID` | Platform admin (`platform_admin=True`, switches tenants via `X-Avansa-Acting-Business-Id`) |
 
 > **Why real Gmail addresses?** Avansa sends email notifications
@@ -154,25 +154,94 @@ unreliable). Click the service → **Settings** tab:
 
 ### 2c. Set Environment Variables
 
-In the **Variables** tab, add:
+#### First — clear Railway's "Suggested Variables" panel
 
-```
-DATABASE_URL=<supabase-uri>
-SUPABASE_URL=<from step 1b>
-SUPABASE_SERVICE_ROLE_KEY=<from step 1b>
-OPENAI_API_KEY=<your-key>
-ANTHROPIC_API_KEY=<your-key>
-LLM_PROVIDER=openai
+When you open the **Variables** tab for the first time, Railway scans the
+repo's `.env.example` and pre-fills a "Suggested Variables" section. **Don't
+just click Add on these** — most of the suggested values are dev defaults
+that will break prod (`ENV=dev`, `DATABASE_URL` pointing at localhost,
+`CORS_ORIGINS` pointing at localhost, etc.), and several of the suggested
+vars don't belong on Railway at all (seed-only, frontend-only, or unused).
+
+**Dismiss every suggested row** (click the X on each) and add the prod set
+manually using the lists below. Use the **Raw Editor** toggle in the top-
+right of the Variables tab to paste many at once.
+
+#### REQUIRED — API won't work in prod without these
+
+| Var | Value | Why |
+|---|---|---|
+| `ENV` | `prod` | **Critical.** In any non-prod value, `api/app/core/auth.py` falls back to returning a hardcoded user for unauthenticated requests — bypassing JWT verification entirely. `prod` enforces it. |
+| `DEBUG` | `false` | Tracebacks in responses + verbose logs. Don't ship `true`. |
+| `CORS_ORIGINS` | `https://app.avansa.ai` | Comma-separated allowed origins. Must include the frontend domain or browser blocks every API call. |
+| `DATABASE_URL` | `postgresql+asyncpg://postgres.<ref>:<pw>@aws-<N>-us-west-2.pooler.supabase.com:5432/postgres` | Prod Supabase URI. Paste raw — Railway handles quoting. Use the **rotated** password if you reset it after Step 1c. |
+| `SUPABASE_URL` | `https://<ref>.supabase.co` | Used to fetch the JWKS public key for JWT verification (`/auth/v1/.well-known/jwks.json`). |
+| `SUPABASE_SERVICE_ROLE_KEY` | `sb_secret_…` from Supabase **Settings → API Keys → Secret keys → Reveal** | Used by admin/invite flows. Without it, invites silently stub instead of sending email. |
+| `OPENAI_API_KEY` | `sk-…` from the **avansa-prod** OpenAI service-account key | LangGraph agent + knowledge-base embeddings. |
+| `LLM_PROVIDER` | `openai` | Selects the agent's provider. `anthropic` is the alternative. |
+| `WEBHOOK_URL` | `https://api.avansa.ai` | Callback base URL for Vapi tool calls + Google Calendar push notifications. **No trailing slash.** Must match your custom domain in Step 2e (or temporarily use the Railway-assigned `*.up.railway.app` URL until DNS is live). |
+
+#### CONDITIONALLY REQUIRED — only if you use that feature
+
+| Var | When to set | Value source |
+|---|---|---|
+| `VAPI_API_KEY`, `VAPI_WEBHOOK_SECRET`, `VAPI_PHONE_NUMBER` | Voice features | Vapi dashboard. Phone number in E.164 (`+1…`). |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Calendar sync | GCP Console → APIs & Services → Credentials |
+| `GOOGLE_REDIRECT_URI` | Calendar sync | `https://api.avansa.ai/api/v1/integrations/google/callback` — must match the URI whitelisted in GCP |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` | SMS / missed-call recovery | Twilio dashboard |
+
+#### OPTIONAL — sensible to set, nothing breaks without them
+
+| Var | Value | Why |
+|---|---|---|
+| `LOG_TO_FILE` | `false` | Railway containers are ephemeral; files vanish on redeploy. Just log to stdout (Railway captures it). |
+| `LOG_LEVEL` | `INFO` | Code default; explicit is clearer. |
+| `OPENAI_MODEL` | `gpt-4o` | Code default; only set if overriding. |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | only if you want a runtime fallback to Anthropic | not needed for `LLM_PROVIDER=openai` |
+| `LANGCHAIN_TRACING_V2=true`, `LANGCHAIN_API_KEY=lsv2_…`, `LANGCHAIN_PROJECT=avansa-prod` | LangSmith tracing | Useful for debugging agent runs in prod. Skip if you don't have LangSmith set up. |
+| `FOLLOWUP_DISPATCHER_ENABLED`, `FOLLOWUP_DISPATCHER_INTERVAL_SECONDS` | code defaults (`true`, `60`) | Only set if changing |
+
+#### ⛔ DO NOT SET — noise in the Suggested panel
+
+These will appear as suggestions because they're in `.env.example`, but
+they don't belong on Railway:
+
+- **`DEMO_OWNER_EMAIL`, `DEMO_OWNER_AUTH_PROVIDER_ID`, `DEMO_OWNER2_*`,
+  `DEMO_OWNER3_*`, `ADMIN_EMAIL`, `ADMIN_AUTH_PROVIDER_ID`** — read only by
+  `api/scripts/seed.py`, which runs locally against prod DB (Step 1d).
+  Setting them on Railway does nothing.
+- **Any `NEXT_PUBLIC_…`** (e.g. `NEXT_PUBLIC_VAPI_PUBLIC_KEY`,
+  `NEXT_PUBLIC_VAPI_ASSISTANT_HVAC/MEDSPA/LAW`, `NEXT_PUBLIC_API_BASE_URL`,
+  `NEXT_PUBLIC_SUPABASE_*`) — these are **frontend** env vars. They belong
+  in **Vercel** (Step 3b). The API doesn't read them.
+- **`SECRET_KEY`** — appeared in earlier versions of this runbook, but the
+  current `api/app/core/config.py` doesn't read it. Skip.
+
+#### Raw-editor paste for the minimum prod set
+
+```env
 ENV=prod
-SECRET_KEY=<generate with: python -c "import secrets; print(secrets.token_hex(32))">
-VAPI_API_KEY=<your-vapi-key>
+DEBUG=false
+CORS_ORIGINS=https://app.avansa.ai
+DATABASE_URL=postgresql+asyncpg://postgres.<ref>:<pw>@aws-<N>-us-west-2.pooler.supabase.com:5432/postgres
+SUPABASE_URL=https://<ref>.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=sb_secret_...
+OPENAI_API_KEY=sk-...
+LLM_PROVIDER=openai
+WEBHOOK_URL=https://api.avansa.ai
+LOG_TO_FILE=false
 ```
 
-Optional (for Google Calendar sync):
+Add Vapi/Google/Twilio blocks on top of that only as you enable each
+feature. Saving variables triggers an automatic redeploy.
+
+After the redeploy:
+```bash
+curl https://<your-railway-domain>/healthz   # should return 200
 ```
-GOOGLE_CLIENT_ID=<from GCP console>
-GOOGLE_CLIENT_SECRET=<from GCP console>
-```
+If you get 500, check **Deployments → View Logs** — almost always a
+typo'd env var name (pydantic-settings is case-insensitive but spelling
+matters) or a wrong `DATABASE_URL`.
 
 ### 2d. Get Your Railway URL
 
@@ -236,7 +305,7 @@ The dashboard ships with a built-in login flow:
 
 - `web/app/app/login/page.tsx` — plain email + password sign-in form. Sign
   in with one of the seed-defined users from Step 1e (the prod demo creds
-  are `avansa.biz1@gmail.com` / `avansa-demo-2026`).
+  are `avansa.biz1@gmail.com` / `avansa-test-2026`).
 - `web/app/middleware.ts` — redirects unauthenticated requests for any app
   route to `/login`, and bounces authenticated requests on `/login` to
   `/overview`. Skips static assets, `/api`, and `/widget` (public).
@@ -306,7 +375,7 @@ open https://app.avansa.ai
 
 # Three things to confirm:
 #  1. Visiting / or /overview without a session → redirects to /login
-#  2. Sign in as avansa.biz1@gmail.com / avansa-demo-2026 → lands at
+#  2. Sign in as avansa.biz1@gmail.com / avansa-test-2026 → lands at
 #     /overview with Mike's HVAC KPIs populated
 #  3. Sign out (sidebar) → returns to /login; direct visits to /overview
 #     redirect back to /login
