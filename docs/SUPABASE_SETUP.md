@@ -118,7 +118,7 @@ wouldn't share a production database with dev.
    | GitHub (optional) | **Skip** | Don't connect. Avansa uses Alembic for migrations; the Supabase GitHub integration would create a competing schema-management system. |
    | Project name | `avansa-dev` | |
    | Database password | Click **Generate a password** | Copy it to a password manager — you'll need it for `DATABASE_URL`. |
-   | Region | Drill into **Americas** → pick **US West (Oregon)** or **US West (N. California)** | You're in Seattle; pick a nearby region for low latency. |
+   | Region | Drill into **Americas** → pick **US West (Oregon)** `us-west-2` | You're in Seattle; pick a nearby region for low latency. **Ignore the green "Recommended" badge** — it's a momentary latency probe from your current network and may point at a far region (e.g. Ohio); it can even flip between page loads. `us-west-2` is correct for a Seattle-based, US-West-hosted (Railway) setup, and matches `PRODUCTION_SETUP.md`. |
    | Security: Enable Data API | **Uncheck** | Avansa serves all data through FastAPI; PostgREST endpoints just add attack surface. |
    | Security: Automatically expose new tables | **Uncheck** | Moot if Data API is off; uncheck for clarity. |
    | Security: Enable automatic RLS | **Leave unchecked** | Avansa enforces tenant isolation in the API layer. Backend connects with a privileged role that bypasses RLS anyway. Revisit if you ever turn Data API back on. |
@@ -135,22 +135,26 @@ wouldn't share a production database with dev.
 
 In the Supabase dashboard for `avansa-dev`:
 
-### From Settings → API
+### Where these live in the dashboard
 
-| Field | Use as env var |
-|---|---|
-| **Project URL** (e.g. `https://abc123.supabase.co`) | `SUPABASE_URL` (api/.env) + `NEXT_PUBLIC_SUPABASE_URL` (web/app/.env.local) |
-| **API Keys → publishable** (`sb_publishable_…`) | `NEXT_PUBLIC_SUPABASE_ANON_KEY` (web/app/.env.local only — backend doesn't need it) |
-| **API Keys → secret** (`sb_secret_…`, click **Reveal**) | `SUPABASE_SERVICE_ROLE_KEY` (api/.env only — **never** ship to browser) |
+> **The old combined "Settings → API" page is gone.** The redesigned
+> Supabase UI splits it into separate **Settings → API Keys** and
+> **Settings → JWT Keys** pages, and moves PostgREST config to
+> **Integrations → Data API**. Map of what you need:
+
+| Field | Where in the new UI | Use as env var |
+|---|---|---|
+| **Project URL** (`https://<ref>.supabase.co`) | Has no page of its own now. Build it from your **Reference ID** (**Settings → General**), or read the `<ref>` straight off the browser address bar (`.../project/<ref>/...`), or open the **Connect** panel (top of any page). The **Integrations → Data API** page is intentionally blank because we disabled the Data API — that's expected; **don't enable it just to see the URL.** | `SUPABASE_URL` (api/.env) + `NEXT_PUBLIC_SUPABASE_URL` (web/app/.env.local) |
+| **Publishable key** (`sb_publishable_…`) | **Settings → API Keys** | `NEXT_PUBLIC_SUPABASE_ANON_KEY` (web/app/.env.local only — backend doesn't need it) |
+| **Secret key** (`sb_secret_…`, click **Reveal**) | **Settings → API Keys** → Secret keys | `SUPABASE_SERVICE_ROLE_KEY` (api/.env only — **never** ship to browser) |
 
 > **No JWT secret env var.** Avansa verifies user JWTs against Supabase's
-> asymmetric **JWT Signing Keys** (ES256). The backend fetches the public
+> asymmetric **JWT signing keys** (ES256). The backend fetches the public
 > key from `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` automatically and
 > caches it in-process — no shared secret needed. Confirm your project is
-> on signing keys at **Authentication → JWT Signing Keys**; the active key
-> should be ECDSA P-256 (ES256). New projects get this by default. If you
-> see only a "Legacy JWT Secret", click **Rotate to new signing key**
-> first.
+> on signing keys at **Settings → JWT Keys**; the active key should be
+> ECDSA P-256 (ES256). New projects get this by default. If you see only a
+> "Legacy JWT Secret", click **Rotate to new signing key** first.
 
 > **The secret API key is required** for the admin "Create business + invite
 > owner" flow and the owner "Invite team member" flow — those endpoints
@@ -189,6 +193,10 @@ In the "Connect to your project" panel:
    ```
    postgresql://postgres.<project-ref>:[YOUR-PASSWORD]@aws-0-us-west-2.pooler.supabase.com:5432/postgres
    ```
+
+   > The host prefix varies per project — it may be `aws-0-`, `aws-1-`, or
+   > another number depending on which pooler your project landed on. **Copy
+   > the host exactly from the panel; don't assume `aws-0`.**
 
 5. Replace `[YOUR-PASSWORD]` with the password from Step 1.
 6. Swap the scheme `postgresql://` → `postgresql+asyncpg://` (Avansa uses

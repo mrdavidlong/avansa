@@ -24,10 +24,6 @@ The dashboard uses Supabase Auth. Configure in `web/app/.env.local`:
 NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
 NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-key>
-
-# Optional: override the "Try the demo" button defaults.
-NEXT_PUBLIC_DEMO_EMAIL=mike@mikeshvac.example.com
-NEXT_PUBLIC_DEMO_PASSWORD=avansa-demo-2026
 ```
 
 When Supabase env vars are **unset**, `middleware.ts` passes everything
@@ -36,9 +32,8 @@ HVAC user. This keeps local development frictionless before Supabase is set
 up.
 
 When they **are set**, unauthenticated requests are redirected to `/login`.
-The login page has a **Try the demo (Mike's HVAC)** button that pre-fills the
-demo credentials and signs in — used by a16z partners and any other
-click-through reviewer.
+Sign in with one of the seeded demo users (see `docs/PRODUCTION_SETUP.md`
+Step 1e for the email/password matrix).
 
 Sign out is in the sidebar footer.
 
@@ -53,7 +48,8 @@ that match the seeded `users` table rows.
    in `.env` if you want the link pre-baked).
 4. `cd api && make dev` and `cd web/app && pnpm dev` in separate terminals.
 5. Visit `http://localhost:3000` → should redirect to `/login`.
-6. Click **Try the demo** → should land on `/overview` with seeded data.
+6. Sign in as `avansa.biz1@gmail.com` / `avansa-demo-2026` → land on
+   `/overview` with seeded Mike's HVAC data.
 7. Open DevTools → Network: requests should carry `Authorization: Bearer
    ey…`.
 8. Click **Sign out** → back to `/login`. Direct visits to `/overview`

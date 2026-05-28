@@ -281,7 +281,8 @@ async def seed(session: AsyncSession) -> None:
     # ── Owner user ─────────────────────────────────────────────────────────
     # auth_provider_id links this row to a Supabase user (UUID from the
     # Supabase auth.users table). Set DEMO_OWNER_AUTH_PROVIDER_ID in .env to
-    # wire up the "Try the demo" login button.
+    # pre-link the seed; otherwise the link is back-filled on first login by
+    # api/app/core/auth.py.
     await upsert_demo_user(
         session,
         pk=OWNER_ID,

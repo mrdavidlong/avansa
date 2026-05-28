@@ -24,62 +24,104 @@ Target stack: **Supabase** (Postgres + Auth) · **Railway** (API) · **Vercel** 
 
 ### 1b. Collect Credentials
 
-From the Supabase dashboard:
+The redesigned Supabase dashboard split the old combined "Settings → API"
+page into **Settings → API Keys** (the keys) and **Integrations → Data
+API** (PostgREST config — leave disabled, see `docs/SUPABASE_SETUP.md` for
+why). JWT signing keys live at **Settings → JWT Keys**; new projects come
+on ES256 by default, no env var needed.
 
 | Setting | Where to find it | Env var name |
 |---------|-----------------|--------------|
-| Project URL | Settings → API → **Project URL** | `SUPABASE_URL` (api) + `NEXT_PUBLIC_SUPABASE_URL` (web) |
-| Publishable key | Settings → API → API Keys → **publishable** (`sb_publishable_…`) | `NEXT_PUBLIC_SUPABASE_ANON_KEY` (web only — backend doesn't need it) |
-| Secret key | Settings → API → API Keys → **secret** (`sb_secret_…`) | `SUPABASE_SERVICE_ROLE_KEY` (api only — never expose to browser) |
-| DB connection string | Top of any project page → **Connect** → Direct tab → Session pooler | `DATABASE_URL` |
+| Project URL | Has no page of its own anymore. Build it as `https://<ref>.supabase.co` — `<ref>` is your **Reference ID** at **Settings → General**, or read it off the dashboard URL (`.../project/<ref>/...`), or grab it from the **Connect** panel at the top of any page. | `SUPABASE_URL` (api) + `NEXT_PUBLIC_SUPABASE_URL` (web) |
+| Publishable key | **Settings → API Keys** (`sb_publishable_…`) | `NEXT_PUBLIC_SUPABASE_ANON_KEY` (web only — backend doesn't need it) |
+| Secret key | **Settings → API Keys** → Secret keys → **Reveal** (`sb_secret_…`) | `SUPABASE_SERVICE_ROLE_KEY` (api only — never expose to browser) |
+| DB connection string | **Connect** (top of any page) → Direct tab → **Connection Method: Session pooler** → Type: URI | `DATABASE_URL` |
 
-> The `DATABASE_URL` looks like:  
-> `postgresql://postgres.[ref]:[password]@aws-0-us-west-2.pooler.supabase.com:5432/postgres`
+> The `DATABASE_URL` you'll copy looks like:
+> `postgresql://postgres.<ref>:<password>@aws-<N>-us-west-2.pooler.supabase.com:5432/postgres`
+>
+> Two adjustments before using it:
+> 1. **Swap the scheme** `postgresql://` → `postgresql+asyncpg://` — Avansa uses async SQLAlchemy.
+> 2. **Host prefix varies per project** (`aws-0-`, `aws-1-`, …). Copy the host exactly from the Connect panel; don't assume `aws-0`.
+>
+> **Use Session pooler, not Transaction pooler.** Transaction pooler drops
+> prepared statements between transactions and breaks SQLAlchemy/Alembic.
+> Don't use Direct connection either — it's IPv6-only and most hosts can't
+> reach it.
 
 ### 1c. Run Migrations
 
-In your local terminal (with `.env` pointing at Supabase):
+In your local terminal:
 
 ```bash
 cd api
-DATABASE_URL="<supabase-uri>" make migrate
+DATABASE_URL='<supabase-uri>' make migrate
 ```
+
+> **Use single quotes** around `DATABASE_URL`. Supabase-generated passwords
+> can contain `$`, `!`, or backticks; double quotes would let the shell
+> expand them and silently mangle the password — producing a confusing
+> auth error at connect time. Single quotes preserve every character
+> literally.
 
 ### 1d. Seed Demo Data
 
+Pass the four `*_AUTH_PROVIDER_ID` UUIDs from Step 1e so the seeded `users`
+rows link to their Supabase auth identities up front. (Skipping these works
+too — `app/core/auth.py` back-fills the link on first sign-in via email
+match — but pre-setting them shaves a DB write off the first request.)
+
 ```bash
-DATABASE_URL="<supabase-uri>" OPENAI_API_KEY="<your-key>" make seed
+DATABASE_URL='<supabase-uri>' \
+  OPENAI_API_KEY='<prod-key>' \
+  DEMO_OWNER_AUTH_PROVIDER_ID='<biz1-uuid>' \
+  DEMO_OWNER2_AUTH_PROVIDER_ID='<biz2-uuid>' \
+  DEMO_OWNER3_AUTH_PROVIDER_ID='<biz3-uuid>' \
+  ADMIN_AUTH_PROVIDER_ID='<david-uuid>' \
+  make seed
 ```
 
-> This embeds the knowledge base content — takes ~60s with OpenAI API.
+> Takes ~60s — the knowledge-base content is embedded via the OpenAI
+> embeddings API on the way in. Idempotent (upsert by primary key), so
+> safe to re-run.
+
+> **This command lands in shell history with the DB password and OpenAI
+> key.** Prefix the line with a space if zsh's `HIST_IGNORE_SPACE` is set,
+> or delete the entry from `~/.zsh_history` afterward. Belt-and-suspenders
+> — those secrets also live in Railway / your password manager.
 
 ### 1e. Create Auth Users
 
-The seed inserts two `users` rows that need matching Supabase auth users:
+The seed inserts **four** `users` rows (3 demo owners + 1 platform admin)
+that each need a matching Supabase auth user in the prod project. Source of
+truth is `api/scripts/seed.py` — the emails below are the seed defaults.
 
-**A. Demo owner (Mike's HVAC)** — used by the "Try the demo" button on the
-login page so a16z partners (or anyone) can click straight into a fully
-populated dashboard.
+For each row in the table:
 
 1. Supabase dashboard → **Authentication** → **Users** → **Add user** →
-   **Create new user**
-2. Email: `mike@mikeshvac.example.com`
-3. Password: `avansa-demo-2026` (or override via `NEXT_PUBLIC_DEMO_PASSWORD`)
-4. **Auto Confirm User**: ON (skip email verification)
-5. Copy the new user's UUID (visible after creation)
-6. Set `DEMO_OWNER_AUTH_PROVIDER_ID=<that UUID>` in `.env` and re-run
-   `make seed` so the seeded user row links to this Supabase identity.
+   **Create new user**.
+2. Fill in email + password.
+3. **Auto Confirm User**: **ON** (skip email verification).
+4. Click **Create user**, then open the new row and copy its **User UID**.
+5. Stash each UUID against the matching env var — you'll pass them all to
+   `make seed` in Step 1d.
 
-**B. Platform admin (you)**:
+| # | Email | Password | env var | Lands you in |
+|---|---|---|---|---|
+| A | `avansa.biz1@gmail.com` | `avansa-demo-2026` | `DEMO_OWNER_AUTH_PROVIDER_ID` | Mike's HVAC |
+| B | `avansa.biz2@gmail.com` | `avansa-demo-2026` | `DEMO_OWNER2_AUTH_PROVIDER_ID` | Vision Plus |
+| C | `avansa.biz3@gmail.com` | `avansa-demo-2026` | `DEMO_OWNER3_AUTH_PROVIDER_ID` | NuMe Aesthetics |
+| D | `david@avansa.ai` | your strong password | `ADMIN_AUTH_PROVIDER_ID` | Platform admin (`platform_admin=True`, switches tenants via `X-Avansa-Acting-Business-Id`) |
 
-1. Same flow → email `david@avansa.ai`, your own password.
-2. Copy the UUID → set `ADMIN_AUTH_PROVIDER_ID=<UUID>` → re-run `make seed`.
+> **Why real Gmail addresses?** Avansa sends email notifications
+> (missed-call summaries, invites, daily digests). A `*.example.com` inbox
+> can't receive mail, so the demo would silently drop them — Gmail aliases
+> let you verify delivery live during demos.
 
-> The first login will also work without setting these vars — `app/core/auth.py`
-> falls back to looking up the `users` row by email and writes
-> `auth_provider_id` on first sign-in. But pre-setting it via env makes the
-> first request faster (one DB hit fewer) and is the recommended path for
-> prod.
+> The first login also works without pre-setting these env vars —
+> `app/core/auth.py` falls back to looking up the `users` row by email and
+> writes `auth_provider_id` on first sign-in. Pre-setting them via env saves
+> that DB write and is the recommended prod path.
 
 ---
 
@@ -94,11 +136,21 @@ Railway is simpler than Fly.io for MVPs — deploy from GitHub, no CLI required.
 
 ### 2b. Configure the Service
 
-1. Railway auto-detects Python. It will use the `Dockerfile` if present, otherwise Nixpacks.
-2. Click the service → **Settings** tab:
-   - **Root Directory**: `api`
-   - **Build Command**: `uv sync` (or leave blank if Railway detects it)
-   - **Start Command**: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+The repo ships `api/Dockerfile` (uv + Python 3.12). Railway will build from
+it and skip its own autodetection (Railpack's uv support on monorepos is
+unreliable). Click the service → **Settings** tab:
+
+- **Root Directory**: `api` — required. Without it, Railpack scans the repo
+  root, finds only subdirectories, and refuses to build.
+- **Build Command**: **leave blank.** The Dockerfile handles build steps.
+- **Start Command**: **leave blank.** A Start Command set in the Railway UI
+  overrides the Dockerfile's `CMD`; the `CMD` already runs uvicorn against
+  `app.main:app` on `$PORT`.
+
+> **Sanity check before the first deploy:** `git ls-files api/uv.lock`
+> must return the file. Without it, the Docker build fails at
+> `COPY pyproject.toml uv.lock ./`. (It's tracked here; the check just
+> guards against future accidental ignore.)
 
 ### 2c. Set Environment Variables
 
@@ -152,9 +204,6 @@ In Vercel project → **Settings** → **Environment Variables**:
 NEXT_PUBLIC_API_BASE_URL=https://api.avansa.ai
 NEXT_PUBLIC_SUPABASE_URL=<from step 1b>
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<from step 1b>
-# Optional: override the demo button defaults if you used different creds
-NEXT_PUBLIC_DEMO_EMAIL=mike@mikeshvac.example.com
-NEXT_PUBLIC_DEMO_PASSWORD=avansa-demo-2026
 ```
 
 Then **Redeploy** (Deployments tab → ⋯ → Redeploy).
@@ -185,9 +234,9 @@ TTL: 300 seconds. Propagation: 5–15 minutes.
 
 The dashboard ships with a built-in login flow:
 
-- `web/app/app/login/page.tsx` — email + password sign in, plus a **Try the
-  demo (Mike's HVAC)** button that pre-fills `NEXT_PUBLIC_DEMO_EMAIL` /
-  `NEXT_PUBLIC_DEMO_PASSWORD` and submits.
+- `web/app/app/login/page.tsx` — plain email + password sign-in form. Sign
+  in with one of the seed-defined users from Step 1e (the prod demo creds
+  are `avansa.biz1@gmail.com` / `avansa-demo-2026`).
 - `web/app/middleware.ts` — redirects unauthenticated requests for any app
   route to `/login`, and bounces authenticated requests on `/login` to
   `/overview`. Skips static assets, `/api`, and `/widget` (public).
@@ -257,7 +306,8 @@ open https://app.avansa.ai
 
 # Three things to confirm:
 #  1. Visiting / or /overview without a session → redirects to /login
-#  2. Click "Try the demo (Mike's HVAC)" → lands at /overview, KPIs populate
+#  2. Sign in as avansa.biz1@gmail.com / avansa-demo-2026 → lands at
+#     /overview with Mike's HVAC KPIs populated
 #  3. Sign out (sidebar) → returns to /login; direct visits to /overview
 #     redirect back to /login
 ```
