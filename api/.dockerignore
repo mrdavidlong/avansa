@@ -1,0 +1,35 @@
+# Keep the Docker build context small and free of host-only files.
+# Anything matched here is invisible to the build, even if COPY'd.
+
+# Virtualenvs and Python build artifacts
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+build/
+dist/
+
+# Caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Secrets and host-local files
+.env
+.env.*
+!.env.example
+
+# Logs and local DBs
+logs/
+*.log
+*.sqlite
+*.sqlite3
+
+# Tests aren't needed in the runtime image (we --no-dev anyway)
+tests/
+
+# Editor / OS clutter
+.DS_Store
+.idea/
+.vscode/
