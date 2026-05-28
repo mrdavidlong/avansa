@@ -37,7 +37,6 @@ MANIFEST
 *.manifest
 *.spec
 .uv_cache/
-uv.lock
 .ruff_cache/
 .mypy_cache/
 .pytest_cache/
