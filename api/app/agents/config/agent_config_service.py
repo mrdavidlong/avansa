@@ -188,7 +188,9 @@ class AgentConfigService:
         )
 
         vapi_provider = "anthropic" if settings.llm_provider == "anthropic" else "openai"
-        vapi_model = settings.anthropic_model if settings.llm_provider == "anthropic" else settings.openai_model
+        # Voice gets the lower-latency model per provider — voice is real-time
+        # and first-token latency dominates UX. See config.Settings.voice_model.
+        vapi_model = settings.voice_model
 
         # Per-business switch — when off, Vapi never sees the booking tools.
         # graph.run_vapi_tool_call also refuses booking tools on the server

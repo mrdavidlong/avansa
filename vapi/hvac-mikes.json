@@ -1,8 +1,8 @@
 {
   "name": "Avansa Demo — Mike's HVAC",
   "model": {
-    "provider": "anthropic",
-    "model": "claude-sonnet-4-5",
+    "provider": "openai",
+    "model": "gpt-4o-mini",
     "temperature": 0.5,
     "maxTokens": 250,
     "messages": [

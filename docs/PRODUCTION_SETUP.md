@@ -185,7 +185,7 @@ right of the Variables tab to paste many at once.
 
 | Var | When to set | Value source |
 |---|---|---|
-| `VAPI_API_KEY`, `VAPI_WEBHOOK_SECRET`, `VAPI_PHONE_NUMBER` | Voice features | Vapi dashboard. Phone number in E.164 (`+1…`). |
+| `VAPI_API_KEY`, `VAPI_WEBHOOK_SECRET`, `VAPI_PHONE_NUMBER` | Voice features | **Recommended:** run dev and prod in two separate Vapi **organizations** (`avansa-dev` and `avansa-prod`) — full isolation, no Allowed Assistants management, and the cheapest time to set up is **before** you have customer assistants. See `docs/vapi-setup.md` → "Splitting dev and prod into two Vapi organizations" for the runbook (creates the prod org, recreates the 3 landing demos via `make create-demo-assistants`, recreates the 3 prod business assistants via `make deploy-vapi-bootstrap`). `VAPI_API_KEY` is then the prod org's `Avansa-Prod` private key. Phone number in E.164 (`+1…`). |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Calendar sync | GCP Console → APIs & Services → Credentials |
 | `GOOGLE_REDIRECT_URI` | Calendar sync | `https://api.avansa.ai/api/v1/integrations/google/callback` — must match the URI whitelisted in GCP |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` | SMS / missed-call recovery | Twilio dashboard |
@@ -196,8 +196,9 @@ right of the Variables tab to paste many at once.
 |---|---|---|
 | `LOG_TO_FILE` | `false` | Railway containers are ephemeral; files vanish on redeploy. Just log to stdout (Railway captures it). |
 | `LOG_LEVEL` | `INFO` | Code default; explicit is clearer. |
-| `OPENAI_MODEL` | `gpt-4o` | Code default; only set if overriding. |
-| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | only if you want a runtime fallback to Anthropic | not needed for `LLM_PROVIDER=openai`. See `docs/LLM_KEYS_SETUP.md` for the workspace-based setup pattern. |
+| `OPENAI_CHAT_MODEL` | `gpt-4o` | Code default. Used by the **chat agent** (LangGraph ReAct in the dashboard widget) — multi-step tool routing where reasoning depth matters and 600ms latency is invisible. |
+| `OPENAI_VOICE_MODEL` | `gpt-4o-mini` | Code default. Used by **voice assistants** (Vapi-rendered per business) — first-token latency on phone calls is felt by the caller on every turn; mini is ~210ms faster than 4o, ~4× cheaper, and quality drop is invisible on short structured intake turns. Independent from `OPENAI_CHAT_MODEL` since voice and chat have opposite latency-vs-reasoning tradeoffs. |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_CHAT_MODEL`, `ANTHROPIC_VOICE_MODEL` | only if you want a runtime fallback to Anthropic | not needed for `LLM_PROVIDER=openai`. See `docs/LLM_KEYS_SETUP.md` for the workspace-based setup pattern. Same chat/voice split as the OpenAI vars — defaults are `claude-sonnet-4-6` for chat, `claude-haiku-4-5-20251001` for voice. |
 | `LANGCHAIN_TRACING_V2=true`, `LANGCHAIN_API_KEY=lsv2_…`, `LANGCHAIN_PROJECT=avansa-prod` | LangSmith tracing | Useful for debugging agent runs in prod. Skip if you don't have LangSmith set up. |
 | `FOLLOWUP_DISPATCHER_ENABLED`, `FOLLOWUP_DISPATCHER_INTERVAL_SECONDS` | code defaults (`true`, `60`) | Only set if changing |
 
@@ -249,10 +250,27 @@ matters) or a wrong `DATABASE_URL`.
 2. Note the URL: e.g. `avansa-api-production.up.railway.app`
 3. Test: `curl https://avansa-api-production.up.railway.app/healthz`
 
-### 2e. Custom Domain (optional)
+### 2e. Custom Domain
 
-1. **Settings** → **Networking** → **Custom Domain** → enter `api.avansa.ai`
-2. Railway shows a CNAME target — add it to DNS (Step 4 below)
+1. From the project canvas, click the **service tile** to open its right-side panel. **Not** the Project Settings gear in the left sidebar — that's project-wide and has no Networking tab. (Easy to land on by accident.)
+2. **Settings** tab → scroll to **Networking** → **Public Networking** → **+ Custom Domain**.
+3. Enter `api.avansa.ai`.
+4. **Port:** Railway autodetects from the running container — accept its suggestion (`8080 (uvicorn)`). The Dockerfile binds uvicorn to `$PORT`, which Railway injects as 8080 by default, so the "Railway magic" detection is correct.
+5. **Add Domain.** Railway responds with **two** DNS records — a CNAME and a TXT verification record. **Both are required**; the cert stays Pending until both resolve.
+
+| Type | Name | Value |
+|---|---|---|
+| CNAME | `api` | `<unique-id>.up.railway.app` — the exact value Railway shows. **Per-service, not the generic `cname.railway.app`** that older docs (and Railway's own help chatbot) suggest. |
+| TXT | `_railway-verify.api` | `railway-verify=<long-string>` — paste the whole value including the `railway-verify=` prefix. |
+
+> **Why the TXT is required.** Railway added the `_railway-verify` check to
+> prevent domain takeover — without it, anyone who guessed your service's
+> CNAME target could point a domain they don't own at your service. CNAME-
+> only setups (per older runbooks) no longer get a cert issued.
+
+Leave the existing `*.up.railway.app` domain in place — it stays valid and is a useful debugging fallback.
+
+Add the records in Step 4, then watch the cert status flip **Pending → Issuing → Active** (usually under 5 min once DNS resolves). Verify with `curl https://api.avansa.ai/healthz` once Active — curling before then yields a cert error and looks broken when it isn't.
 
 ---
 
@@ -286,16 +304,60 @@ Then **Redeploy** (Deployments tab → ⋯ → Redeploy).
 
 ## Step 4 — DNS
 
-Go to wherever `avansa.ai` DNS is managed (likely your Vercel project for the root domain, or Namecheap/Cloudflare if you manage DNS separately).
+`avansa.ai` is registered at Namecheap and DNS is managed there too. Confirm
+whose nameservers are authoritative before adding records — if you ever
+delegated nameservers to Vercel or Cloudflare, you'd add the records there
+instead:
 
-Add two CNAME records:
+```bash
+dig NS avansa.ai +short
+```
 
-| Host | Type | Value |
-|------|------|-------|
-| `api` | CNAME | Railway domain (e.g. `avansa-api-production.up.railway.app`) |
-| `app` | CNAME | `cname.vercel-dns.com` |
+- `dns1.registrar-servers.com` / `dns2.registrar-servers.com` → **Namecheap** (use the worked example below)
+- `ns1.vercel-dns.com` / `ns2.vercel-dns.com` → **Vercel** (Project → Settings → Domains → DNS Records)
+- `*.ns.cloudflare.com` → **Cloudflare** (DNS tab). **Set the proxy icon to gray/DNS-only** on both Railway records, or Let's Encrypt won't issue because Cloudflare terminates TLS in front.
 
-TTL: 300 seconds. Propagation: 5–15 minutes.
+### Records to add
+
+Three records for the API host, plus one CNAME for the dashboard:
+
+| Type | Host / Name | Value | Purpose |
+|---|---|---|---|
+| CNAME | `api` | `<id>.up.railway.app` — exact value Railway showed in Step 2e | API host |
+| TXT | `_railway-verify.api` | `railway-verify=<long-string>` — full value from Step 2e | Railway domain-ownership verification |
+| CNAME | `app` | `cname.vercel-dns.com` | Dashboard host (used by Step 3c) |
+
+TTL: **300 seconds** while setting up — faster feedback if you typo a target. Raise to 3600 once stable.
+
+### Worked example — Namecheap
+
+1. Sign in → **Domain List** → **Manage** next to `avansa.ai`.
+2. Top tabs → **Advanced DNS**.
+3. Scroll to **Host Records**. Leave existing rows alone (the apex rows pointing at Vercel for the landing page).
+4. Click **ADD NEW RECORD** for each row in the table above. Per row:
+   - **Type:** pick `CNAME Record` or `TXT Record` from the dropdown.
+   - **Host:** just the subdomain — `api`, `_railway-verify.api`, `app`. Don't include `.avansa.ai`; Namecheap appends the apex automatically. Hover preview should show the full FQDN ending in `.avansa.ai` exactly once.
+   - **Value:** paste raw — no quotes needed, even for the long TXT string.
+   - **TTL:** `5 min`.
+5. **Click the green checkmark at the right edge of each row to save it.** Namecheap saves rows individually — leaving the page without checkmarks discards unsaved rows (they show a red X until saved).
+
+Namecheap-specific gotchas:
+
+- **Conflicting A record for `api`:** DNS forbids A and CNAME at the same host. If a stale `A` record exists for `api`, delete it first.
+- **Apex CNAME warning:** Namecheap may flag CNAMEs on apex domains. Ignore — that's for `@`, not `api`/`app`.
+- **TXT value length:** the railway-verify string is long but well under Namecheap's 255-char-per-segment limit. Paste raw.
+
+### Verify
+
+Propagation is usually 1–5 min:
+
+```bash
+dig api.avansa.ai +short                     # expect <id>.up.railway.app then an IP
+dig _railway-verify.api.avansa.ai TXT +short # expect "railway-verify=..."
+dig app.avansa.ai +short                     # expect cname.vercel-dns.com then an IP
+```
+
+Once all three resolve, Railway flips the cert to **Active** within a minute and `curl https://api.avansa.ai/healthz` returns 200.
 
 ---
 

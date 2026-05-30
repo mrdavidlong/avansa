@@ -7,11 +7,18 @@ Three live-demo voice assistants for the Avansa landing page. Each one represent
 | File | Vertical | Voice | Use case |
 |---|---|---|---|
 | `hvac-mikes.json` | Home services (HVAC) | ElevenLabs `sarah` (calm, efficient) | Plumber / HVAC / electrical |
-| `medspa-glow.json` | Med spa / beauty | ElevenLabs `rachel` (warm, polished) | Med spa / salon / massage |
-| `law-smith-partners.json` | Legal | ElevenLabs `antoni` (professional, calm) | Small law firms |
+| `medspa-glow.json` | Med spa / beauty | ElevenLabs `sarah` (calm, efficient) | Med spa / salon / massage |
+| `law-smith-partners.json` | Legal | ElevenLabs `sarah` (calm, efficient) | Small law firms |
+
+All three demos use `sarah` so the prod Vapi org needs no Voice Library
+setup beyond the default 11labs allowlist. The verticals are differentiated
+by system prompt, opening line, and a slightly-tuned stability setting
+(0.5 / 0.55 / 0.6) — not by voice ID. If demo polish later calls for
+distinct voices, import `rachel` and `antoni` to the prod org's Voice
+Library and swap the `voiceId` field per config.
 
 Each config:
-- Uses Claude Sonnet 4.5 for the LLM (set `temperature: 0.4–0.5` to keep replies grounded)
+- Uses **OpenAI `gpt-4o-mini`** for the LLM — fast and cheap, fine for 3-min scripted vertical intakes. Real-customer voice uses the same `gpt-4o-mini` default via `OPENAI_VOICE_MODEL`; the chat agent uses `gpt-4o` (or whatever you've set in `OPENAI_CHAT_MODEL`). The demo JSONs hardcode the model because they're static configs POSTed as-is — they don't read settings. Vapi's accepted model strings change as providers ship new models — if a POST fails with "model.model must be one of …", the error message lists currently-valid IDs.
 - Caps the call at 180 seconds (3 minutes)
 - Includes a mandatory **demo disclosure close** that names Avansa
 - Has a vertical-appropriate system prompt with services, prices, hours, intake fields, and an out-of-scope policy
@@ -27,15 +34,15 @@ Each config:
 4. Pick the **Blank Template** option.
 5. Name it exactly what's in the `name` field of the JSON (e.g. `Avansa Demo — Mike's HVAC`).
 6. In the **Model** tab:
-   - Provider: `Anthropic`
-   - Model: `claude-sonnet-4-5` (if not listed, pick the newest Claude Sonnet)
+   - Provider: `OpenAI`
+   - Model: `gpt-4o-mini` (Vapi UI may label this "GPT 4o Mini Cluster" — same thing)
    - First message: paste the `firstMessage` field
    - System Prompt: paste the **entire** `content` field from `messages[0].content` (it's long — that's fine)
    - Temperature: `0.5` (or `0.4` for the law firm)
    - Max tokens: `250`
 7. In the **Voice** tab:
    - Provider: `11labs`
-   - Voice: pick `sarah` / `rachel` / `antoni` per the table above
+   - Voice: `sarah` (used by all three demos)
    - Model: `eleven_turbo_v2_5`
 8. In the **Transcriber** tab:
    - Provider: `deepgram`, model: `nova-2`
@@ -97,19 +104,19 @@ If a turn feels off, edit the system prompt in place and resave. The system prom
 
 ## Cost expectation
 
-A 3-minute Vapi call with Claude Sonnet + 11labs Turbo + Deepgram Nova:
+A 3-minute Vapi call with GPT-4o-mini + 11labs Turbo + Deepgram Nova:
 - Vapi platform: ~$0.05/min × 3 = $0.15
 - ElevenLabs: ~$0.30 per call
-- Claude inference: ~$0.02 per call
+- GPT-4o-mini inference: ~$0.005 per call (mini is ~4× cheaper than 4o; tiny vs the other line items)
 - Deepgram transcription: ~$0.013/min × 3 = $0.04
-- **Total: ~$0.50 per demo call**
+- **Total: ~$0.50 per demo call** — LLM cost is rounding error; ElevenLabs + Vapi platform dominate.
 
 If the landing page generates 100 demo calls per week, that's $50/week. Worth it; set a Vapi budget cap to $200/month as insurance.
 
 ## Decisions made tonight (review tomorrow)
 
-1. **Voice picks**: chose ElevenLabs over Vapi's default OpenAI/PlayHT voices because the cloned-human quality is meaningfully higher and we're putting these in front of investors. ~$0.30/call premium is fine for a landing page demo.
-2. **Model**: Sonnet 4.5 (not Haiku) — these are short calls with high signal, Sonnet's reasoning on intake flow is worth the cost.
+1. **Voice picks**: ElevenLabs `sarah` for all three demos — calm, reassuring, confident. (Originally three voices — sarah/rachel/antoni — to tonally differentiate verticals. Consolidated to sarah-everywhere so the prod Vapi org needs zero Voice Library setup: `sarah` is in Vapi's default 11labs allowlist, the others aren't. Differentiate verticals via stability tuning 0.5/0.55/0.6 and the system prompt instead.) ElevenLabs Turbo chosen over Vapi's default OpenAI/PlayHT voices because the cloned-human quality is meaningfully higher; ~$0.30/call premium is fine for a landing demo.
+2. **Model**: GPT-4o-mini for demos. (Originally Sonnet 4.5 → 4.6; switched to mini because these are short scripted intakes where mini is indistinguishable to a prospect, latency is 210ms better, and cost is ~4× lower. Real-customer voice defaults to the same mini via `OPENAI_VOICE_MODEL`; the LangGraph chat agent uses `OPENAI_CHAT_MODEL` (default `gpt-4o`) for multi-step tool routing where reasoning depth matters.)
 3. **Background sound**: `office` (light keyboard / ambient) — makes the call feel real, not eerily silent. Easy to toggle off if it's distracting.
 4. **3-minute cap**: hard limit. Long enough to demo, short enough to bound cost and prevent the assistant getting lost.
 5. **Demo close**: hard-coded in the system prompt rather than a tool call. Reliable; the model treats it as a goal state.

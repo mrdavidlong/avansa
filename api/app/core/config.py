@@ -62,8 +62,34 @@ class Settings(BaseSettings):
 
     # ── LLM ──────────────────────────────────────────────
     llm_provider: Literal["openai", "anthropic"] = "openai"
-    openai_model: str = "gpt-4o"
-    anthropic_model: str = "claude-sonnet-4-6"
+
+    # Chat agent (LangGraph ReAct concierge — dashboard widget). Multi-step
+    # tool routing, longer free-form turns, persona adherence across a
+    # conversation. Latency tolerance is high (~600ms invisible while the
+    # user reads). Default to the higher-reasoning model per provider.
+    openai_chat_model: str = "gpt-4o"
+    anthropic_chat_model: str = "claude-sonnet-4-6"
+
+    # Voice assistants (Vapi-rendered, per-business). Short structured turns
+    # (intake fields), real-time latency dominates UX — first-token latency
+    # is felt by the caller on every turn — and persona adherence matters
+    # less per-turn. Default to the lower-latency model per provider.
+    openai_voice_model: str = "gpt-4o-mini"
+    anthropic_voice_model: str = "claude-haiku-4-5-20251001"
+
+    @property
+    def chat_model(self) -> str:
+        """Model used by the LangGraph ReAct chat agent (`app/agents/graph.py`)."""
+        if self.llm_provider == "anthropic":
+            return self.anthropic_chat_model
+        return self.openai_chat_model
+
+    @property
+    def voice_model(self) -> str:
+        """Model used by per-business Vapi voice assistants (`agent_config_service.py`)."""
+        if self.llm_provider == "anthropic":
+            return self.anthropic_voice_model
+        return self.openai_voice_model
 
     # ── Vendor APIs ──────────────────────────────────────
     anthropic_api_key: str | None = None

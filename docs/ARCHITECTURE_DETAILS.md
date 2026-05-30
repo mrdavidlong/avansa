@@ -62,10 +62,10 @@ result = await agent.ainvoke({"messages": lc_messages})   # graph.py:202
 ```python
 def _build_llm() -> BaseChatModel:
     if settings.llm_provider == "anthropic":
-        return ChatAnthropic(model=settings.anthropic_model, temperature=0.5, max_tokens=1024)
-    return ChatOpenAI(model=settings.openai_model, temperature=0.5, max_tokens=1024)
+        return ChatAnthropic(model=settings.chat_model, temperature=0.5, max_tokens=1024)
+    return ChatOpenAI(model=settings.chat_model, temperature=0.5, max_tokens=1024)
 ```
-Controlled by `LLM_PROVIDER` env var (`openai` default, `anthropic` optional).
+Controlled by `LLM_PROVIDER` env var (`openai` default, `anthropic` optional). `settings.chat_model` resolves to `openai_chat_model` or `anthropic_chat_model` per provider — distinct from `voice_model` (used by Vapi-rendered assistants in `agent_config_service.py`) so chat and voice can be tuned independently.
 
 **How many agents?**
 

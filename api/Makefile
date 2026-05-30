@@ -27,8 +27,14 @@ downgrade:  ## Roll back one migration
 seed:  ## Seed the dev DB with sample data
 	uv run python scripts/seed.py
 
-deploy-vapi:  ## Push rendered system prompt + tools to Vapi.ai for Mike's HVAC
+deploy-vapi:  ## Push rendered system prompt + tools to Vapi for all businesses with an assistant ID
 	uv run python scripts/deploy_vapi_assistant.py
+
+deploy-vapi-bootstrap:  ## Same as deploy-vapi but also creates assistants for businesses that don't have one yet (use on a fresh Vapi workspace)
+	uv run python scripts/deploy_vapi_assistant.py --include-uncreated
+
+create-demo-assistants:  ## Create the 3 landing-page demo assistants in the current Vapi workspace
+	uv run python scripts/create_demo_assistants.py
 
 reset-db:  ## DROP & recreate dev DB (DANGEROUS — local only)
 	@echo "Dropping and recreating dev database..."

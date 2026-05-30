@@ -28,11 +28,14 @@ _config_svc = AgentConfigService()
 
 def _build_llm() -> BaseChatModel:
     """Return a LangChain chat model based on LLM_PROVIDER env var (default: openai)."""
+    # Use the surface-specific `chat_model` property so the chat agent stays on
+    # the higher-reasoning model even if voice has been switched to a cheaper /
+    # lower-latency one (see config.Settings.voice_model vs chat_model).
     if settings.llm_provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
         return ChatAnthropic(
-            model=settings.anthropic_model,
+            model=settings.chat_model,
             api_key=settings.anthropic_api_key,
             temperature=0.5,
             max_tokens=1024,
@@ -41,7 +44,7 @@ def _build_llm() -> BaseChatModel:
     from langchain_openai import ChatOpenAI
 
     return ChatOpenAI(
-        model=settings.openai_model,
+        model=settings.chat_model,
         api_key=settings.openai_api_key,
         temperature=0.5,
         max_tokens=1024,

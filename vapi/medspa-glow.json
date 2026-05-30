@@ -1,8 +1,8 @@
 {
   "name": "Avansa Demo — Glow Med Spa",
   "model": {
-    "provider": "anthropic",
-    "model": "claude-sonnet-4-5",
+    "provider": "openai",
+    "model": "gpt-4o-mini",
     "temperature": 0.5,
     "maxTokens": 250,
     "messages": [
@@ -14,7 +14,7 @@
   },
   "voice": {
     "provider": "11labs",
-    "voiceId": "rachel",
+    "voiceId": "sarah",
     "stability": 0.55,
     "similarityBoost": 0.75,
     "model": "eleven_turbo_v2_5"
