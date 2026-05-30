@@ -769,16 +769,31 @@
        VAPI WEB SDK INTEGRATION (Track 1)
        ────────────────────────────────────────────── -->
   <script type="module">
-    // Vapi prod-org IDs (avansa-prod). The `window.NEXT_PUBLIC_*` reads are
-    // dead code for this static-HTML deployment — Vercel does not inject env
-    // vars into plain static sites (only bundled frameworks like Next.js do).
-    // The literal fallbacks below are what actually ship; treat them as the
-    // canonical source. To rotate: edit here, commit, push. See lessons.md L4.
-    const VAPI_PUBLIC_KEY = window.NEXT_PUBLIC_VAPI_PUBLIC_KEY || 'b534824e-9209-4033-8a0b-4af5703863e9';
-    const VAPI_ASSISTANTS = {
-      hvac:   window.NEXT_PUBLIC_VAPI_ASSISTANT_HVAC   || '072b31fe-2a37-4339-918e-6759a02c70b5',
-      medspa: window.NEXT_PUBLIC_VAPI_ASSISTANT_MEDSPA || 'caf14e66-dde0-47e0-a1f5-50d142393a85',
-      law:    window.NEXT_PUBLIC_VAPI_ASSISTANT_LAW    || '3983bf8d-2586-44dc-ae38-2f6fa7cc95a4',
+    // Auto-select Vapi org by host. Local landing (python -m http.server on
+    // localhost) targets avansa-dev so testing doesn't burn prod-org call
+    // minutes or pollute prod analytics. Deployed landing (avansa.ai) targets
+    // avansa-prod. Vercel does not inject env vars into plain static sites
+    // (only bundled frameworks do); literal IDs below are the canonical
+    // source. To rotate after a Vapi key/assistant change: edit here, commit,
+    // push. See tasks/lessons.md L4 for the static-vs-bundled gotcha.
+    //
+    // window.NEXT_PUBLIC_* reads are kept as a runtime override hook — useful
+    // if the landing migrates to Next.js, or for ad-hoc one-page overrides
+    // via an inline <script> set before this module.
+    const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+
+    const VAPI_PUBLIC_KEY = window.NEXT_PUBLIC_VAPI_PUBLIC_KEY || (isLocal
+      ? 'f84d6c15-0f65-48c2-8010-919fb352a362'    // avansa-dev
+      : 'b534824e-9209-4033-8a0b-4af5703863e9');  // avansa-prod
+
+    const VAPI_ASSISTANTS = isLocal ? {
+      hvac:   'd1d59387-7e05-40d4-b948-efb97e803f11',  // avansa-dev
+      medspa: '8c9a91dd-9e11-4375-8ce2-bcd42604a3da',
+      law:    'e19aecb0-4e95-4c22-92db-067b7e158e7d',
+    } : {
+      hvac:   '072b31fe-2a37-4339-918e-6759a02c70b5',  // avansa-prod
+      medspa: 'caf14e66-dde0-47e0-a1f5-50d142393a85',
+      law:    '3983bf8d-2586-44dc-ae38-2f6fa7cc95a4',
     };
     const MAX_CALL_SECONDS = 180; // hard cap mirrors the assistant config
     // =================================================
