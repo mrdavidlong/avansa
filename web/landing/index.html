@@ -769,11 +769,16 @@
        VAPI WEB SDK INTEGRATION (Track 1)
        ────────────────────────────────────────────── -->
   <script type="module">
-    const VAPI_PUBLIC_KEY = window.NEXT_PUBLIC_VAPI_PUBLIC_KEY || 'f84d6c15-0f65-48c2-8010-919fb352a362';
+    // Vapi prod-org IDs (avansa-prod). The `window.NEXT_PUBLIC_*` reads are
+    // dead code for this static-HTML deployment — Vercel does not inject env
+    // vars into plain static sites (only bundled frameworks like Next.js do).
+    // The literal fallbacks below are what actually ship; treat them as the
+    // canonical source. To rotate: edit here, commit, push. See lessons.md L4.
+    const VAPI_PUBLIC_KEY = window.NEXT_PUBLIC_VAPI_PUBLIC_KEY || 'b534824e-9209-4033-8a0b-4af5703863e9';
     const VAPI_ASSISTANTS = {
-      hvac:   window.NEXT_PUBLIC_VAPI_ASSISTANT_HVAC   || 'd1d59387-7e05-40d4-b948-efb97e803f11',
-      medspa: window.NEXT_PUBLIC_VAPI_ASSISTANT_MEDSPA || '8c9a91dd-9e11-4375-8ce2-bcd42604a3da',
-      law:    window.NEXT_PUBLIC_VAPI_ASSISTANT_LAW    || 'e19aecb0-4e95-4c22-92db-067b7e158e7d',
+      hvac:   window.NEXT_PUBLIC_VAPI_ASSISTANT_HVAC   || '072b31fe-2a37-4339-918e-6759a02c70b5',
+      medspa: window.NEXT_PUBLIC_VAPI_ASSISTANT_MEDSPA || 'caf14e66-dde0-47e0-a1f5-50d142393a85',
+      law:    window.NEXT_PUBLIC_VAPI_ASSISTANT_LAW    || '3983bf8d-2586-44dc-ae38-2f6fa7cc95a4',
     };
     const MAX_CALL_SECONDS = 180; // hard cap mirrors the assistant config
     // =================================================
