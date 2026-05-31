@@ -71,7 +71,13 @@
     }
     .nav-links a.nav-cta { color: #fff; }
     .nav-cta:hover { background: var(--brand-dark); transform: translateY(-1px); }
-    @media (max-width: 720px) { .nav-links a:not(.nav-cta) { display: none; } }
+    .nav-signin {
+      background: var(--line-soft); color: var(--text-soft); padding: 10px 18px; border-radius: 10px;
+      font-size: 14px; font-weight: 700; border: none; transition: background .15s, color .15s, transform .15s;
+    }
+    .nav-links a.nav-signin { color: var(--text-soft); }
+    .nav-links a.nav-signin:hover { background: #e2e8f0; color: var(--brand); transform: translateY(-1px); }
+    @media (max-width: 720px) { .nav-links a:not(.nav-cta):not(.nav-signin) { display: none; } }
 
     /* ── HERO ─────────────────────────────────────── */
     .hero {
@@ -381,6 +387,7 @@
         <a href="#how">How it works</a>
         <a href="#pricing">Pricing</a>
         <a href="#waitlist" class="nav-cta">Join the waitlist</a>
+        <a href="https://app.avansa.ai/login" class="nav-signin" id="nav-signin-link">Sign in</a>
       </div>
     </div>
   </nav>
@@ -960,6 +967,17 @@
     window.addEventListener('beforeunload', () => {
       if (activeBtn) endCall();
     });
+  </script>
+
+  <!-- Point the Sign in link at the local dashboard when serving from localhost. -->
+  <script>
+    (function () {
+      var host = location.hostname;
+      if (host === 'localhost' || host === '127.0.0.1') {
+        var link = document.getElementById('nav-signin-link');
+        if (link) link.href = 'http://localhost:3000/login';
+      }
+    })();
   </script>
 </body>
 </html>
