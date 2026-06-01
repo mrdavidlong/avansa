@@ -77,7 +77,14 @@
     }
     .nav-links a.nav-signin { color: var(--text-soft); }
     .nav-links a.nav-signin:hover { background: #e2e8f0; color: var(--brand); transform: translateY(-1px); }
-    @media (max-width: 720px) { .nav-links a:not(.nav-cta):not(.nav-signin) { display: none; } }
+    @media (max-width: 720px) {
+      .nav-inner { padding: 14px 16px; }
+      .brand { font-size: 20px; gap: 8px; }
+      .brand-mark { width: 26px; height: 26px; }
+      .nav-links { gap: 8px; }
+      .nav-links a:not(.nav-cta):not(.nav-signin) { display: none; }
+      .nav-cta, .nav-signin { padding: 8px 12px; font-size: 13px; }
+    }
 
     /* ── HERO ─────────────────────────────────────── */
     .hero {
