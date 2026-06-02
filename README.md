@@ -131,7 +131,7 @@ as fallbacks — no local env file needed. To override on Vercel, set
 
 ## Viewing your data (GUI)
 
-Connect to the local Postgres database with any of these tools:
+Pick a tool — settings for local dev and prod are below.
 
 | Tool | Notes |
 |------|-------|
@@ -140,7 +140,7 @@ Connect to the local Postgres database with any of these tools:
 | **pgAdmin 4** | Official, free, cross-platform. Heavier UI. |
 | **VS Code SQLTools** | Stay in your editor; install the SQLTools + Postgres driver extensions. |
 
-Connection settings for all tools:
+### Local dev (your laptop's Postgres)
 
 | Field | Value |
 |-------|-------|
@@ -149,6 +149,50 @@ Connection settings for all tools:
 | Database | `avansa` |
 | Username | your macOS username (e.g. `davidlong`) |
 | Password | *(leave blank)* |
+
+### Prod (Supabase, via the session pooler)
+
+**Source of truth for credentials is `api/.env.prod` `DATABASE_URL`.** Don't
+guess fields — copy them out of that string. Format:
+
+```
+postgresql+asyncpg://postgres.<REF>:<PASSWORD>@aws-<N>-<REGION>.pooler.supabase.com:5432/postgres
+```
+
+Map it field-for-field:
+
+| Field | Source in the URL |
+|-------|-------------------|
+| Host name/address | `aws-<N>-<REGION>.pooler.supabase.com` — **hostname only**, no `:port` or `/db` |
+| Port | `5432` (session pooler — see PRODUCTION_SETUP.md §1b for why not 6543) |
+| Maintenance database | `postgres` |
+| Username | `postgres.<REF>` — the part between `://` and the next `:`. **The `.<REF>` suffix is required.** |
+| Password | URL-decode if it contains `%` escapes (`%40` → `@`, `%23` → `#`) |
+| SSL mode (Parameters tab) | `require` |
+
+**Shortcut in pgAdmin 4:** the Register Server dialog accepts a full
+`postgresql://...` URL — strip the `+asyncpg` driver suffix and paste the
+rest into the **Connection string** field; pgAdmin parses it into fields
+with no room for typos.
+
+#### Two errors you'll probably hit once
+
+- **`failed to resolve host 'aws-0-...:5432/postgres'`** — you pasted the
+  whole URL tail into the Host field. The host field takes the hostname
+  only; port and database are separate fields.
+- **`FATAL: (ENOTFOUND) tenant/user postgres.<ref> not found`** — Supavisor
+  is region-scoped and is telling you "no project with that ref exists in
+  *this* region." Either the region (`us-west-2` etc.) or the project ref
+  in your pgAdmin config doesn't match what's in `.env.prod`. Compare them
+  character-for-character; both come from the same URL.
+
+#### Don't have `.env.prod`?
+
+Create it at `api/.env.prod` (gitignored). For read-only GUI access you
+only need `DATABASE_URL`; grab it from the Supabase dashboard following
+[docs/PRODUCTION_SETUP.md §1b](docs/PRODUCTION_SETUP.md). The scripts in
+`api/scripts/` (`provision_phones.py`, `deploy_vapi_assistant.py`) also
+read this file via `env $(grep -v '^#' .env.prod | xargs) ...`.
 
 ---
 

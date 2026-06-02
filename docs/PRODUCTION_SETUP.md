@@ -123,6 +123,13 @@ For each row in the table:
 > writes `auth_provider_id` on first sign-in. Pre-setting them via env saves
 > that DB write and is the recommended prod path.
 
+### 1f. (Optional) Point a GUI at the prod DB
+
+For poking at prod from TablePlus / Postico / pgAdmin / SQLTools, see
+[README.md → Viewing your data (GUI) → Prod](../README.md#viewing-your-data-gui).
+Same `DATABASE_URL` you used for migrations, split across the tool's
+connection fields.
+
 ---
 
 ## Step 2 — Railway (API Server)

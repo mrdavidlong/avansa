@@ -446,5 +446,33 @@
     data-widget-url="http://localhost:3000"
   ></script>
 
+  <!-- ──────────────────────────────────────────────
+       Dev/prod phone number swap.
+       Markup defaults to the local-dev Vapi number so the landing works
+       on `python -m http.server` with zero JS dependency. On prod hosts
+       we swap in the avansa-prod Vapi-provisioned number. Mirrors the
+       isLocal pattern used for assistant IDs in landing/index.html.
+       ────────────────────────────────────────────── -->
+  <script>
+    (function () {
+      var isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+      if (isLocal) return;
+      var DEV_DISPLAY  = '(206) 828 9680';
+      var DEV_TEL      = '+12068289680';
+      var PROD_DISPLAY = '(425) 832-8394';
+      var PROD_TEL     = '+14258328394';
+      document.querySelectorAll('a[href="tel:' + DEV_TEL + '"]').forEach(function (a) {
+        a.href = 'tel:' + PROD_TEL;
+      });
+      var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      var node;
+      while ((node = walker.nextNode())) {
+        if (node.nodeValue.indexOf(DEV_DISPLAY) !== -1) {
+          node.nodeValue = node.nodeValue.split(DEV_DISPLAY).join(PROD_DISPLAY);
+        }
+      }
+    })();
+  </script>
+
 </body>
 </html>
