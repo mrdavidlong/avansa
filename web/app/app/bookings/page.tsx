@@ -6,63 +6,18 @@ import Link from "next/link";
 import { BookingsTable } from "./bookings-table";
 import { requireAuth } from "@/lib/require-auth";
 
-const demoBookings: Partial<Booking>[] = [
-  {
-    id: "demo-apt-1",
-    lead_id: "demo-lead-1",
-    customer_name: "Tom Johnson",
-    customer_phone: "(206) 555-0101",
-    customer_address: "412 Pine St, Seattle, WA 98101",
-    service_name: "AC tune-up",
-    provider_name: "Mike Patterson",
-    start_time: new Date(Date.now() + 86400000).toISOString(),
-    end_time: new Date(Date.now() + 86400000 + 5400000).toISOString(),
-    created_at: new Date(Date.now() - 3600000).toISOString(),
-    status: "scheduled",
-    sync_status: "synced",
-    external_system: "google_calendar",
-  },
-  {
-    id: "demo-apt-2",
-    lead_id: "demo-lead-2",
-    customer_name: "Sarah Park",
-    customer_phone: "(425) 555-0188",
-    customer_address: "88 Bellevue Way, Bellevue, WA 98004",
-    service_name: "Furnace repair",
-    provider_name: "Carlos Reyes",
-    start_time: new Date(Date.now() + 172800000).toISOString(),
-    end_time: new Date(Date.now() + 172800000 + 3600000).toISOString(),
-    created_at: new Date(Date.now() - 7200000).toISOString(),
-    status: "scheduled",
-    sync_status: "pending",
-    external_system: "google_calendar",
-  },
-  {
-    id: "demo-apt-3",
-    lead_id: "demo-lead-3",
-    customer_name: "Mina Lee",
-    customer_phone: "(206) 555-0144",
-    customer_address: "1901 3rd Ave, Seattle, WA 98101",
-    service_name: "Furnace repair",
-    provider_name: "Mike Patterson",
-    start_time: new Date(Date.now() - 172800000).toISOString(),
-    end_time: new Date(Date.now() - 172800000 + 5400000).toISOString(),
-    created_at: new Date(Date.now() - 259200000).toISOString(),
-    status: "completed",
-    sync_status: "synced",
-    external_system: "native",
-  },
-];
-
 async function getBookings(): Promise<{
   bookings: Partial<Booking>[];
-  live: boolean;
 }> {
   try {
     const bookings = await (await serverApi()).listBookings(false);
-    return { bookings, live: true };
-  } catch {
-    return { bookings: demoBookings, live: false };
+    return { bookings };
+  } catch (err) {
+    // Surface real failures in Vercel runtime logs instead of masking with
+    // demo data. Empty result + visible log line is much clearer than
+    // hardcoded fake rows that look like a working dashboard.
+    console.error("[bookings/page] failed to load bookings:", err);
+    return { bookings: [] };
   }
 }
 
@@ -75,7 +30,7 @@ export default async function BookingsPage({
   requireAuth();
   const params = await searchParams;
   const activeView = params?.view === "past" ? "past" : "upcoming";
-  const { bookings: allBookings, live } = await getBookings();
+  const { bookings: allBookings } = await getBookings();
   const now = Date.now();
   const upcomingBookings = allBookings
     .filter((booking) => !booking.end_time || new Date(booking.end_time).getTime() >= now)
@@ -97,12 +52,6 @@ export default async function BookingsPage({
         title="Bookings"
         description="Appointments and sync state with the calendar of record."
       />
-
-      {!live ? (
-        <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-700">
-          Showing demo data — start the API to see real bookings.
-        </div>
-      ) : null}
 
       <Card>
         <CardHeader>
@@ -136,7 +85,7 @@ export default async function BookingsPage({
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
-            <BookingsTable bookings={bookings} live={live} activeView={activeView} />
+            <BookingsTable bookings={bookings} live={true} activeView={activeView} />
           </div>
         </CardContent>
       </Card>

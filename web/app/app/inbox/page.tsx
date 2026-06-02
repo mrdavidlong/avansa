@@ -5,29 +5,6 @@ import { type Conversation } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 import { requireAuth } from "@/lib/require-auth";
 
-const demoConversations: Partial<Conversation>[] = [
-  {
-    id: "demo-cnv-1",
-    customer_name: "Tom Johnson",
-    customer_phone: "(206) 555-0101",
-    lead_id: "demo-lead-1",
-    channel: "chat",
-    status: "open",
-    latest_message_body: "Customer wants a deep cleaning next week.",
-    updated_at: new Date().toISOString(),
-  },
-  {
-    id: "demo-cnv-2",
-    customer_name: "Sarah Park",
-    customer_phone: "(425) 555-0188",
-    lead_id: "demo-lead-2",
-    channel: "phone",
-    status: "closed",
-    latest_message_body: "Furnace repair booked for Thursday afternoon.",
-    updated_at: new Date(Date.now() - 1800000).toISOString(),
-  },
-];
-
 const channelLabels: Record<string, string> = {
   chat: "Chat",
   phone: "Phone",
@@ -42,13 +19,16 @@ const statusBadgeClass: Record<string, string> = {
 
 async function getConversations(): Promise<{
   conversations: Partial<Conversation>[];
-  live: boolean;
 }> {
   try {
     const conversations = await (await serverApi()).listConversations();
-    return { conversations, live: true };
-  } catch {
-    return { conversations: demoConversations, live: false };
+    return { conversations };
+  } catch (err) {
+    // Surface real failures in Vercel runtime logs instead of masking with
+    // demo data. Empty result + visible log line is much clearer than
+    // hardcoded fake rows that look like a working dashboard.
+    console.error("[inbox/page] failed to load conversations:", err);
+    return { conversations: [] };
   }
 }
 
@@ -73,7 +53,10 @@ function conversationTitle(conversation: Partial<Conversation>) {
 
 export default async function InboxPage() {
   requireAuth();
-  const { conversations, live } = await getConversations();
+  const { conversations } = await getConversations();
+  // Always treat rows as live now that the demo fallback is gone — empty list
+  // shows the empty-state, real rows render with their detail links.
+  const live = true;
 
   return (
     <div>
@@ -81,12 +64,6 @@ export default async function InboxPage() {
         title="Inbox"
         description="Customer conversations across chat, phone, missed calls, and SMS."
       />
-
-      {!live ? (
-        <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-700">
-          Showing demo data — start the API to see real conversations.
-        </div>
-      ) : null}
 
       <Card className="overflow-hidden">
         <CardHeader>

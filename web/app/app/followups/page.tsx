@@ -6,39 +6,18 @@ import { requireAuth } from "@/lib/require-auth";
 
 export const dynamic = "force-dynamic";
 
-const demoFollowups: Partial<Followup>[] = [
-  {
-    id: "FU-401",
-    trigger_type: "missed_call_recovery",
-    channel: "sms",
-    due_at: new Date().toISOString(),
-    status: "Due today",
-  },
-  {
-    id: "FU-402",
-    trigger_type: "quote_followup",
-    channel: "sms",
-    due_at: new Date(Date.now() - 86400000).toISOString(),
-    status: "pending",
-  },
-  {
-    id: "FU-403",
-    trigger_type: "appointment_reminder",
-    channel: "sms",
-    due_at: new Date(Date.now() + 86400000).toISOString(),
-    status: "scheduled",
-  },
-];
-
 async function getFollowups(): Promise<{
   followups: Partial<Followup>[];
-  live: boolean;
 }> {
   try {
     const followups = await (await serverApi()).listFollowups();
-    return { followups, live: true };
-  } catch {
-    return { followups: demoFollowups, live: false };
+    return { followups };
+  } catch (err) {
+    // Surface real failures in Vercel runtime logs instead of masking with
+    // demo data. Empty result + visible log line is much clearer than
+    // hardcoded fake rows that look like a working dashboard.
+    console.error("[followups/page] failed to load followups:", err);
+    return { followups: [] };
   }
 }
 
@@ -102,7 +81,7 @@ function followupStatus(followup: Partial<Followup>) {
 
 export default async function FollowupsPage() {
   requireAuth();
-  const { followups, live } = await getFollowups();
+  const { followups } = await getFollowups();
   const overdueCount = followups.filter(
     (f) => f.status === "pending" && f.due_at && new Date(f.due_at) < new Date()
   ).length;
@@ -113,12 +92,6 @@ export default async function FollowupsPage() {
         title="Follow-ups"
         description="Due, overdue, and scheduled outreach across SMS, email, and call-backs."
       />
-
-      {!live ? (
-        <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-700">
-          Showing demo data — start the API to see real follow-ups.
-        </div>
-      ) : null}
 
       <Card>
         <CardHeader>
