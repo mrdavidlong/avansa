@@ -525,15 +525,13 @@ class AgentConfigService:
                 "url": f"{settings.webhook_url}/api/v1/vapi/webhook",
                 "timeoutSeconds": 20,
             }
-            # When set, Vapi HMAC-signs every webhook with this secret and
-            # sends X-Vapi-Signature: sha256=<hex>. Paired with the matching
-            # branch in app/api/v1/vapi.py::_verify_vapi_signature. We set
-            # it per-assistant rather than relying on Vapi's org-level
-            # HTTP Headers UI because that UI has been unreliable about
-            # persisting changes; the assistant-level secret is set on
-            # every deploy and survives Vapi UI quirks.
-            if settings.vapi_webhook_secret:
-                assistant["server"]["secret"] = settings.vapi_webhook_secret
+            # Webhook auth lives at the org level in Vapi:
+            #   Settings → Organization → General → Authorization → Credential
+            # We use a "Custom Server Credential" of type Bearer Token there.
+            # Vapi attaches Authorization: Bearer <secret> to every webhook
+            # request and our app/api/v1/vapi.py::_verify_vapi_signature
+            # validates it against settings.vapi_webhook_secret. Single
+            # source of truth — no per-assistant secret needed.
 
         return assistant
 

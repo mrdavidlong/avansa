@@ -150,11 +150,14 @@ async def test_render_vapi_assistant_does_not_include_copyable_lead_id_example(
 
 
 @pytest.mark.asyncio
-async def test_render_vapi_assistant_includes_server_secret_when_configured(
+async def test_render_vapi_assistant_never_writes_server_secret(
     db: AsyncSession, seeded: Business
 ) -> None:
-    """When VAPI_WEBHOOK_SECRET is set, the rendered assistant tells Vapi to
-    HMAC-sign every webhook. Paired with _verify_vapi_signature's HMAC branch."""
+    """Webhook auth is configured org-level in Vapi (Bearer credential), not
+    per-assistant. Even when VAPI_WEBHOOK_SECRET is set, the rendered
+    assistant JSON must not include server.secret — that would create a
+    second source of truth for the secret and break the single-rotation
+    contract. Paired with the comment in agent_config_service.py."""
     from app.core.config import settings
 
     orig_url, orig_secret = settings.webhook_url, settings.vapi_webhook_secret
@@ -167,7 +170,7 @@ async def test_render_vapi_assistant_includes_server_secret_when_configured(
         settings.vapi_webhook_secret = orig_secret  # type: ignore[assignment]
 
     assert vapi_json["server"]["url"] == "https://example.ngrok-free.dev/api/v1/vapi/webhook"
-    assert vapi_json["server"]["secret"] == "abc-shared-secret"
+    assert "secret" not in vapi_json["server"]
 
 
 @pytest.mark.asyncio
