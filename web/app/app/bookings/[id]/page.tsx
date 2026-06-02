@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { type BookingStatus, type Lead } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
+import { requireAuth } from "@/lib/require-auth";
 
 const statusBadgeClass: Record<BookingStatus, string> = {
   scheduled: "bg-blue-50 text-blue-700",
@@ -56,6 +57,7 @@ export default async function BookingDetailPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ error?: string }>;
 }) {
+  requireAuth();
   const { id } = await params;
   const { error } = await searchParams;
 

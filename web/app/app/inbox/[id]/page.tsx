@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { type ConversationWithMessages, type Lead } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
+import { requireAuth } from "@/lib/require-auth";
 
 const channelBadgeClass: Record<string, string> = {
   chat: "bg-violet-50 text-violet-700",
@@ -50,6 +51,7 @@ export default async function InboxConversationPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  requireAuth();
   const { id } = await params;
 
   let conversation: ConversationWithMessages;

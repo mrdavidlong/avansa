@@ -3,6 +3,7 @@ import { Card, CardHeader, CardTitle, CardValue, CardContent } from "@/component
 import { PageHeader } from "@/components/ui/page-header";
 import { type OverviewData } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
+import { requireAuth } from "@/lib/require-auth";
 
 function formatRelativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
@@ -20,6 +21,7 @@ function formatDollars(amount: number): string {
 }
 
 export default async function OverviewPage() {
+  requireAuth();
   let data: OverviewData | null = null;
   try {
     data = await (await serverApi()).getOverview();

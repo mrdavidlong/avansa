@@ -2,6 +2,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { type Followup } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
+import { requireAuth } from "@/lib/require-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -100,6 +101,7 @@ function followupStatus(followup: Partial<Followup>) {
 }
 
 export default async function FollowupsPage() {
+  requireAuth();
   const { followups, live } = await getFollowups();
   const overdueCount = followups.filter(
     (f) => f.status === "pending" && f.due_at && new Date(f.due_at) < new Date()

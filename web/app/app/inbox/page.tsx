@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { type Conversation } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
+import { requireAuth } from "@/lib/require-auth";
 
 const demoConversations: Partial<Conversation>[] = [
   {
@@ -71,6 +72,7 @@ function conversationTitle(conversation: Partial<Conversation>) {
 }
 
 export default async function InboxPage() {
+  requireAuth();
   const { conversations, live } = await getConversations();
 
   return (

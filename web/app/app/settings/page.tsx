@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { type Agent } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 import { SettingsTabs } from "./settings-tabs";
+import { requireAuth } from "@/lib/require-auth";
 
 async function loadSettings() {
   try {
@@ -21,6 +22,7 @@ async function loadSettings() {
 }
 
 export default async function SettingsPage() {
+  requireAuth();
   const { business, services, providers, concierge, live } = await loadSettings();
 
   return (

@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { type Booking, type Lead } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 import { LeadsTable } from "./leads-table";
+import { requireAuth } from "@/lib/require-auth";
 
 // Demo data shown when the API isn't reachable yet (i.e. local dev without
 // the backend running).
@@ -48,6 +49,7 @@ async function getLeads(): Promise<{
 }
 
 export default async function LeadsPage() {
+  requireAuth();
   const { leads, bookings, live } = await getLeads();
 
   return (

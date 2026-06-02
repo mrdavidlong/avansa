@@ -4,6 +4,7 @@ import { type Booking } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 import Link from "next/link";
 import { BookingsTable } from "./bookings-table";
+import { requireAuth } from "@/lib/require-auth";
 
 const demoBookings: Partial<Booking>[] = [
   {
@@ -71,6 +72,7 @@ export default async function BookingsPage({
 }: {
   searchParams?: Promise<{ view?: string }>;
 }) {
+  requireAuth();
   const params = await searchParams;
   const activeView = params?.view === "past" ? "past" : "upcoming";
   const { bookings: allBookings, live } = await getBookings();

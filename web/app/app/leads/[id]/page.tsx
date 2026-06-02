@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { type Booking, type Lead, type LeadStage, type ConversationWithMessages } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 import { TranscriptRefresh } from "./transcript-refresh";
+import { requireAuth } from "@/lib/require-auth";
 
 const stageBadgeClass: Record<string, string> = {
   new: "bg-slate-100 text-slate-700",
@@ -68,6 +69,7 @@ export default async function LeadDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  requireAuth();
   const { id } = await params;
 
   // Close over id for the server action.
