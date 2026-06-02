@@ -1,0 +1,519 @@
+/**
+ * API client.
+ *
+ * Use `api` (exported below) for client components.
+ * Use `serverApi()` from lib/server-api.ts for server components — it injects
+ * the X-Avansa-Acting-Business-Id cookie and Supabase session JWT so business
+ * switching and authenticated requests both work.
+ *
+ * Auth model:
+ *   - Browser: we read the Supabase session via `supabaseBrowser()` and attach
+ *     `Authorization: Bearer <jwt>` on every request.
+ *   - Server: `serverApi()` reads the session cookie and passes the JWT in via
+ *     `extraHeaders`, since `supabaseBrowser()` is not callable on the server.
+ *   - When Supabase isn't configured (local dev), no Authorization header is
+ *     sent, and the backend's dev fallback (api/app/core/auth.py) takes over.
+ */
+
+import { supabaseBrowser, isSupabaseConfigured } from "./supabase";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+
+async function browserAuthHeader(): Promise<Record<string, string>> {
+  if (typeof window === "undefined") return {};
+  if (!isSupabaseConfigured()) return {};
+  const supabase = supabaseBrowser();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  const token = session?.access_token;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+// ── Types (mirror api/app/schemas) ──────────────────────────────────────────
+
+export interface Business {
+  id: string;
+  name: string;
+  timezone: string;
+  vertical: string;
+  business_phone: string | null;
+  plan: string;
+  settings_json: Record<string, unknown>;
+}
+
+export interface ServiceCatalogItem {
+  id: string;
+  business_id: string;
+  name: string;
+  duration_min: number;
+  price_range_min: number | null;
+  price_range_max: number | null;
+  intake_schema_json: Record<string, unknown>;
+}
+
+export interface ProviderAvailability {
+  id: string;
+  provider_id: string;
+  weekday: number;
+  start_time: string; // "HH:MM:SS" from API
+  end_time: string;
+}
+
+export interface Provider {
+  id: string;
+  business_id: string;
+  name: string;
+  availability: ProviderAvailability[];
+}
+
+export interface AvailabilitySlotInput {
+  weekday: number;
+  start_time: string; // "HH:MM"
+  end_time: string;
+}
+
+export interface Agent {
+  id: string;
+  business_id: string;
+  type: string;
+  instructions: string | null;
+  intake_instructions: string | null;
+  opening_message: string | null;
+  tone: string;
+  voice_agent_enabled: boolean;
+  use_knowledge: boolean;
+}
+
+export interface AgentUpdate {
+  instructions?: string | null;
+  intake_instructions?: string | null;
+  opening_message?: string | null;
+  tone?: string;
+  voice_agent_enabled?: boolean;
+  use_knowledge?: boolean;
+}
+
+export type BookingStatus = "scheduled" | "completed" | "cancelled" | "no_show";
+
+export type LeadStage = "new" | "qualified" | "booked";
+
+export interface CustomerSummary {
+  id: string;
+  name: string | null;
+  phone: string | null;
+  address: string | null;
+}
+
+export interface Lead {
+  id: string;
+  business_id: string;
+  customer_id: string | null;
+  customer: CustomerSummary | null;
+  stage: LeadStage;
+  service_id: string | null;
+  service_name: string | null;
+  source: string | null;
+  intake_json: Record<string, unknown>;
+  conversation_summary: string | null;
+  score: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Booking {
+  id: string;
+  business_id: string;
+  lead_id: string | null;
+  customer_id: string | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  customer_address: string | null;
+  service_id: string | null;
+  service_name: string | null;
+  provider_id: string | null;
+  provider_name: string | null;
+  start_time: string;
+  end_time: string;
+  status: BookingStatus;
+  external_system: string | null;
+  external_booking_id: string | null;
+  sync_status: string;
+  sync_error_reason: string | null;
+  owner_approved_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Conversation {
+  id: string;
+  business_id: string;
+  customer_id: string | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  lead_id: string | null;
+  latest_message_body: string | null;
+  channel: "chat" | "phone" | "sms";
+  status: string;
+  external_thread_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Message {
+  id: string;
+  conversation_id: string;
+  direction: "in" | "out";
+  sender_type: "customer" | "ai" | "owner";
+  body: string;
+  tool_calls_json: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface ConversationWithMessages extends Conversation {
+  system_prompt: string | null;
+  state_json: Record<string, unknown>;
+  messages: Message[];
+}
+
+export interface Followup {
+  id: string;
+  business_id: string;
+  lead_id: string | null;
+  booking_id: string | null;
+  trigger_type: string;
+  channel: string;
+  due_at: string;
+  status: string;
+  message_template_id: string | null;
+  payload_json: Record<string, unknown>;
+  sent_at: string | null;
+}
+
+export interface ActivityItem {
+  kind: "booking" | "lead" | "recovery" | "followup";
+  text: string;
+  occurred_at: string;
+  lead_id?: string;
+  booking_id?: string;
+  lead_stage?: string;
+}
+
+export interface OverviewData {
+  total_leads: number;
+  leads_last_30d: number;
+  bookings_total: number;
+  bookings_last_30d: number;
+  bookings_future: number;
+  bookings_today: number;
+  recovered_revenue_total: number;
+  recovered_revenue_30d: number;
+  followups_overdue: number;
+  sync_errors: number;
+  bookings_from_recovery_today: number;
+  recent_activity: ActivityItem[];
+}
+
+export interface Integration {
+  id: string;
+  provider: string;
+  calendar_id: string | null;
+  created_at: string;
+}
+
+export interface KnowledgeSource {
+  id: string;
+  business_id: string;
+  source_type: "url" | "text" | "pdf";
+  name: string;
+  status: "pending" | "indexing" | "indexed" | "failed" | "crawling";
+  source_uri: string | null;
+  content: string | null;
+  chunk_count: number;
+  crawl_mode: "exact" | "path" | "domain";
+  crawl_limit: number | null;
+  created_at: string;
+}
+
+export interface DiscoveredUrl {
+  url: string;
+  title: string;
+}
+
+export interface CrawlBatchItem {
+  url: string;
+  name: string;
+}
+
+// Knowledge sources are created via multipart/form-data (supports PDF file upload).
+// Build a FormData with fields: source_type, name, and one of: content, source_uri, file.
+
+// ── Client factory ───────────────────────────────────────────────────────────
+
+export function makeApi(extraHeaders: Record<string, string> = {}) {
+  function cookieBusinessHeader(): Record<string, string> {
+    if (typeof window === "undefined") return {};
+    const m = document.cookie.match(/(?:^|; )avansa_acting_biz=([^;]*)/);
+    return m ? { "X-Avansa-Acting-Business-Id": decodeURIComponent(m[1]) } : {};
+  }
+
+  async function request<T>(path: string, init?: RequestInit): Promise<T> {
+    const authHeader = await browserAuthHeader();
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeader,
+        ...cookieBusinessHeader(),
+        ...extraHeaders,
+        ...(init?.headers ?? {}),
+      },
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(`API ${res.status}: ${body || res.statusText}`);
+    }
+    if (res.status === 204) return undefined as T;
+    return res.json() as Promise<T>;
+  }
+
+  // For multipart/form-data uploads — must NOT set Content-Type so the browser
+  // can set it automatically with the correct multipart boundary.
+  async function requestMultipart<T>(path: string, form: FormData, method = "POST"): Promise<T> {
+    const authHeader = await browserAuthHeader();
+    const res = await fetch(`${API_BASE}${path}`, {
+      method,
+      body: form,
+      headers: {
+        ...authHeader,
+        ...cookieBusinessHeader(),
+        ...extraHeaders,
+      },
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(`API ${res.status}: ${body || res.statusText}`);
+    }
+    return res.json() as Promise<T>;
+  }
+
+  return {
+    health: () => request<{ status: string; env: string; version: string }>("/healthz"),
+
+    getOverview: () => request<OverviewData>("/api/v1/overview"),
+
+    listConversations: (leadId?: string) =>
+      request<Conversation[]>(
+        `/api/v1/conversations${leadId ? `?lead_id=${leadId}` : ""}`
+      ),
+
+    listLeads: (stage?: LeadStage) =>
+      request<Lead[]>(`/api/v1/leads${stage ? `?stage=${stage}` : ""}`),
+
+    getLead: (id: string) => request<Lead>(`/api/v1/leads/${id}`),
+
+    updateLead: (id: string, data: { stage?: LeadStage; score?: number }) =>
+      request<Lead>(`/api/v1/leads/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }),
+
+    getConversation: (id: string) =>
+      request<ConversationWithMessages>(`/api/v1/conversations/${id}`),
+
+    listBookings: (upcomingOnly = true) =>
+      request<Booking[]>(`/api/v1/bookings?upcoming_only=${upcomingOnly}`),
+
+    getBooking: (id: string) => request<Booking>(`/api/v1/bookings/${id}`),
+
+    updateBooking: (id: string, data: { status?: BookingStatus; start_time?: string; end_time?: string }) =>
+      request<Booking>(`/api/v1/bookings/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }),
+
+    listFollowups: (status?: string) =>
+      request<Followup[]>(`/api/v1/followups${status ? `?status=${status}` : ""}`),
+
+    getBusiness: () => request<Business>("/api/v1/business"),
+
+    updateBusiness: (data: {
+      name?: string;
+      timezone?: string;
+      business_phone?: string;
+      settings_json?: Record<string, unknown>;
+    }) =>
+      request<Business>("/api/v1/business", {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }),
+
+    listAgents: () => request<Agent[]>("/api/v1/agents"),
+
+    updateAgent: (id: string, data: AgentUpdate) =>
+      request<Agent>(`/api/v1/agents/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }),
+
+    deployToVapi: () =>
+      request<{ vapi_assistant_id: string; deployed_at: string }>("/api/v1/agents/deploy", {
+        method: "POST",
+      }),
+
+    provisionPhone: (areaCode?: string) =>
+      request<{ phone_number: string }>("/api/v1/agents/provision-phone", {
+        method: "POST",
+        body: JSON.stringify({ area_code: areaCode ?? null }),
+      }),
+
+    listServices: () => request<ServiceCatalogItem[]>("/api/v1/services"),
+
+    createService: (data: {
+      name: string;
+      duration_min: number;
+      price_range_min?: number | null;
+      price_range_max?: number | null;
+    }) =>
+      request<ServiceCatalogItem>("/api/v1/services", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+
+    updateService: (
+      id: string,
+      data: {
+        name?: string;
+        duration_min?: number;
+        price_range_min?: number | null;
+        price_range_max?: number | null;
+      }
+    ) =>
+      request<ServiceCatalogItem>(`/api/v1/services/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }),
+
+    deleteService: (id: string) =>
+      request<void>(`/api/v1/services/${id}`, { method: "DELETE" }),
+
+    listProviders: () => request<Provider[]>("/api/v1/providers"),
+
+    replaceProviderAvailability: (
+      providerId: string,
+      slots: AvailabilitySlotInput[]
+    ) =>
+      request<ProviderAvailability[]>(
+        `/api/v1/providers/${providerId}/availability`,
+        { method: "PUT", body: JSON.stringify({ slots }) }
+      ),
+
+    getMe: () =>
+      request<{
+        id: string;
+        email: string;
+        role: "owner" | "staff";
+        platform_admin: boolean;
+        home_business_id: string;
+        acting_business_id: string;
+      }>("/api/v1/me"),
+
+    listAdminBusinesses: () =>
+      request<{ items: Business[]; total: number }>("/api/v1/admin/businesses")
+        .then((r) => r.items),
+
+    createAdminBusiness: (data: {
+      name: string;
+      vertical: string;
+      timezone?: string;
+      business_phone?: string | null;
+      plan?: string;
+      settings_json?: Record<string, unknown>;
+    }) =>
+      request<Business>("/api/v1/admin/businesses", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+
+    inviteAdminOwner: (businessId: string, email: string) =>
+      request<{
+        user: { id: string; email: string; role: string };
+        invite_url: string | null;
+        via_stub: boolean;
+      }>(`/api/v1/admin/businesses/${businessId}/owner`, {
+        method: "POST",
+        body: JSON.stringify({ email, role: "owner" }),
+      }),
+
+    listTeamUsers: () =>
+      request<
+        Array<{
+          id: string;
+          business_id: string;
+          email: string;
+          role: "owner" | "staff";
+          platform_admin: boolean;
+          created_at: string;
+        }>
+      >("/api/v1/team/users"),
+
+    inviteTeamUser: (email: string, role: "owner" | "staff" = "staff") =>
+      request<{
+        user: {
+          id: string;
+          email: string;
+          role: "owner" | "staff";
+        };
+        invite_url: string | null;
+        via_stub: boolean;
+      }>("/api/v1/team/users/invite", {
+        method: "POST",
+        body: JSON.stringify({ email, role }),
+      }),
+
+    removeTeamUser: (userId: string) =>
+      request<void>(`/api/v1/team/users/${userId}`, { method: "DELETE" }),
+
+    listIntegrations: () =>
+      request<Integration[]>("/api/v1/integrations"),
+
+    getGoogleAuthUrl: () =>
+      request<{ url: string }>("/api/v1/integrations/google/auth-url"),
+
+    disconnectGoogle: () =>
+      request<void>("/api/v1/integrations/google", { method: "DELETE" }),
+
+    listKnowledgeSources: () =>
+      request<KnowledgeSource[]>("/api/v1/knowledge"),
+
+    getKnowledgeSource: (id: string) =>
+      request<KnowledgeSource>(`/api/v1/knowledge/${id}`),
+
+    createKnowledgeSource: (form: FormData) =>
+      requestMultipart<KnowledgeSource>("/api/v1/knowledge", form),
+
+    updateKnowledgeSource: (id: string, form: FormData) =>
+      requestMultipart<KnowledgeSource>(`/api/v1/knowledge/${id}`, form, "PATCH"),
+
+    deleteKnowledgeSource: (id: string) =>
+      request<void>(`/api/v1/knowledge/${id}`, { method: "DELETE" }),
+
+    discoverKnowledgeUrls: (source_uri: string, crawl_mode: string, crawl_limit: number) =>
+      request<DiscoveredUrl[]>("/api/v1/knowledge/discover", {
+        method: "POST",
+        body: JSON.stringify({ source_uri, crawl_mode, crawl_limit }),
+      }),
+
+    crawlBatch: (items: CrawlBatchItem[]) =>
+      request<KnowledgeSource[]>("/api/v1/knowledge/crawl-batch", {
+        method: "POST",
+        body: JSON.stringify(items),
+      }),
+  };
+}
+
+// Default client — for client components and the sidebar switcher.
+// Server components should use serverApi() from lib/server-api.ts instead.
+export const api = makeApi();

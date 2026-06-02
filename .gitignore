@@ -26,7 +26,11 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
+# NOTE: intentionally NOT ignoring `lib/`. Python's standard .gitignore
+# template lists `lib/` as a build artifact, but in this repo `web/app/lib/`
+# is the dashboard's source code (api client, supabase client, utils).
+# Python's actual build artifacts live in build/lib/, which is already
+# covered by the build/ rule above.
 lib64/
 parts/
 sdist/
