@@ -128,9 +128,14 @@ async def provision_phone(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
 
     # Idempotent: return existing number if already provisioned.
-    existing = business.settings_json.get("vapi_phone_number")
-    if existing:
-        return {"phone_number": existing}
+    # "Provisioned" requires BOTH the number AND the Vapi id — a display
+    # string without an id is a stale placeholder (legacy seed value) and
+    # should not block a real provisioning attempt. Vapi returns both
+    # together, so missing id ⇒ never created through us.
+    existing_number = business.settings_json.get("vapi_phone_number")
+    existing_id = business.settings_json.get("vapi_phone_number_id")
+    if existing_number and existing_id:
+        return {"phone_number": existing_number}
 
     if not settings.vapi_api_key:
         raise HTTPException(

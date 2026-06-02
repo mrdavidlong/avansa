@@ -173,11 +173,24 @@ async def main() -> None:
                 biz_name = biz.name
                 biz_id = str(biz.id)
 
-                existing = (biz.settings_json or {}).get("vapi_phone_number")
-                if existing:
-                    skipped.append((biz_name, biz_id, f"already has {existing}"))
-                    print(f"Skipped: {biz_name} ({biz_id}) already has {existing}")
+                # "Provisioned" means BOTH the number AND the Vapi id are
+                # present. A display string without an id is a stale
+                # placeholder (e.g. legacy seed values) and should not block
+                # a real provisioning run — Vapi returns both together, so a
+                # missing id means the number was never created through us.
+                settings = biz.settings_json or {}
+                existing_number = settings.get("vapi_phone_number")
+                existing_id = settings.get("vapi_phone_number_id")
+                if existing_number and existing_id:
+                    skipped.append((biz_name, biz_id, f"already has {existing_number}"))
+                    print(f"Skipped: {biz_name} ({biz_id}) already has {existing_number}")
                     continue
+                if existing_number and not existing_id:
+                    print(
+                        f"Note: {biz_name} ({biz_id}) has a stale "
+                        f"vapi_phone_number ({existing_number}) with no id — "
+                        "treating as unprovisioned."
+                    )
 
                 if args.dry_run:
                     skipped.append((biz_name, biz_id, "dry-run"))

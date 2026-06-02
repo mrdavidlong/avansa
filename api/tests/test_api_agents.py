@@ -5,8 +5,10 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 
+import httpx
 import pytest
 import pytest_asyncio
+import respx
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -168,3 +170,78 @@ async def test_preview_vapi_assistant(
     data = resp.json()
     assert data["model"]["provider"] in ("anthropic", "openai")
     assert "firstMessage" in data
+
+
+# ── /provision-phone ─────────────────────────────────────────────────────────
+# These two tests pin down the idempotency contract that the script and the
+# UI button share: "provisioned" requires BOTH the number and the Vapi id.
+# A display-only value (e.g. a stale seed placeholder) must not be treated
+# as already-provisioned, or a real Vapi number can never be created.
+
+
+@pytest.mark.asyncio
+async def test_provision_phone_idempotent_when_fully_provisioned(
+    client: AsyncClient,
+    seed_business_with_agents: Business,
+    db: AsyncSession,
+) -> None:
+    """If both number AND id are present, return the existing number — no Vapi call."""
+    seed_business_with_agents.settings_json = {
+        **(seed_business_with_agents.settings_json or {}),
+        "vapi_phone_number": "+14258328394",
+        "vapi_phone_number_id": "vapi-id-already-set",
+        "vapi_assistant_id": "asst-already-deployed",
+    }
+    await db.flush()
+
+    # No respx mock — if the endpoint hits Vapi here, respx-less httpx will
+    # fail the test with a connection error, which is the assertion we want.
+    resp = await client.post("/api/v1/agents/provision-phone")
+    assert resp.status_code == 200
+    assert resp.json() == {"phone_number": "+14258328394"}
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_provision_phone_treats_stale_placeholder_as_unprovisioned(
+    client: AsyncClient,
+    seed_business_with_agents: Business,
+    db: AsyncSession,
+) -> None:
+    """A display-only vapi_phone_number with no id is stale — must re-provision."""
+    seed_business_with_agents.settings_json = {
+        **(seed_business_with_agents.settings_json or {}),
+        # Legacy seed placeholder shape: display string, no id.
+        "vapi_phone_number": "(206) 828 9680",
+        # Pre-set vapi_assistant_id so the endpoint skips the deploy step
+        # — this test is scoped to the phone-provision code path only.
+        "vapi_assistant_id": "asst-already-deployed",
+    }
+    await db.flush()
+
+    from app.core.config import settings as app_settings
+
+    original_key = app_settings.vapi_api_key
+    app_settings.vapi_api_key = "test-key"  # type: ignore[assignment]
+
+    route = respx.post("https://api.vapi.ai/phone-number").mock(
+        return_value=httpx.Response(
+            201,
+            json={"id": "new-vapi-phone-id", "number": "+14258328394"},
+        )
+    )
+
+    try:
+        resp = await client.post("/api/v1/agents/provision-phone")
+    finally:
+        app_settings.vapi_api_key = original_key  # type: ignore[assignment]
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"phone_number": "+14258328394"}
+    # The stale placeholder did NOT short-circuit the endpoint.
+    assert route.called, "Vapi should have been called because the id was missing"
+
+    # And the new id was persisted alongside the new number.
+    await db.refresh(seed_business_with_agents)
+    assert seed_business_with_agents.settings_json["vapi_phone_number_id"] == "new-vapi-phone-id"
+    assert seed_business_with_agents.settings_json["vapi_phone_number"] == "+14258328394"

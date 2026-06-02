@@ -273,7 +273,13 @@ async def seed(session: AsyncSession) -> None:
                 "address": "Bellevue, WA",
                 "service_area_radius_miles": 25,
                 "emergency_after_hours": True,
-                "vapi_phone_number": "(206) 828 9680",
+                # vapi_phone_number is set by scripts/provision_phones.py after
+                # a real Vapi number is provisioned; the value is E.164 and
+                # paired with vapi_phone_number_id. We intentionally don't seed
+                # a placeholder display string here because anywhere else in
+                # the codebase that field means "an active Vapi line" — a
+                # decorative value would mislead the script's idempotency
+                # check and the dashboard's "Your AI phone number" UI.
             },
         ),
     )
@@ -1038,7 +1044,7 @@ async def seed(session: AsyncSession) -> None:
                 **default_business_settings(),
                 "address": "321 Burnett Ave S Suite 100, Renton, WA 98057",
                 "service_area_radius_miles": 10,
-                "vapi_phone_number": "(425) 279-6580",
+                # vapi_phone_number intentionally unset — see Mike's HVAC for the rationale.
             },
         ),
     )

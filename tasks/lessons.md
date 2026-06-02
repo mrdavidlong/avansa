@@ -136,3 +136,57 @@ was also wrong; the build log explicitly said cache was skipped.
    deployed HTML still contains the old literal value (not just an old
    build of a bundler), the env vars aren't reaching it — no amount of
    cache-busting will help.
+
+---
+
+## L5 — Idempotency checks must validate shape, not truthiness
+
+**Trigger:** writing or modifying a "skip if already done" guard — in a
+script, a runtime endpoint, or a migration. Anywhere a single field's
+presence stands in for "this work was completed."
+
+**Mistake to avoid:** treating a field as a binary "done / not done" flag
+when its value actually encodes structure. The fix-it script reads the
+field, sees something truthy, declares the work done, and silently
+no-ops — even when the existing value is a stale placeholder of the
+wrong shape (e.g. seed data, an aborted earlier run, a hand-edited
+display string).
+
+**Specific instance:** `provision_phones.py` and the matching
+`POST /api/v1/agents/provision-phone` endpoint both gated on
+`if settings.get("vapi_phone_number")`. The seed had planted display
+strings like `"(206) 828 9680"` into that field as decoration. The
+script saw a truthy value, skipped, and the marketing demo pages shipped
+hardcoded numbers that routed nowhere. Wasted ~45 minutes diagnosing
+"why is the script not provisioning?" before noticing the paired
+`vapi_phone_number_id` was NULL — Vapi returns both together, so a
+missing id was unambiguous proof the number had never been created
+through us.
+
+**Rule:**
+
+1. **Find the structural invariant.** If the system that created the
+   record always writes N fields together (id + secret, number + id,
+   token + expires_at), the idempotency check must verify N, not 1.
+   Truthiness of one field is just a hint; the *combination* is the
+   ground truth.
+2. **Distinguish "placeholder" from "in-flight" from "complete".** Seed
+   data, partial writes, and committed writes all leave fields populated
+   but mean different things. Reserve "I'm done, skip" for the explicit
+   completed shape; everything else should re-attempt (or at least log
+   loud and continue).
+3. **Don't put display-formatted values where structured fields live.**
+   If `foo_phone_number` is E.164 everywhere it's consumed, never write
+   `"(206) 828 9680"` to it, even in seed/test data. Either leave the
+   field unset (and let the UI render "not provisioned") or use the same
+   canonical format the production writer uses. A field's *type* in
+   practice is the union of every value written to it.
+4. **When you ship the idempotency fix, also nuke the bad data.** A
+   stricter check still skips rows that pass the strict check; if the
+   bad rows happen to have both fields populated by coincidence, the
+   bug recurs. SQL-clean the known-bad rows in the same commit as the
+   guard tightening.
+5. **Test the regression explicitly.** Add a test that pre-populates
+   the stale-placeholder shape and asserts the work *was* performed
+   (mock the external call and assert `route.called`). A test that only
+   covers the happy path won't catch a future drift back to truthiness.
