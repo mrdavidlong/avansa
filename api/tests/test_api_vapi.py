@@ -204,3 +204,143 @@ async def test_tool_calls_skipped_when_concierge_disabled(
     result = resp.json()["results"][0]
     assert result["toolCallId"] == "tool_1"
     assert "currently paused" in result["result"]
+
+
+# ── auth (_verify_vapi_signature) ────────────────────────────────────────────
+# Pin every path of the webhook auth: dev short-circuit, the two header-match
+# shapes Vapi's UI exposes, the legacy HMAC path, and the prod "no auth ⇒
+# reject" gate. Today's prod outage came from quietly returning 401 with no
+# secret configured; these tests make the contract explicit so a future
+# refactor can't silently re-break it.
+
+
+def _make_payload() -> dict:
+    """Minimal payload accepted by the webhook router (unknown msg type → 200)."""
+    return {"message": {"type": "hang", "call": {"id": "call_auth_test"}}}
+
+
+@pytest.mark.asyncio
+async def test_webhook_dev_mode_skips_auth(
+    client: AsyncClient, seed_business: Business
+) -> None:
+    """ENV=dev short-circuits signature verification (default test env)."""
+    from app.core.config import settings as app_settings
+    original = app_settings.env
+    app_settings.env = "dev"  # type: ignore[assignment]
+    try:
+        resp = await client.post("/api/v1/vapi/webhook", json=_make_payload())
+    finally:
+        app_settings.env = original  # type: ignore[assignment]
+    assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_webhook_prod_rejects_when_no_secret_configured(
+    client: AsyncClient, seed_business: Business
+) -> None:
+    """ENV=prod + VAPI_WEBHOOK_SECRET unset ⇒ every request 401."""
+    from app.core.config import settings as app_settings
+    orig_env, orig_secret = app_settings.env, app_settings.vapi_webhook_secret
+    app_settings.env = "prod"  # type: ignore[assignment]
+    app_settings.vapi_webhook_secret = None  # type: ignore[assignment]
+    try:
+        resp = await client.post("/api/v1/vapi/webhook", json=_make_payload())
+    finally:
+        app_settings.env = orig_env  # type: ignore[assignment]
+        app_settings.vapi_webhook_secret = orig_secret  # type: ignore[assignment]
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_webhook_prod_accepts_x_vapi_secret_header(
+    client: AsyncClient, seed_business: Business
+) -> None:
+    """The header Vapi's HTTP-Headers UI typically sets (e.g. X-Vapi-Secret)."""
+    from app.core.config import settings as app_settings
+    orig_env, orig_secret = app_settings.env, app_settings.vapi_webhook_secret
+    app_settings.env = "prod"  # type: ignore[assignment]
+    app_settings.vapi_webhook_secret = "shared-secret-value"  # type: ignore[assignment]
+    try:
+        resp = await client.post(
+            "/api/v1/vapi/webhook",
+            json=_make_payload(),
+            headers={"X-Vapi-Secret": "shared-secret-value"},
+        )
+    finally:
+        app_settings.env = orig_env  # type: ignore[assignment]
+        app_settings.vapi_webhook_secret = orig_secret  # type: ignore[assignment]
+    assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_webhook_prod_accepts_authorization_bearer(
+    client: AsyncClient, seed_business: Business
+) -> None:
+    """Alternative shape: Authorization: Bearer <secret> (more conventional)."""
+    from app.core.config import settings as app_settings
+    orig_env, orig_secret = app_settings.env, app_settings.vapi_webhook_secret
+    app_settings.env = "prod"  # type: ignore[assignment]
+    app_settings.vapi_webhook_secret = "shared-secret-value"  # type: ignore[assignment]
+    try:
+        resp = await client.post(
+            "/api/v1/vapi/webhook",
+            json=_make_payload(),
+            headers={"Authorization": "Bearer shared-secret-value"},
+        )
+    finally:
+        app_settings.env = orig_env  # type: ignore[assignment]
+        app_settings.vapi_webhook_secret = orig_secret  # type: ignore[assignment]
+    assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_webhook_prod_rejects_wrong_secret(
+    client: AsyncClient, seed_business: Business
+) -> None:
+    """A header is present but with the wrong value ⇒ 401, not 200."""
+    from app.core.config import settings as app_settings
+    orig_env, orig_secret = app_settings.env, app_settings.vapi_webhook_secret
+    app_settings.env = "prod"  # type: ignore[assignment]
+    app_settings.vapi_webhook_secret = "shared-secret-value"  # type: ignore[assignment]
+    try:
+        resp = await client.post(
+            "/api/v1/vapi/webhook",
+            json=_make_payload(),
+            headers={"X-Vapi-Secret": "WRONG"},
+        )
+    finally:
+        app_settings.env = orig_env  # type: ignore[assignment]
+        app_settings.vapi_webhook_secret = orig_secret  # type: ignore[assignment]
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_webhook_prod_accepts_legacy_hmac_signature(
+    client: AsyncClient, seed_business: Business
+) -> None:
+    """X-Vapi-Signature HMAC path still works for assistants deployed with server.secret."""
+    import hashlib
+    import hmac as hmac_mod
+
+    from app.core.config import settings as app_settings
+    orig_env, orig_secret = app_settings.env, app_settings.vapi_webhook_secret
+    app_settings.env = "prod"  # type: ignore[assignment]
+    app_settings.vapi_webhook_secret = "shared-secret-value"  # type: ignore[assignment]
+
+    payload = _make_payload()
+    body = json.dumps(payload).encode()
+    expected = hmac_mod.new(b"shared-secret-value", body, hashlib.sha256).hexdigest()
+
+    try:
+        resp = await client.post(
+            "/api/v1/vapi/webhook",
+            content=body,
+            headers={
+                "X-Vapi-Signature": f"sha256={expected}",
+                "Content-Type": "application/json",
+            },
+        )
+    finally:
+        app_settings.env = orig_env  # type: ignore[assignment]
+        app_settings.vapi_webhook_secret = orig_secret  # type: ignore[assignment]
+    assert resp.status_code == 200

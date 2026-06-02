@@ -115,20 +115,49 @@ async def _voice_agent_enabled(business_id: str, db: AsyncSession) -> bool:
     return agent.voice_agent_enabled if agent else True
 
 
-def _verify_vapi_signature(body: bytes, signature_header: str | None) -> bool:
-    """Return True if the HMAC signature is valid (or we're in dev mode)."""
+def _verify_vapi_signature(
+    body: bytes,
+    signature_header: str | None,
+    secret_header: str | None,
+) -> bool:
+    """Return True if the request is authenticated (or we're in dev mode).
+
+    Vapi's current dashboard exposes auth via **Settings → Organization →
+    General → Authorization → HTTP Headers**, which lets you attach a static
+    header (e.g. `X-Vapi-Secret: <value>`) to every outbound webhook. We
+    compare that header value against ``settings.vapi_webhook_secret`` using
+    a constant-time compare.
+
+    HMAC signing (``X-Vapi-Signature: sha256=<hex>``) is the older path —
+    Vapi still emits it if you set ``server.secret`` on the assistant JSON,
+    and we keep the validation branch so previously-deployed assistants
+    don't suddenly break after a redeploy.
+
+    Either path succeeds ⇒ request is trusted. Dev mode short-circuits.
+    """
     if settings.env == "dev":
         return True
-    if not signature_header or not settings.vapi_webhook_secret:
+    if not settings.vapi_webhook_secret:
+        # No secret configured ⇒ nothing to validate against; reject.
         return False
-    expected = hmac.new(
-        settings.vapi_webhook_secret.encode(),
-        body,
-        hashlib.sha256,
-    ).hexdigest()
-    # Vapi sends "sha256=<hex>" format.
-    provided = signature_header.removeprefix("sha256=")
-    return hmac.compare_digest(expected, provided)
+
+    expected_secret = settings.vapi_webhook_secret.encode()
+
+    # Path A — shared-secret header match (matches the current Vapi UI).
+    if secret_header and hmac.compare_digest(
+        expected_secret, secret_header.encode()
+    ):
+        return True
+
+    # Path B — HMAC-SHA256 signature (legacy, still supported via
+    # assistant.server.secret in the API). Format: "sha256=<hex>".
+    if signature_header:
+        expected_sig = hmac.new(expected_secret, body, hashlib.sha256).hexdigest()
+        provided = signature_header.removeprefix("sha256=")
+        if hmac.compare_digest(expected_sig, provided):
+            return True
+
+    return False
 
 
 async def _get_or_create_conversation(
@@ -165,8 +194,17 @@ async def vapi_webhook(
     """Receive all Vapi server messages and route by type."""
     body = await request.body()
     signature = request.headers.get("X-Vapi-Signature")
+    # Vapi's HTTP-Headers feature attaches whatever custom headers you
+    # configure org-wide; we accept either X-Vapi-Secret or Authorization
+    # ("Bearer <secret>") so the operator can pick whichever naming feels
+    # natural in the Vapi dashboard.
+    secret_header = request.headers.get("X-Vapi-Secret")
+    if not secret_header:
+        auth = request.headers.get("Authorization", "")
+        if auth.lower().startswith("bearer "):
+            secret_header = auth[7:].strip()
 
-    if not _verify_vapi_signature(body, signature):
+    if not _verify_vapi_signature(body, signature, secret_header):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature")
 
     try:

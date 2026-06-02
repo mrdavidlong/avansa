@@ -109,12 +109,17 @@ async def test_render_vapi_assistant_valid_shape(db: AsyncSession, seeded: Busin
     from app.core.config import settings
 
     original_webhook_url = settings.webhook_url
+    original_webhook_secret = settings.vapi_webhook_secret
     settings.webhook_url = "https://example.ngrok-free.dev"  # type: ignore[assignment]
+    # Pin secret=None so this test owns the "no secret configured" branch
+    # and the with-secret branch lives in its own test below.
+    settings.vapi_webhook_secret = None  # type: ignore[assignment]
 
     try:
         vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
     finally:
         settings.webhook_url = original_webhook_url  # type: ignore[assignment]
+        settings.vapi_webhook_secret = original_webhook_secret  # type: ignore[assignment]
 
     assert vapi_json["model"]["provider"] in ("anthropic", "openai")
     assert vapi_json["model"]["model"]  # non-empty string
@@ -142,6 +147,27 @@ async def test_render_vapi_assistant_does_not_include_copyable_lead_id_example(
 
     assert "4448d3f4-ce8d-439d-aca3-4283f2f7b4c9" not in tools_json
     assert "do not invent or copy example IDs" in tools_json
+
+
+@pytest.mark.asyncio
+async def test_render_vapi_assistant_includes_server_secret_when_configured(
+    db: AsyncSession, seeded: Business
+) -> None:
+    """When VAPI_WEBHOOK_SECRET is set, the rendered assistant tells Vapi to
+    HMAC-sign every webhook. Paired with _verify_vapi_signature's HMAC branch."""
+    from app.core.config import settings
+
+    orig_url, orig_secret = settings.webhook_url, settings.vapi_webhook_secret
+    settings.webhook_url = "https://example.ngrok-free.dev"  # type: ignore[assignment]
+    settings.vapi_webhook_secret = "abc-shared-secret"  # type: ignore[assignment]
+    try:
+        vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
+    finally:
+        settings.webhook_url = orig_url  # type: ignore[assignment]
+        settings.vapi_webhook_secret = orig_secret  # type: ignore[assignment]
+
+    assert vapi_json["server"]["url"] == "https://example.ngrok-free.dev/api/v1/vapi/webhook"
+    assert vapi_json["server"]["secret"] == "abc-shared-secret"
 
 
 @pytest.mark.asyncio
