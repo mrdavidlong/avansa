@@ -182,6 +182,13 @@ export function LeadsTable({
             </tr>
           );
         })}
+        {leads.length === 0 && (
+          <tr>
+            <td colSpan={7} className="px-5 py-8 text-center text-sm text-slate-400">
+              No leads yet.
+            </td>
+          </tr>
+        )}
       </tbody>
     </table>
   );

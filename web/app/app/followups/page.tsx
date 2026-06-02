@@ -140,6 +140,13 @@ export default async function FollowupsPage() {
                   </td>
                 </tr>
               ))}
+              {followups.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-5 py-8 text-center text-sm text-slate-400">
+                    No follow-ups yet.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
           </div>
