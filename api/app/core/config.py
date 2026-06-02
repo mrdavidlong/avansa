@@ -125,6 +125,13 @@ class Settings(BaseSettings):
     google_client_secret: str | None = None
     google_redirect_uri: str = "http://localhost:8000/api/v1/integrations/google/callback"
 
+    # ── Frontend base URL ────────────────────────────────
+    # Used to redirect the browser back to the dashboard after server-side
+    # flows like OAuth callbacks complete. Must match the origin the user is
+    # actually browsing from — set to https://app.avansa.ai in production.
+    # Local dev default matches the Next.js dev server.
+    frontend_base_url: str = "http://localhost:3000"
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

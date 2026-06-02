@@ -49,7 +49,15 @@ router = APIRouter()
 SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
 _GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/v2/auth"
 _GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
-FRONTEND_SETTINGS_URL = "http://localhost:3000/settings?tab=integrations"
+
+
+def _frontend_settings_url() -> str:
+    """Settings page on whichever frontend origin this deploy is paired with.
+
+    Resolved at call time rather than import time so that overriding
+    `frontend_base_url` in tests via Settings() takes effect without a reload.
+    """
+    return f"{settings.frontend_base_url.rstrip('/')}/settings?tab=integrations"
 
 # GCal subscriptions expire after at most 7 days. We renew when < 2 days remain
 # so there's always a comfortable overlap window with no missed notifications.
@@ -174,7 +182,7 @@ async def google_callback(
         )
 
     await db.commit()
-    return RedirectResponse(url=f"{FRONTEND_SETTINGS_URL}&connected=1")
+    return RedirectResponse(url=f"{_frontend_settings_url()}&connected=1")
 
 
 # ── Disconnect ───────────────────────────────────────────────────
