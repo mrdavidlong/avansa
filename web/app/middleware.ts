@@ -1,59 +1,48 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { createServerClient, type CookieOptions } from "@supabase/ssr";
 
 /**
  * Route guard: redirects unauthenticated requests for protected pages to
  * /login, and bounces authenticated users away from /login.
  *
- * If Supabase env vars aren't set (local dev before David hooks up Supabase),
- * the middleware passes through — the backend dev-mode fallback in
- * api/app/core/auth.py keeps the dashboard usable.
+ * Important: we intentionally do NOT import @supabase/ssr here. Middleware
+ * runs in the Edge runtime in production (V8 isolates, no Node globals like
+ * __dirname/__filename), and @supabase/ssr's transitive deps reference those
+ * Node-only globals — causing a `ReferenceError: __dirname is not defined`
+ * crash on every request. (Local dev works because the dev server runs
+ * middleware in Node.)
+ *
+ * Pattern (per Supabase's official Next.js 14 guidance): middleware does a
+ * lightweight cookie-presence check for UX redirects only. The real JWT
+ * validation happens in server components via lib/server-api.ts, which
+ * calls supabaseServerFromCookies() with a full cookie-aware client. So
+ * forging a presence cookie doesn't get past the data layer — it just
+ * gets past the redirect, after which API calls reject as unauthenticated.
+ *
+ * Supabase auth cookies follow the pattern `sb-<project-ref>-auth-token`.
+ * Checking for any cookie matching `sb-*-auth-token` is reliable across
+ * project-ref changes and avoids hard-coding the ref into the bundle.
  */
 export async function middleware(req: NextRequest) {
-  const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  // No Supabase configured → pass through (local dev escape hatch).
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-    return NextResponse.next();
-  }
-
-  const res = NextResponse.next();
-
-  const supabase = createServerClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    cookies: {
-      get(name: string) {
-        return req.cookies.get(name)?.value;
-      },
-      set(name: string, value: string, options: CookieOptions) {
-        res.cookies.set({ name, value, ...options });
-      },
-      remove(name: string, options: CookieOptions) {
-        res.cookies.set({ name, value: "", ...options, maxAge: 0 });
-      },
-    },
-  });
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
   const path = req.nextUrl.pathname;
   const isLogin = path === "/login" || path.startsWith("/login/");
 
-  if (!user && !isLogin) {
+  const hasSessionCookie = req.cookies
+    .getAll()
+    .some((c) => c.name.startsWith("sb-") && c.name.endsWith("-auth-token"));
+
+  if (!hasSessionCookie && !isLogin) {
     const url = req.nextUrl.clone();
     url.pathname = "/login";
     return NextResponse.redirect(url);
   }
 
-  if (user && isLogin) {
+  if (hasSessionCookie && isLogin) {
     const url = req.nextUrl.clone();
     url.pathname = "/overview";
     return NextResponse.redirect(url);
   }
 
-  return res;
+  return NextResponse.next();
 }
 
 export const config = {
