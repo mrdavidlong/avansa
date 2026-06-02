@@ -30,11 +30,21 @@ export function BusinessSwitcher() {
         // If the cookie was missing or stale, this re-syncs both so the
         // dropdown selection always matches the data being loaded.
         setCurrent(me.acting_business_id);
-        if (getCookie("avansa_acting_biz") !== me.acting_business_id) {
-          setCookie("avansa_acting_biz", me.acting_business_id);
-        }
         if (me.platform_admin) {
+          // Only platform admins are allowed to send
+          // X-Avansa-Acting-Business-Id — the backend 403s that header for
+          // anyone else (api/app/core/auth.py:266). For regular owners the
+          // cookie is not just unnecessary (their user.business_id already
+          // scopes every query) — it's actively harmful, so make sure we
+          // never set it AND defensively clear any stale value left over
+          // from a prior admin session.
+          if (getCookie("avansa_acting_biz") !== me.acting_business_id) {
+            setCookie("avansa_acting_biz", me.acting_business_id);
+          }
           return api.listAdminBusinesses().then(setBusinesses);
+        }
+        if (getCookie("avansa_acting_biz")) {
+          document.cookie = "avansa_acting_biz=; path=/; max-age=0";
         }
         return api
           .getBusiness()
