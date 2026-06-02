@@ -450,7 +450,13 @@ The right primitive is buried — these clicks aren't obvious.
    - **Authentication Type:** **Bearer Token** (switch from the OAuth 2.0 default).
    - **Credential Name:** `avansa-webhook-auth`.
    - **Token:** the value from Step 1.
-   - **Header Name:** leave as `Authorization`, Bearer prefix ON.
+   - **Header Name:** leave as `Authorization`, Bearer prefix ON. The
+     validator (`api/app/api/v1/vapi.py:202-205`) only strips a literal
+     `Bearer ` prefix (case-insensitive) from the `Authorization` header
+     — if a future Vapi tweak emits the token without the prefix or under
+     a different header name, the constant-time compare silently fails
+     and every webhook 401s. If you change either field here, update the
+     validator to match.
    - **Save.**
 
 4. Return to **Settings → Organization → General → Authorization** and
@@ -512,11 +518,21 @@ WHERE l.created_at > now() - interval '5 minutes';
 
 Empty results + 401s in logs = secret mismatch. Both populated = working.
 
-### Don't put inline comments after `VAPI_WEBHOOK_SECRET=`
+### Be careful with inline comments after `VAPI_WEBHOOK_SECRET=`
 
-pydantic-settings parses `VAR=value # comment` as `value " # comment"` —
-the comment becomes part of the secret and every request 401s. Put
-comments on the line above, or leave the value bare.
+`pydantic-settings` (via python-dotenv) only strips a trailing `# comment`
+when a space separates it from the value. The two cases that bite:
+
+- **No space before `#`:** `FOO=hello# comment` parses to
+  `"hello# comment"` — the comment becomes part of the secret and every
+  request 401s.
+- **Empty value with whitespace then `#`:** `FOO=   # comment` parses to
+  `"# comment"`. The var is **non-empty**, so a guard like
+  `if not settings.vapi_webhook_secret:` passes, and the validator
+  constant-time-compares against the comment string.
+
+Safest rule: put the comment on the line **above** and leave the value
+line bare.
 
 ```env
 # Used by api/app/api/v1/vapi.py to verify Vapi webhook auth.

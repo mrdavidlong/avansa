@@ -230,11 +230,19 @@ in Vapi):
 If any of those three signals fire, regenerate, paste into **both**
 places, and dial again — don't try to debug other layers first.
 
-> Do **not** put an inline comment after `VAPI_WEBHOOK_SECRET=` in any
-> `.env` file. `pydantic-settings` parses `VAR=value # comment` as
-> `value " # comment"`, the secret becomes `<value> # comment`, and
-> every webhook 401s with no obvious cause. Put the comment on the
-> line above.
+> Be careful with inline comments after `VAPI_WEBHOOK_SECRET=`.
+> `pydantic-settings` (via python-dotenv) strips a `# comment` only when
+> a space separates it from the value — `FOO=hello # comment` parses to
+> `"hello"`. Two cases bite:
+>
+> - **No space before `#`:** `FOO=hello# comment` → `"hello# comment"`.
+> - **Empty value with whitespace then `#`:** `FOO=   # comment` →
+>   `"# comment"` (the var is **non-empty**, so any check like
+>   `if not settings.vapi_webhook_secret:` passes and every webhook 401s
+>   against the comment text).
+>
+> Safest rule: put the comment on the line **above** and leave the value
+> line bare.
 
 #### OPTIONAL — sensible to set, nothing breaks without them
 

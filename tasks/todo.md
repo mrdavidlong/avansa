@@ -90,8 +90,10 @@ All 7 planned tasks completed plus one drive-by:
    `middleware.ts` reference in the Reference section — updated to
    point at `lib/require-auth.ts` and `login-form.tsx`.
 
-Verification: `git diff --stat` shows 6 files, no remaining
-`middleware.ts` doc references (verified with grep), no "(TBD)" on
+Verification: `git diff --stat` shows 6 files. `grep -rn middleware.ts
+docs/` returns one intentional mention in `docs/PRODUCTION_SETUP.md`
+Step 5 (the **No `middleware.ts`** callout that explains the deletion)
+— every stale "use middleware.ts" instruction is gone. No "(TBD)" on
 prod domain entries, no per-assistant "Server Secret" instructions
 remain as primary.
 
