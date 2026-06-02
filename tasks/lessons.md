@@ -283,3 +283,59 @@ deploy and this fix, including a full delete-and-recreate cycle.
    Preset: Next.js" + a clean build log are necessary but not sufficient
    conditions for a working deployment. The diagnostic that matters is
    `curl -I https://...` returning 200 + `x-matched-path` + `x-powered-by`.
+
+---
+
+## L8 — Cookies are per-origin; a new domain is a fresh client state
+
+**Trigger:** adding a custom domain (or any new origin) to an app whose
+behavior depends on cookies set by the client. Common case: a Vercel
+project gains `app.example.com` on top of the existing
+`<project>.vercel.app` URL.
+
+**Mistake to avoid:** treating "I tested it on the `.vercel.app` URL" as
+evidence the custom domain will work. Cookies are scoped per-origin —
+`app.example.com` and `<project>.vercel.app` share **zero** cookies, the
+same way `example.com` and `example.org` would. Any cookie-dependent
+behavior on the new origin is running with an empty cookie jar until the
+user has been on that exact host long enough for the app to populate it.
+
+This cuts two ways:
+
+- **False negatives**: a bug on the new origin can be invisible on the
+  old one because the latter has a "good" cookie set from months ago
+  that the user can't recreate by signing in fresh today.
+- **False positives**: a bug masked by a stale cookie on the old origin
+  can suddenly surface on the new one because no such cookie exists yet.
+
+**Specific instance:** `BusinessSwitcher.tsx:33-35` unconditionally wrote
+`avansa_acting_biz` on every page load for every user. The backend
+(`api/app/core/auth.py:266-269`) 403s the resulting
+`X-Avansa-Acting-Business-Id` header for non-admins. On
+`avansa-dashboard.vercel.app` this worked because the user's cookie pre-
+dated the change (or was cleared at some forgotten point); on the new
+`app.avansa.ai` origin the fresh sign-in immediately set the bad cookie
+and every `/leads`, `/inbox`, `/bookings`, `/followups` 403'd. The two
+domains served visibly different data while running identical code.
+
+**Rule:**
+
+1. **Test cookie-dependent paths in a fresh incognito window on the actual
+   target origin** — not on a deployment-specific URL or a sibling alias.
+   "Works on `vercel.app`" is insufficient evidence for "works on
+   `app.<custom>`."
+2. **Any code that writes a cookie must be safe to run with that cookie
+   absent.** If `writeCookie(role-X-only-value)` is called for users who
+   are not role X, the cookie itself becomes a footgun the moment the
+   user lands on a clean origin. Gate the write on the role check, not
+   on the existing-cookie check.
+3. **Make cookie-related fixes self-healing.** When fixing a "shouldn't
+   have been set" cookie, also clear any stale value on first load by
+   non-eligible users — otherwise every currently-broken session stays
+   broken until the user manually empties DevTools. Adds one line, saves
+   every existing user a support ticket.
+4. **When diagnosing "site A works, site B doesn't" with shared code,
+   open DevTools → Application → Cookies on both before debugging
+   anything else.** A side-by-side cookie diff localizes the cause in
+   under 30 seconds and would have skipped most of an hour of build-
+   cache and framework-detection rabbit-holing for this exact bug.
