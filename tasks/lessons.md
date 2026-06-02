@@ -339,3 +339,56 @@ domains served visibly different data while running identical code.
    anything else.** A side-by-side cookie diff localizes the cause in
    under 30 seconds and would have skipped most of an hour of build-
    cache and framework-detection rabbit-holing for this exact bug.
+
+---
+
+## L9 — Never hand the LLM a UUID it might pass back as a different ID
+
+**Trigger:** designing a tool's success return string for an LLM agent
+that operates on multiple related entity types in the same conversation
+(lead → booking, order → shipment, ticket → comment, etc.).
+
+**Mistake to avoid:** quoting a freshly-created entity's UUID in the
+tool's return string when the agent has no need to reference that entity
+by ID later. The agent's next-turn context contains that UUID under a
+plausible-sounding label, and on a later tool call requiring a different
+entity ID, the model will reach for the most-recent UUID it has seen.
+
+**Specific instance:** `create_booking` returned
+`"Booking confirmed (ID: <booking_uuid>). …"`. Two turns later, on a
+reschedule request, gpt-4o called `reschedule_booking(lead_id=<booking_uuid>, …)`.
+The booking_uuid is a valid UUID but does not match any lead, so
+`_active_booking_for_lead` returned None and the tool bailed with
+*"no active booking found"*. The customer-visible result: *"It seems
+there was an issue with rescheduling your appointment."*
+
+The deeper symptom is structural: `create_booking` already had a
+`conversation_lead_id != lead_id` mismatch fallback exactly because
+this confusion was anticipated for its own arguments; the sibling tools
+`reschedule_booking` and `cancel_booking` did not. The leak in
+`create_booking`'s return string is what made the agent confidently
+reach for the wrong UUID; the missing fallback in the sibling tools
+is what turned the bad call into a hard failure.
+
+**Rule:**
+
+1. **Strip surfaced UUIDs from tool return strings unless the agent
+   demonstrably needs that ID to call a downstream tool.** Internal
+   identifiers belong in `tool_logs` and structured log lines, not in
+   the assistant's working context.
+2. **When tool A creates X for lead L, and tool B mutates X by L's ID,
+   tool B must tolerate the agent passing X's ID instead of L's.**
+   Re-derive from the conversation, don't error out. The cost of one
+   extra DB read on the rare mismatched call is much smaller than the
+   cost of a failed reschedule (which surfaces as a generic
+   "let me check with the team" handoff and breaks customer trust).
+3. **When adding a new conversation-scoped tool, audit the other tools
+   in the same module for the same defensive pattern.** Mismatch
+   fallback is a per-module invariant, not a per-tool one. Diff every
+   `if not _re.fullmatch(_UUID_RE, ...)` block side-by-side after any
+   change.
+4. **In production logs, the absence of a `tool_name.error` line for a
+   tool whose "I bailed early" branch doesn't write to `tool_logs` is
+   itself a signal.** Make every early-return branch write a structured
+   tool_log entry so the same investigation doesn't have to reconstruct
+   "did the tool run at all?" from sqlalchemy traces.

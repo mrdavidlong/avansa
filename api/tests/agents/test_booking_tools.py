@@ -1269,6 +1269,103 @@ async def test_cancel_booking_marks_existing_as_cancelled(db: AsyncSession) -> N
     assert booking.status == "cancelled"
 
 
+async def test_reschedule_booking_falls_back_when_agent_passes_booking_id(
+    db: AsyncSession,
+) -> None:
+    """Regression: the agent often confuses booking_id with lead_id (because
+    earlier create_booking responses used to surface the booking UUID in their
+    confirmation string). When that happens — well-formed UUID, no matching
+    lead — reschedule_booking must fall back to the conversation's actual
+    lead instead of bailing with "no active booking found".
+
+    Uses a date six months out so the slot doesn't drift into the past and
+    get filtered out by the "now_utc" guard in NativeCalendarAdapter.
+    """
+    # Pick a Wed/Tue pair far enough in the future that the existing-as-of-test
+    # year/month numbers won't be in the past for years.
+    base_year = max(datetime.now(timezone.utc).year + 1, 2027)
+    original_start = datetime(base_year, 1, 6, 16, 0, tzinfo=timezone.utc)  # Wed 8 AM PST
+    new_start = datetime(base_year, 1, 5, 21, 0, tzinfo=timezone.utc)  # Tue 1 PM PST
+    original_end = original_start + timedelta(minutes=90)
+    business_id, lead_id, _provider_id, booking_id = await _seed_lead_with_booking(
+        db, original_start, original_end
+    )
+
+    conversation_id = uuid.uuid4()
+    db.add(
+        Conversation(
+            id=conversation_id,
+            business_id=business_id,
+            lead_id=lead_id,
+            channel="web_chat",
+            status="open",
+            external_thread_id="chat_test",
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation_id))
+    try:
+        # Agent passes the booking_id where the tool expects the lead_id —
+        # this is the exact failure mode observed in production today.
+        result = await reschedule_booking.ainvoke(
+            {"lead_id": str(booking_id), "new_start_time": new_start.isoformat()}
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    assert "rescheduled" in result.lower()
+    bookings = (await db.execute(select(Booking))).scalars().all()
+    assert len(bookings) == 1, "Fallback path must update in place, not duplicate"
+    assert bookings[0].id == booking_id
+    assert bookings[0].start_time.replace(tzinfo=timezone.utc) == new_start
+
+
+async def test_cancel_booking_falls_back_when_agent_passes_booking_id(
+    db: AsyncSession,
+) -> None:
+    """Same booking_id-as-lead_id fallback as reschedule, applied to cancel."""
+    start = datetime(2026, 5, 27, 16, 0, tzinfo=timezone.utc)
+    end = start + timedelta(minutes=90)
+    business_id, lead_id, _provider_id, booking_id = await _seed_lead_with_booking(
+        db, start, end
+    )
+
+    conversation_id = uuid.uuid4()
+    db.add(
+        Conversation(
+            id=conversation_id,
+            business_id=business_id,
+            lead_id=lead_id,
+            channel="web_chat",
+            status="open",
+            external_thread_id="chat_test",
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation_id))
+    try:
+        result = await cancel_booking.ainvoke(
+            {"lead_id": str(booking_id), "reason": "customer changed mind"}
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    assert "cancelled" in result.lower()
+    booking = await db.get(Booking, booking_id)
+    assert booking is not None
+    assert booking.status == "cancelled"
+
+
 async def test_google_calendar_sync_event_metadata_patches_description(
     db: AsyncSession,
 ) -> None:

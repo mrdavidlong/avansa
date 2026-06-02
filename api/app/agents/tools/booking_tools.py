@@ -756,11 +756,14 @@ async def create_booking(
         )
 
         # Format confirmation in business local time so the agent quotes the
-        # correct day name and hour to the customer.
+        # correct day name and hour to the customer. We deliberately do NOT
+        # include the booking UUID here — it confuses the LLM into passing it
+        # as `lead_id` on a later reschedule/cancel. The booking_id is still
+        # logged to tool_logs and `db.booking.insert` for ops.
         import pytz
         log.info("agent.create_booking", booking_id=result.booking_id)
         return (
-            f"Booking confirmed (ID: {result.booking_id}). "
+            f"Booking confirmed. "
             f"Appointment: {service_type} on {local_start.strftime('%A %B %-d at %-I:%M %p')}. "
             "A confirmation will be sent to the customer."
         )
@@ -831,25 +834,50 @@ async def reschedule_booking(
 
         # Strip surrounding text the agent might pass alongside the UUID.
         _UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+        raw_lead_id = lead_id
         m = _re.search(_UUID_RE, lead_id, _re.I)
         if m:
             lead_id = m.group()
 
-        # Fall back to the conversation's lead if the agent passed something
-        # that isn't a usable UUID (mirrors create_booking's behavior).
-        if not _re.fullmatch(_UUID_RE, lead_id, _re.I):
-            conv_id = current_conversation_id.get(None)
-            if conv_id:
+        # Resolve the conversation's lead up front so we can fall back to it
+        # both for malformed UUIDs AND for the (more common) case where the
+        # agent passed a well-formed UUID that belongs to something else —
+        # typically the booking_id leaked by a prior create_booking response.
+        conv_id = current_conversation_id.get(None)
+        conversation_lead_id: str | None = None
+        if conv_id:
+            try:
                 conv = await db.get(Conversation, UUID(conv_id))
-                if conv and conv.lead_id:
-                    lead_id = str(conv.lead_id)
+            except ValueError:
+                conv = None
+            if conv and conv.lead_id:
+                conversation_lead_id = str(conv.lead_id)
+
         if not _re.fullmatch(_UUID_RE, lead_id, _re.I):
-            return (
-                "Unable to reschedule: lead_id must be the UUID returned by "
-                "create_lead. Call create_lead first."
-            )
+            if conversation_lead_id:
+                lead_id = conversation_lead_id
+            else:
+                return (
+                    "Unable to reschedule: lead_id must be the UUID returned by "
+                    "create_lead. Call create_lead first."
+                )
 
         booking = await _active_booking_for_lead(db, biz_uuid, UUID(lead_id))
+        # If the lookup missed AND the agent gave us a well-formed UUID that
+        # isn't the conversation's actual lead, retry against the conversation
+        # lead. This catches the common confusion of passing the booking_id
+        # from create_booking's confirmation as lead_id. Mirrors the mismatch
+        # fallback in create_booking.
+        if booking is None and conversation_lead_id and conversation_lead_id != lead_id:
+            log.info(
+                "reschedule_booking.lead_id_mismatch_fallback",
+                raw_lead_id=raw_lead_id,
+                provided_lead_id=lead_id,
+                fallback_lead_id=conversation_lead_id,
+                conversation_id=conv_id,
+            )
+            lead_id = conversation_lead_id
+            booking = await _active_booking_for_lead(db, biz_uuid, UUID(lead_id))
         if booking is None:
             return (
                 "Unable to reschedule: no active booking found for this customer. "
@@ -975,19 +1003,42 @@ async def cancel_booking(
         biz_uuid = UUID(business_id)
 
         _UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+        raw_lead_id = lead_id
         m = _re.search(_UUID_RE, lead_id, _re.I)
         if m:
             lead_id = m.group()
-        if not _re.fullmatch(_UUID_RE, lead_id, _re.I):
-            conv_id = current_conversation_id.get(None)
-            if conv_id:
+
+        # Resolve the conversation's lead up front for both the malformed-UUID
+        # path AND the wrong-but-well-formed UUID path (typically the
+        # booking_id leaked by a prior create_booking response). Mirrors
+        # reschedule_booking and create_booking.
+        conv_id = current_conversation_id.get(None)
+        conversation_lead_id: str | None = None
+        if conv_id:
+            try:
                 conv = await db.get(Conversation, UUID(conv_id))
-                if conv and conv.lead_id:
-                    lead_id = str(conv.lead_id)
+            except ValueError:
+                conv = None
+            if conv and conv.lead_id:
+                conversation_lead_id = str(conv.lead_id)
+
         if not _re.fullmatch(_UUID_RE, lead_id, _re.I):
-            return "Unable to cancel: lead_id must be the UUID returned by create_lead."
+            if conversation_lead_id:
+                lead_id = conversation_lead_id
+            else:
+                return "Unable to cancel: lead_id must be the UUID returned by create_lead."
 
         booking = await _active_booking_for_lead(db, biz_uuid, UUID(lead_id))
+        if booking is None and conversation_lead_id and conversation_lead_id != lead_id:
+            log.info(
+                "cancel_booking.lead_id_mismatch_fallback",
+                raw_lead_id=raw_lead_id,
+                provided_lead_id=lead_id,
+                fallback_lead_id=conversation_lead_id,
+                conversation_id=conv_id,
+            )
+            lead_id = conversation_lead_id
+            booking = await _active_booking_for_lead(db, biz_uuid, UUID(lead_id))
         if booking is None:
             return "Unable to cancel: no active booking found for this customer."
 
