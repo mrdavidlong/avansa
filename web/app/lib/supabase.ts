@@ -45,11 +45,28 @@ export function supabaseServerFromCookies(cookieStore: {
       get(name: string) {
         return cookieStore.get(name)?.value;
       },
+      // `set`/`remove` are invoked when @supabase/ssr refreshes an expiring
+      // JWT. In a Server Component the cookie store is read-only and the
+      // call throws `Cookies can only be modified in a Server Action or
+      // Route Handler` — which, unhandled, kills the dev server and the
+      // request. Swallow that specific failure so the refreshed session is
+      // still usable in-memory for this request; the client-side Supabase
+      // SDK will persist the refresh on the next browser-side call.
+      // (Supabase's own Next 14 docs recommend this exact pattern when
+      // there's no middleware to refresh cookies in a writable context.)
       set(name: string, value: string, options: CookieOptions) {
-        cookieStore.set?.(name, value, options);
+        try {
+          cookieStore.set?.(name, value, options);
+        } catch {
+          // read-only context (Server Component) — fine to ignore
+        }
       },
       remove(name: string, options: CookieOptions) {
-        cookieStore.set?.(name, "", { ...options, maxAge: 0 });
+        try {
+          cookieStore.set?.(name, "", { ...options, maxAge: 0 });
+        } catch {
+          // read-only context (Server Component) — fine to ignore
+        }
       },
     },
   });
