@@ -190,3 +190,96 @@ through us.
    the stale-placeholder shape and asserts the work *was* performed
    (mock the external call and assert `route.called`). A test that only
    covers the happy path won't catch a future drift back to truthiness.
+
+---
+
+## L6 — `.gitignore` rules from language templates can silently exclude source
+
+**Trigger:** copying a language-standard `.gitignore` (Python, Node, etc.) into
+a repo, especially a monorepo where one language's "build artifact" name
+collides with another language's "source code" name.
+
+**Mistake to avoid:** assuming a `.gitignore` rule from a well-known template
+only matches what the template intended. `lib/` from Python's gitignore
+matches `web/app/lib/` (TypeScript source) just as readily as `api/build/lib/`
+(Python build artifact). The author of the rule thought "Python build dir";
+the rule itself says "any directory named lib anywhere."
+
+**Specific instance:** root `.gitignore` line 29 had a bare `lib/` rule from
+the standard Python template. The dashboard's source code at `web/app/lib/`
+(`api.ts`, `supabase.ts`, etc.) was silently never committed for weeks.
+Local dev worked because files were on disk; first Vercel deploy crashed
+with `Module not found: Can't resolve '@/lib/supabase'` because GitHub
+never received them. ~30 min of debugging before noticing
+`git ls-files web/app/lib/` returned zero rows.
+
+**Rule:**
+
+1. **Anchor language-template rules to where that language actually lives.**
+   Change `lib/` to `api/lib/` or `/lib/` (the leading slash anchors to repo
+   root). Same for `build/`, `dist/`, `target/`, `out/` — any generic name
+   that another language might use as source.
+2. **Before committing a `.gitignore`, list what it would exclude.** Run
+   `git check-ignore -v <paths>` against your source tree, or
+   `find . -type d -name <pattern>` to see how broad each rule actually is.
+   Add `!path/to/keep/` negations for any false positives — or anchor the
+   rule narrower.
+3. **First deploy is a free `.gitignore` audit.** If a build fails with
+   "module not found" or "file not found" on a path that exists locally,
+   the first hypothesis should be "is this committed?" — verifiable in
+   one command: `git ls-files <path>`. Catches false-positive ignores
+   before assuming bundler/cache/path-alias bugs.
+
+---
+
+## L7 — Vercel framework auto-detection can silently fail; pin it in `vercel.json`
+
+**Trigger:** any new Vercel project for a real app — especially Next.js,
+SvelteKit, Nuxt, Astro, anything where the build output is framework-aware.
+
+**Mistake to avoid:** trusting Vercel's framework auto-detection because
+the dashboard says "Framework Preset: Next.js" or because the build log
+prints "▲ Next.js 14.2.15". Auto-detection populates *some* state from
+filesystem inspection (so the dropdown looks right and Next is invoked
+during build), but other Vercel routing primitives can quietly disagree
+— resulting in a build that completes with Status Ready, has all routes
+in `routes-manifest.json`, yet serves 404 on every URL at runtime.
+
+**Specific instance:** dashboard built successfully on Vercel (Status:
+Ready, all 13 routes in build log, `routes-manifest.json` matched local
+build), but every URL returned 404 NOT_FOUND including the production
+alias and the deployment-specific URL even when SSO-authenticated.
+Tried: cache invalidation, no-cache rebuilds, deleting and recreating
+the entire Vercel project from scratch. Same 404 on every URL.
+
+Fix: committed `web/app/vercel.json` with explicit `framework: nextjs`
+plus `buildCommand`, `installCommand`, `outputDirectory`. Next deploy
+worked immediately — `HTTP/2 200` with `x-matched-path: /login` and
+`x-powered-by: Next.js`. Roughly **3 hours of debugging** between first
+deploy and this fix, including a full delete-and-recreate cycle.
+
+**Rule:**
+
+1. **For any non-trivial Vercel project, commit `vercel.json` on day one.**
+   Cost: 7 lines of JSON. Benefit: removes one entire class of "deploy
+   succeeded but serves wrong" failure modes.
+
+   ```json
+   {
+     "$schema": "https://openapi.vercel.sh/vercel.json",
+     "framework": "nextjs",
+     "buildCommand": "pnpm build",
+     "installCommand": "pnpm install --frozen-lockfile",
+     "outputDirectory": ".next"
+   }
+   ```
+
+2. **When a deploy looks correct but serves wrong**, don't iterate on the
+   project state (delete/recreate, clear cache, redeploy without cache).
+   Each cycle costs minutes and the underlying issue persists. Jump
+   straight to pinning framework + commands explicitly.
+
+3. **Trust runtime behavior over UI status.** "Status: Ready" + "Framework
+   Preset: Next.js" + a clean build log are necessary but not sufficient
+   conditions for a working deployment. The diagnostic that matters is
+   `curl -I https://...` returning 200 + `x-matched-path` + `x-powered-by`.
