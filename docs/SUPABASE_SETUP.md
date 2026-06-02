@@ -484,7 +484,10 @@ fine for V1 and pilots. Add the hook when you start seeing real load.
 ## Reference
 
 - Implementation: `api/app/core/auth.py`, `web/app/lib/supabase.ts`,
-  `web/app/middleware.ts`, `web/app/app/login/page.tsx`
+  `web/app/lib/require-auth.ts` (per-page auth gate; replaced the
+  Edge middleware after a Next.js 14.2 `__dirname` polyfill crash —
+  see the require-auth file header for the full reasoning),
+  `web/app/app/login/page.tsx`, `web/app/app/login/login-form.tsx`
 - Tests: `api/tests/test_auth.py`
 - Production runbook (Railway + Vercel + DNS): `docs/PRODUCTION_SETUP.md`
 - Architecture overview: `docs/ARCHITECTURE.md` §1

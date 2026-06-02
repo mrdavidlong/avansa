@@ -199,17 +199,25 @@ read this file via `env $(grep -v '^#' .env.prod | xargs) ...`.
 ## Deployment
 
 - **Landing** — Vercel, pushed from `web/landing/` on `main`, domain `avansa.ai`
-- **Dashboard** — Vercel, `web/app/`, domain `app.avansa.ai` (TBD)
-- **API** — Fly.io or Railway, `api/`, domain `api.avansa.ai` (TBD)
+- **Dashboard** — Vercel, `web/app/`, domain `app.avansa.ai` (live)
+- **API** — Railway, `api/`, domain `api.avansa.ai` (live)
 - **Database** — Supabase (managed Postgres with pgvector) for prod;
   local Postgres for dev
+- **Voice** — Vapi, prod org `avansa-prod`; three demo numbers attached to
+  the seeded prod businesses; webhook auth via org-level Bearer Token
+  credential. See `docs/vapi-setup.md` → Webhook authentication.
+
+Full runbook in [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md).
 
 ---
 
 ## Status
 
-V0 (May 2026): landing live, Vapi demos working, backend + dashboard
-skeletons in place, no real customers yet. See `docs/PRD.md` §10 for V1 scope.
+V0 → V1 transition (June 2026): all three prod surfaces live (landing,
+dashboard, API), three demo voice assistants answering real calls into
+prod DB, Supabase auth wired end-to-end. Pilot-ready; no paying customers
+yet. See `docs/PRD.md` §10 for V1 scope, `tasks/lessons.md` for hard-won
+deployment lessons (L7 vercel.json, L8 per-origin cookies, etc.).
 
 ---
 

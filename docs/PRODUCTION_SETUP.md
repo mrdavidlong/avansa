@@ -197,6 +197,45 @@ right of the Variables tab to paste many at once.
 | `GOOGLE_REDIRECT_URI` | Calendar sync | `https://api.avansa.ai/api/v1/integrations/google/callback` — must match the URI whitelisted in GCP |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` | SMS / missed-call recovery | Twilio dashboard |
 
+##### `VAPI_WEBHOOK_SECRET` — the one most likely to silently break voice
+
+The Vapi-vars row above lumps `VAPI_WEBHOOK_SECRET` in with the others,
+but it's the var most likely to cause a subtle prod outage and deserves
+its own callout.
+
+**Generate it once:**
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Paste the **same** value into:
+1. Railway → API service → Variables → `VAPI_WEBHOOK_SECRET`.
+2. Vapi dashboard → Settings → Integrations → Custom Credentials →
+   Server Configuration → Bearer Token. Bind that credential from
+   Settings → Organization → General → Authorization.
+
+Full step-by-step in [docs/vapi-setup.md → Webhook authentication](vapi-setup.md#webhook-authentication-production)
+— including the non-obvious "Server URL field must be filled in or the
+Authorization save silently no-ops" trap.
+
+**Mismatch symptoms** (the value on Railway doesn't match what's bound
+in Vapi):
+- Calls connect; the assistant says the greeting then hangs up with
+  some variant of "I'm having trouble".
+- Railway logs show `Invalid signature` 401s on `POST /api/v1/vapi/webhook`.
+- Zero new `conversations`, `messages`, or `leads` rows in the prod DB
+  for the affected call timestamps.
+
+If any of those three signals fire, regenerate, paste into **both**
+places, and dial again — don't try to debug other layers first.
+
+> Do **not** put an inline comment after `VAPI_WEBHOOK_SECRET=` in any
+> `.env` file. `pydantic-settings` parses `VAR=value # comment` as
+> `value " # comment"`, the secret becomes `<value> # comment`, and
+> every webhook 401s with no obvious cause. Put the comment on the
+> line above.
+
 #### OPTIONAL — sensible to set, nothing breaks without them
 
 | Var | Value | Why |
@@ -372,14 +411,36 @@ Once all three resolve, Railway flips the cert to **Active** within a minute and
 
 The dashboard ships with a built-in login flow:
 
-- `web/app/app/login/page.tsx` — plain email + password sign-in form. Sign
-  in with one of the seed-defined users from Step 1e (the prod demo creds
-  are `avansa.biz1@gmail.com` / `avansa-test-2026`).
-- `web/app/middleware.ts` — redirects unauthenticated requests for any app
-  route to `/login`, and bounces authenticated requests on `/login` to
-  `/overview`. Skips static assets, `/api`, and `/widget` (public).
+- `web/app/app/login/page.tsx` — Server Component wrapper that calls
+  `redirectIfAuthed()` (bounces already-signed-in users to `/overview`),
+  then renders the form. The actual form is the Client Component
+  `web/app/app/login/login-form.tsx` (it needs `useState` + the browser
+  Supabase client). Sign in with one of the seed-defined users from
+  Step 1e (the prod demo creds are `avansa.biz1@gmail.com` /
+  `avansa-test-2026`).
+- `web/app/lib/require-auth.ts` — `requireAuth()` and `redirectIfAuthed()`
+  helpers. Each protected page calls `requireAuth()` as the first line of
+  its Server Component body. Cookie match is `sb-*-auth-token` so the
+  Supabase project ref isn't hard-coded.
+- **No `middleware.ts`.** Next.js 14.2 middleware runs in the Edge runtime,
+  and the dashboard's Edge bundle was crashing with
+  `ReferenceError: __dirname is not defined` even after stripping
+  `@supabase/ssr`. The auth gate runs in pages/layouts (Node runtime)
+  instead — the real security boundary is in `lib/server-api.ts`, which
+  validates the Supabase JWT on every backend call via
+  `supabaseServerFromCookies`. A forged session cookie gets past the
+  redirect but bounces at the data layer; the layer that matters is
+  intact. See `lib/require-auth.ts` header comment for the full
+  reasoning.
 - `web/app/lib/api.ts` + `lib/server-api.ts` — both pull the Supabase
   session JWT and send it as `Authorization: Bearer <jwt>`.
+- `web/app/components/nav/business-switcher.tsx` — only platform admins
+  get the `avansa_acting_biz` cookie set. For regular owners the
+  component actively **clears** any stale value on every load, so an
+  owner who previously had an admin session never carries a stale
+  acting-business header that the backend would 403. (See
+  `tasks/lessons.md` L8 — cookies are per-origin; this matters when
+  adding a custom domain.)
 - `web/app/components/nav/sidebar.tsx` — Sign out button at the bottom.
 
 Backend behavior:

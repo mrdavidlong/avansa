@@ -288,7 +288,7 @@ V1 phone number: Vapi-provisioned via `POST /api/v1/agents/provision-phone` (use
 | Followups | `GET /followups`, `POST /followups/{id}/send`, `PATCH /followups/{id}` |
 | Knowledge | `POST /knowledge-sources`, `GET /knowledge-sources`, `POST /knowledge-sources/{id}/reindex` |
 | Integrations | `POST /integrations/google-calendar/connect`, `POST /webhooks/{provider}` |
-| Voice | `POST /voice/webhook` (Vapi), `POST /voice/tool-call` (Vapi tool calls) |
+| Voice | `POST /api/v1/vapi/webhook` — single handler routes by Vapi message type: `assistant-request`, `status-update`, `tool-calls`, `end-of-call-report`, `hang`, `speech-update`. Auth via shared secret (`Authorization: Bearer` or `X-Vapi-Secret`) or HMAC (`X-Vapi-Signature: sha256=…`); see `docs/vapi-setup.md` → Webhook authentication. |
 | Agent | `POST /agents/{id}/chat` (web chat widget endpoint) |
 
 ## 10. Engineering milestones (May 10 → May 17)

@@ -138,6 +138,50 @@ Once the API is running and `WEBHOOK_URL` is set, connect a business through the
 
 Any time you save Concierge Agent settings while the voice agent is enabled, the updated config is pushed to Vapi automatically. No manual deploy step needed.
 
+### Bulk-provision via script (`provision_phones.py`)
+
+For a fresh Vapi workspace with multiple seeded businesses, dashboard-clicking
+each number is tedious. `api/scripts/provision_phones.py` mirrors the runtime
+`POST /api/v1/agents/provision-phone` endpoint but iterates across every
+business in the DB:
+
+```bash
+cd api
+
+# Local dev — provision for every business missing a number
+.venv/bin/python scripts/provision_phones.py
+
+# Prod — same script, prod env (env-file pattern keeps secrets off shell history)
+env $(grep -v '^#' .env.prod | xargs) .venv/bin/python scripts/provision_phones.py
+
+# Just one business
+.venv/bin/python scripts/provision_phones.py --business-id 22222222-2222-2222-2222-222222222226
+
+# Constrain area code (Vapi's inventory is sparse; expect 400s on rare codes)
+.venv/bin/python scripts/provision_phones.py --area-code 425
+
+# Dry-run before spending money
+.venv/bin/python scripts/provision_phones.py --dry-run
+```
+
+**Idempotency:** a business is "already provisioned" only when **both**
+`settings_json.vapi_phone_number` AND `settings_json.vapi_phone_number_id`
+are present. A display-formatted number without an id is treated as a stale
+placeholder (e.g. legacy seed values like `"(425) 555-1234"`) and the script
+re-provisions it. This is the post-L5 lesson rule — truthiness alone is too
+permissive for idempotency.
+
+**Per-business work:** if `vapi_assistant_id` is missing, the script first
+runs `AgentConfigService.deploy_to_vapi()` so the new number can be attached
+in a single Vapi API call. The same `name` + `phone_number` + `phone_number_id`
+shape gets persisted back to `business.settings_json` so the dashboard
+picks it up immediately.
+
+**Common Vapi inventory failures:** area code 206 (Seattle) was unavailable
+during the May 2026 prod bootstrap; we fell back to 425. Vapi's 400 response
+typically lists nearby available codes in the error body — read it before
+guessing again.
+
 ---
 
 ## Programmatic system prompt updates
@@ -357,15 +401,127 @@ That's the actual isolation Allowed Assistants was trying to approximate.
 
 ---
 
-## Webhook secret (production)
+## Webhook authentication (production)
 
-In dev mode (`ENV=dev`) the webhook signature is not verified. For staging or production:
+In dev mode (`ENV=dev`) the webhook is unauthenticated — the validator
+short-circuits in `api/app/api/v1/vapi.py::_verify_vapi_signature` so local
+ngrok tunnels work without ceremony. In any other env the validator rejects
+unsigned requests outright.
 
-1. In the Vapi dashboard, open the assistant → **Server** → set a **Webhook Secret**
-2. Copy that secret into your `.env`:
-   ```env
-   VAPI_WEBHOOK_SECRET=<secret from Vapi dashboard>
+**Prod uses an org-level Custom Credential**, not a per-assistant
+`server.secret`. One credential, one rotation point, all assistants
+inherit it — and the `agent_config_service` renderer deliberately omits
+`server.secret` so there's a single source of truth.
+
+### Step 1 — Generate a fresh secret
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Treat the output as canonical. The **same value** goes into Vapi and
+into Railway's `VAPI_WEBHOOK_SECRET` env var. Anything you paste into
+chat, screenshots, or tickets is compromised — regenerate.
+
+### Step 2 — Create the credential in Vapi
+
+The right primitive is buried — these clicks aren't obvious.
+
+1. **Settings → Organization → General → Server URL** must be filled in
+   first or Vapi silently rejects the Authorization save below. Use the
+   full webhook path (not the bare host):
+
    ```
+   https://api.avansa.ai/api/v1/vapi/webhook
+   ```
+
+   This is a fallback — our per-assistant `server.url` overrides it, so
+   org-level only fires for assistants we haven't deployed. Set it
+   anyway so the form validates.
+
+2. **Settings → Organization → General → Authorization → Create
+   Credential** drops you into **Settings → Integrations → Custom
+   Credentials**. Scroll **all the way down** past every voice / model /
+   transcriber / cloud provider tile to the **Server Configuration**
+   category. Click the single tile there ("Configure custom server
+   credentials and authentication").
+
+3. In the **New Custom Credential** form:
+   - **Authentication Type:** **Bearer Token** (switch from the OAuth 2.0 default).
+   - **Credential Name:** `avansa-webhook-auth`.
+   - **Token:** the value from Step 1.
+   - **Header Name:** leave as `Authorization`, Bearer prefix ON.
+   - **Save.**
+
+4. Return to **Settings → Organization → General → Authorization** and
+   pick `avansa-webhook-auth` from the **Credential** dropdown. **Save.**
+   Reload the page and confirm both the Server URL and the credential
+   still display — if either reverts to placeholder, the form's
+   validation silently dropped your changes (Server URL field is the
+   usual culprit).
+
+### Step 3 — Mirror the secret into Railway
+
+```
+VAPI_WEBHOOK_SECRET=<same value from Step 1>
+```
+
+Saving triggers a redeploy. No assistant redeploy is needed — the secret
+isn't rendered into the assistant config.
+
+### What the validator actually accepts
+
+`_verify_vapi_signature` is permissive on the **transport** so the
+operator can pick whichever Vapi UI primitive is most convenient, but
+strict on the **value** (constant-time compare against
+`VAPI_WEBHOOK_SECRET`). Three accepted shapes:
+
+| Header | When Vapi sends it | Path |
+|---|---|---|
+| `Authorization: Bearer <secret>` | Org-level Custom Credential with Bearer Token type (the **current recommended setup**) | Path A — shared-secret match |
+| `X-Vapi-Secret: <secret>` | Org-level "HTTP Headers" panel (legacy UI, still functional) | Path A — shared-secret match |
+| `X-Vapi-Signature: sha256=<hex>` | Per-assistant `server.secret` in the assistant JSON | Path B — HMAC over body |
+
+We keep Path B alive so any assistant deployed before the org-level
+switch (with `server.secret` still set) doesn't 401 after a redeploy.
+New assistants don't carry `server.secret`.
+
+### Mismatch symptoms
+
+If `VAPI_WEBHOOK_SECRET` in Railway doesn't match what's bound in the
+Vapi org-level Authorization:
+
+- Every call connects, the greeting plays, then the assistant says
+  something like "I'm having trouble" and hangs up.
+- Railway logs show `Invalid signature` 401s on `POST /api/v1/vapi/webhook`
+  at exactly the call timestamps.
+- The dashboard shows **zero** new `conversations` / `messages` /
+  `leads` rows for that call — the tool-call dispatch never runs.
+
+Two queries against prod DB confirm in 10 seconds:
+
+```sql
+SELECT business_id, channel, status, external_thread_id, created_at
+FROM conversations
+WHERE created_at > now() - interval '5 minutes';
+
+SELECT l.business_id, c.name, c.phone, l.source, l.created_at
+FROM leads l LEFT JOIN customers c ON c.id = l.customer_id
+WHERE l.created_at > now() - interval '5 minutes';
+```
+
+Empty results + 401s in logs = secret mismatch. Both populated = working.
+
+### Don't put inline comments after `VAPI_WEBHOOK_SECRET=`
+
+pydantic-settings parses `VAR=value # comment` as `value " # comment"` —
+the comment becomes part of the secret and every request 401s. Put
+comments on the line above, or leave the value bare.
+
+```env
+# Used by api/app/api/v1/vapi.py to verify Vapi webhook auth.
+VAPI_WEBHOOK_SECRET=<your-secret>
+```
 
 ---
 
