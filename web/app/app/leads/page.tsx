@@ -43,7 +43,12 @@ async function getLeads(): Promise<{
       sapi.listBookings(false),
     ]);
     return { leads, bookings, live: true };
-  } catch {
+  } catch (err) {
+    // Surface the real error in Vercel runtime logs. The previous swallowed-
+    // catch made silent prod fallbacks invisible — if listLeads() throws
+    // because of auth/CORS/parse issues we want to know in the logs, not
+    // discover later that "Showing demo data" is masking a real problem.
+    console.error("[leads/page] falling back to demo data:", err);
     return { leads: demoLeads, bookings: [], live: false };
   }
 }
