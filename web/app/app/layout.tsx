@@ -10,6 +10,10 @@ export const metadata: Metadata = {
   title: "Avansa — Dashboard",
   description: "AI front office for service businesses.",
   icons: {
+    // SVG favicon is resolution-independent — renders crisp at every
+    // browser-tab DPI without needing multiple raster sizes (16/32/180px).
+    // The 120x120 PNG sibling under web/landing/ exists only for the Google
+    // OAuth consent screen upload, which requires a fixed-size raster.
     icon: [{ url: "/avansa-icon.svg", type: "image/svg+xml" }],
   },
 };
