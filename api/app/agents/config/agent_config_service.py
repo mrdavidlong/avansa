@@ -262,7 +262,8 @@ class AgentConfigService:
                                 "description": (
                                     "Key-value pairs of details the customer provided, e.g. "
                                     '{\"furnace_age_years\": 10, \"symptom\": \"no heat\"}. '
-                                    "Only include keys for answers the customer actually gave."
+                                    "Only include keys for answers the customer actually gave. "
+                                    "Omit if you only want to update the conversation_summary."
                                 ),
                             },
                             "conversation_summary": {
@@ -273,7 +274,7 @@ class AgentConfigService:
                                 ),
                             },
                         },
-                        "required": ["lead_id", "intake_details"],
+                        "required": ["lead_id"],
                     },
                 },
             },

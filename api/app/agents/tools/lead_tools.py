@@ -428,7 +428,7 @@ async def update_lead_change_request(
 @tool
 async def update_lead_intake(
     lead_id: str,
-    intake_details: dict[str, Any],
+    intake_details: dict[str, Any] | None = None,
     conversation_summary: str | None = None,
 ) -> str:
     """Persist additional intake details gathered during the conversation.
@@ -438,13 +438,15 @@ async def update_lead_intake(
     intake phase to capture what was discussed.
 
     Only include fields the customer actually provided — do not infer or assume
-    values for questions that weren't answered.
+    values for questions that weren't answered. It's fine to call with only
+    a conversation_summary if no new structured fields were gathered.
 
     Args:
         lead_id: UUID string returned by create_lead.
         intake_details: Key-value pairs of details gathered, e.g.
             {"furnace_age_years": 10, "symptom": "no heat"}.
             Only include keys for answers the customer actually gave.
+            Omit if you only want to update the summary.
         conversation_summary: Plain-English summary of the conversation,
             including the problem description, relevant details, and any
             follow-up context for the technician.
@@ -453,6 +455,8 @@ async def update_lead_intake(
 
     db = db_session.get()
     business_id = current_business_id.get()
+
+    intake_details = intake_details or {}
 
     inputs = {
         "lead_id": lead_id,
