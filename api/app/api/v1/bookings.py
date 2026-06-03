@@ -40,6 +40,7 @@ async def list_bookings(
         stmt = stmt.where(Booking.start_time >= datetime.now(tz=timezone.utc))
     stmt = (
         stmt.options(
+            selectinload(Booking.business),
             selectinload(Booking.customer),
             selectinload(Booking.service),
             selectinload(Booking.provider),
@@ -83,6 +84,7 @@ async def create_booking(
         select(Booking)
         .where(Booking.id == result.booking_id)
         .options(
+            selectinload(Booking.business),
             selectinload(Booking.customer),
             selectinload(Booking.service),
             selectinload(Booking.provider),
@@ -107,6 +109,7 @@ async def get_booking(
         select(Booking)
         .where(Booking.id == booking_id)
         .options(
+            selectinload(Booking.business),
             selectinload(Booking.customer),
             selectinload(Booking.service),
             selectinload(Booking.provider),
@@ -141,7 +144,7 @@ async def update_booking(
         return (await db.execute(
             select(Booking)
             .where(Booking.id == booking_id)
-            .options(selectinload(Booking.customer), selectinload(Booking.service), selectinload(Booking.provider))
+            .options(selectinload(Booking.business), selectinload(Booking.customer), selectinload(Booking.service), selectinload(Booking.provider))
         )).scalar_one()
 
     # Time change — route through adapter so GCal event is patched.
@@ -169,7 +172,7 @@ async def update_booking(
         return (await db.execute(
             select(Booking)
             .where(Booking.id == booking_id)
-            .options(selectinload(Booking.customer), selectinload(Booking.service), selectinload(Booking.provider))
+            .options(selectinload(Booking.business), selectinload(Booking.customer), selectinload(Booking.service), selectinload(Booking.provider))
         )).scalar_one()
 
     # Other field updates (status=completed/no_show, owner_approved_at, etc.) — direct DB.
@@ -179,7 +182,7 @@ async def update_booking(
     return (await db.execute(
         select(Booking)
         .where(Booking.id == booking_id)
-        .options(selectinload(Booking.customer), selectinload(Booking.service), selectinload(Booking.provider))
+        .options(selectinload(Booking.business), selectinload(Booking.customer), selectinload(Booking.service), selectinload(Booking.provider))
     )).scalar_one()
 
 
@@ -209,8 +212,19 @@ async def reschedule_booking(
     except LookupError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
 
-    await db.refresh(booking)
-    return booking
+    # Re-query with relationships eagerly loaded — `db.refresh` would reload
+    # the row but not the related Business/Customer/etc., leaving the response
+    # schema's nested fields (including business_timezone) as None.
+    return (await db.execute(
+        select(Booking)
+        .where(Booking.id == booking_id)
+        .options(
+            selectinload(Booking.business),
+            selectinload(Booking.customer),
+            selectinload(Booking.service),
+            selectinload(Booking.provider),
+        )
+    )).scalar_one()
 
 
 @router.post("/{booking_id}/cancel", response_model=BookingRead)
@@ -229,5 +243,13 @@ async def cancel_booking(
     except LookupError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
 
-    await db.refresh(booking)
-    return booking
+    return (await db.execute(
+        select(Booking)
+        .where(Booking.id == booking_id)
+        .options(
+            selectinload(Booking.business),
+            selectinload(Booking.customer),
+            selectinload(Booking.service),
+            selectinload(Booking.provider),
+        )
+    )).scalar_one()

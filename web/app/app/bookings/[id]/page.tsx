@@ -20,34 +20,85 @@ const statusLabels: Record<BookingStatus, string> = {
   no_show: "No Show",
 };
 
-function formatDate(iso: string) {
+// All formatters take an explicit `tz` (IANA timezone of the owning business)
+// because this file is rendered as a Server Component — Vercel's container
+// runs in UTC, so toLocaleString without a `timeZone` option would render
+// every booking in UTC and a 2pm-Pacific booking would show as "9pm".
+// Falling back to "UTC" when the API didn't surface a timezone keeps the
+// page from crashing on legacy data, but the right state is always to have
+// a real tz from the backend.
+function formatDate(iso: string, tz: string | null) {
   return new Date(iso).toLocaleString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZone: tz ?? "UTC",
   });
 }
 
-function formatBookingRange(start: string, end: string) {
+function formatBookingRange(start: string, end: string, tz: string | null) {
   const s = new Date(start);
   const e = new Date(end);
   const day = s.toLocaleDateString("en-US", {
     weekday: "short",
     month: "short",
     day: "numeric",
+    timeZone: tz ?? "UTC",
   });
   const time = (d: Date) =>
-    d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    d.toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone: tz ?? "UTC",
+    });
   return `${day} · ${time(s)}–${time(e)}`;
 }
 
-function toDatetimeLocal(iso: string) {
-  // datetime-local input requires "YYYY-MM-DDTHH:mm" in local time
+// Render a UTC ISO timestamp as a naive "YYYY-MM-DDTHH:mm" wall-clock string
+// in the given timezone, suitable for the `defaultValue` of an HTML
+// `datetime-local` input. Uses Intl.DateTimeFormat with "en-CA" because that
+// locale formats dates as YYYY-MM-DD by default (other locales return
+// MM/DD/YYYY which we'd have to reformat).
+function toDatetimeLocalInTz(iso: string, tz: string | null): string {
   const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz ?? "UTC",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  })
+    .formatToParts(d)
+    .reduce<Record<string, string>>((acc, p) => {
+      acc[p.type] = p.value;
+      return acc;
+    }, {});
+  // Intl returns "24" for midnight in hour12:false — convert to "00" so the
+  // datetime-local input accepts the string.
+  const hour = parts.hour === "24" ? "00" : parts.hour;
+  return `${parts.year}-${parts.month}-${parts.day}T${hour}:${parts.minute}`;
+}
+
+// Inverse of toDatetimeLocalInTz: take a naive "YYYY-MM-DDTHH:mm" wall-clock
+// string that the user typed/picked (interpreted as wall-clock time in `tz`)
+// and return the equivalent UTC Date.
+//
+// Trick: pretend the naive string is a UTC time; format that pretend-UTC
+// instant in the target timezone to see what wall-clock it would display
+// as; the difference between the two is the timezone offset for that date,
+// which we add back to recover the true UTC instant.
+function naiveLocalToUTC(naiveStr: string, tz: string | null): Date {
+  const pretendUTC = new Date(naiveStr + ":00.000Z");
+  if (!tz) return pretendUTC; // no tz info → treat naive as UTC
+  // "sv-SE" formats as "YYYY-MM-DD HH:MM:SS" which is easy to re-parse.
+  const tzWallClock = pretendUTC.toLocaleString("sv-SE", { timeZone: tz });
+  const tzAsUTC = new Date(tzWallClock.replace(" ", "T") + "Z");
+  const offsetMs = pretendUTC.getTime() - tzAsUTC.getTime();
+  return new Date(pretendUTC.getTime() + offsetMs);
 }
 
 export default async function BookingDetailPage({
@@ -66,11 +117,17 @@ export default async function BookingDetailPage({
     const newStatus = formData.get("status") as BookingStatus;
     const startRaw = formData.get("start_time") as string | null;
     const endRaw = formData.get("end_time") as string | null;
+    // The hidden tz field was rendered with the business's timezone so the
+    // server action can interpret the datetime-local strings correctly.
+    // Without this, `new Date(startRaw)` would parse the naive string in the
+    // server's (UTC) timezone — saving 2pm-as-typed would store 2pm UTC =
+    // 7am Pacific, silently corrupting every edit.
+    const tz = (formData.get("tz") as string | null) || null;
 
     const patch: { status?: BookingStatus; start_time?: string; end_time?: string } = {};
     if (newStatus) patch.status = newStatus;
-    if (startRaw) patch.start_time = new Date(startRaw).toISOString();
-    if (endRaw) patch.end_time = new Date(endRaw).toISOString();
+    if (startRaw) patch.start_time = naiveLocalToUTC(startRaw, tz).toISOString();
+    if (endRaw) patch.end_time = naiveLocalToUTC(endRaw, tz).toISOString();
 
     try {
       await (await serverApi()).updateBooking(id, patch);
@@ -115,7 +172,7 @@ export default async function BookingDetailPage({
     <div className="space-y-6">
       <PageHeader
         title={booking.customer_name ?? `Booking ${id.slice(0, 8)}`}
-        description={`${booking.service_name ?? "Service"} · ${formatBookingRange(booking.start_time, booking.end_time)}`}
+        description={`${booking.service_name ?? "Service"} · ${formatBookingRange(booking.start_time, booking.end_time, booking.business_timezone)}`}
         action={
           <Link href="/bookings" className="text-sm text-slate-500 hover:text-slate-800">
             ← All Bookings
@@ -173,7 +230,7 @@ export default async function BookingDetailPage({
                 </div>
                 <div className="flex justify-between py-2.5">
                   <dt className="text-slate-500">When</dt>
-                  <dd className="text-slate-700">{formatBookingRange(booking.start_time, booking.end_time)}</dd>
+                  <dd className="text-slate-700">{formatBookingRange(booking.start_time, booking.end_time, booking.business_timezone)}</dd>
                 </div>
                 {booking.lead_id && (
                   <div className="flex justify-between py-2.5">
@@ -222,11 +279,11 @@ export default async function BookingDetailPage({
                 )}
                 <div className="flex justify-between py-2.5">
                   <dt className="text-slate-500">Created</dt>
-                  <dd className="text-slate-700">{formatDate(booking.created_at)}</dd>
+                  <dd className="text-slate-700">{formatDate(booking.created_at, booking.business_timezone)}</dd>
                 </div>
                 <div className="flex justify-between py-2.5">
                   <dt className="text-slate-500">Updated</dt>
-                  <dd className="text-slate-700">{formatDate(booking.updated_at)}</dd>
+                  <dd className="text-slate-700">{formatDate(booking.updated_at, booking.business_timezone)}</dd>
                 </div>
               </dl>
             </CardContent>
@@ -257,6 +314,14 @@ export default async function BookingDetailPage({
             <CardContent>
               {/* No overlap check on manual time edits — owner's discretion (V1) */}
               <form action={saveBooking} className="flex flex-col gap-4">
+                {/*
+                  Carry the business timezone into the server action so it
+                  can interpret the datetime-local inputs as wall-clock times
+                  in the business's zone, not the server's (UTC) zone. See
+                  the comment in saveBooking for what breaks if this is missing.
+                */}
+                <input type="hidden" name="tz" value={booking.business_timezone ?? ""} />
+
                 <div className="flex flex-col gap-1">
                   <label className="text-xs font-medium text-slate-500">Status</label>
                   <select
@@ -275,7 +340,7 @@ export default async function BookingDetailPage({
                   <input
                     type="datetime-local"
                     name="start_time"
-                    defaultValue={toDatetimeLocal(booking.start_time)}
+                    defaultValue={toDatetimeLocalInTz(booking.start_time, booking.business_timezone)}
                     className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-300"
                   />
                 </div>
@@ -285,7 +350,7 @@ export default async function BookingDetailPage({
                   <input
                     type="datetime-local"
                     name="end_time"
-                    defaultValue={toDatetimeLocal(booking.end_time)}
+                    defaultValue={toDatetimeLocalInTz(booking.end_time, booking.business_timezone)}
                     className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-300"
                   />
                 </div>

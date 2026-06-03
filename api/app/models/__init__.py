@@ -269,6 +269,12 @@ class Booking(Base, UUIDPKMixin, TimestampMixin):
     business_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
     )
+    # Loaded so booking responses carry the tenant's timezone — the dashboard
+    # renders times in business-local rather than the server's timezone (which
+    # is UTC on Vercel/Railway and was producing 9pm-instead-of-2pm display bugs).
+    business: Mapped["Business"] = relationship(
+        "Business", lazy="raise", foreign_keys=[business_id]
+    )
     lead_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL")
     )
@@ -327,6 +333,15 @@ class Booking(Base, UUIDPKMixin, TimestampMixin):
     def provider_name(self) -> str | None:
         provider = self.__dict__.get("provider")
         return provider.name if provider else None
+
+    @property
+    def business_timezone(self) -> str | None:
+        # Same lazy-safe pattern as the other relationship-derived properties:
+        # return None if `business` wasn't selectinload-ed by the endpoint, so
+        # forgetting the load surfaces as a null in the API response rather
+        # than a SQLAlchemy "lazy load not allowed" exception.
+        business = self.__dict__.get("business")
+        return business.timezone if business else None
 
 
 # ── Follow-ups ──────────────────────────────────────────────────

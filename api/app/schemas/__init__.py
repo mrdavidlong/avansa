@@ -259,6 +259,14 @@ class BookingCreate(BookingBase):
 class BookingRead(ORMSchema, BookingBase):
     id: UUID
     business_id: UUID
+    # IANA timezone (e.g. "America/Los_Angeles") for the owning business —
+    # surfaced so the dashboard can render start/end/created/updated in the
+    # business's local time regardless of where the dashboard server is
+    # hosted (Vercel containers default to UTC, which was causing 9pm-instead-
+    # of-2pm display bugs). Nullable in the schema for defensive reasons
+    # (endpoint must selectinload(Booking.business) to populate this);
+    # in practice every booking has a non-null business_id.
+    business_timezone: str | None = None
     lead_id: UUID | None
     customer_id: UUID | None
     customer_name: str | None = None

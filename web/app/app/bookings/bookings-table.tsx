@@ -4,42 +4,50 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type Booking } from "@/lib/api";
 
-function formatDatePart(date: Date) {
+// All formatters take an explicit `tz` (IANA timezone of the owning business)
+// so the dashboard renders booking times in business-local. Passing `undefined`
+// to toLocaleString falls back to the browser timezone, which would be wrong
+// for an owner viewing their dashboard while traveling, AND would mismatch
+// the server-rendered detail page (which uses business_timezone). Keeping
+// list + detail in the same zone matters for owner sanity.
+function formatDatePart(date: Date, tz: string | null | undefined) {
   return date.toLocaleDateString(undefined, {
     weekday: "short",
     month: "short",
     day: "numeric",
+    timeZone: tz ?? undefined,
   });
 }
 
-function formatTimePart(date: Date) {
+function formatTimePart(date: Date, tz: string | null | undefined) {
   return date.toLocaleTimeString(undefined, {
     hour: "numeric",
     minute: "2-digit",
+    timeZone: tz ?? undefined,
   });
 }
 
-function renderRange(start?: string, end?: string) {
+function renderRange(start: string | undefined, end: string | undefined, tz: string | null | undefined) {
   if (!start || !end) return "—";
   const s = new Date(start);
   const e = new Date(end);
   return (
     <span className="inline-flex flex-wrap gap-x-1.5 gap-y-0.5">
-      <span className="whitespace-nowrap">{formatDatePart(s)},</span>
+      <span className="whitespace-nowrap">{formatDatePart(s, tz)},</span>
       <span className="whitespace-nowrap">
-        {formatTimePart(s)}–{formatTimePart(e)}
+        {formatTimePart(s, tz)}–{formatTimePart(e, tz)}
       </span>
     </span>
   );
 }
 
-function renderCreated(iso?: string) {
+function renderCreated(iso: string | undefined, tz: string | null | undefined) {
   if (!iso) return "—";
   const date = new Date(iso);
   return (
     <span className="inline-flex flex-wrap gap-x-1.5 gap-y-0.5">
-      <span className="whitespace-nowrap">{formatDatePart(date)},</span>
-      <span className="whitespace-nowrap">{formatTimePart(date)}</span>
+      <span className="whitespace-nowrap">{formatDatePart(date, tz)},</span>
+      <span className="whitespace-nowrap">{formatTimePart(date, tz)}</span>
     </span>
   );
 }
@@ -120,10 +128,10 @@ export function BookingsTable({
               )}
             </td>
             <td className="w-60 px-5 py-3 text-slate-700">
-              {renderRange(b.start_time, b.end_time)}
+              {renderRange(b.start_time, b.end_time, b.business_timezone)}
             </td>
             <td className="px-5 py-3 text-slate-600">
-              {renderCreated(b.created_at)}
+              {renderCreated(b.created_at, b.business_timezone)}
             </td>
             <td className="px-5 py-3">
               <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-blue-700">

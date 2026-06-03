@@ -124,6 +124,13 @@ export interface Lead {
 export interface Booking {
   id: string;
   business_id: string;
+  // IANA timezone (e.g. "America/Los_Angeles") for the owning business.
+  // Used to render start/end/created/updated in business-local time on the
+  // dashboard, so display stays correct regardless of where the dashboard
+  // server runs (Vercel containers default to UTC). Nullable because older
+  // booking-mutating endpoints may not have populated it yet — callers
+  // should fall back to the browser timezone when this is null.
+  business_timezone: string | null;
   lead_id: string | null;
   customer_id: string | null;
   customer_name: string | null;
