@@ -17,7 +17,10 @@ const statusBadgeClass: Record<string, string> = {
   escalated: "bg-amber-50 text-amber-700",
 };
 
-function formatDate(iso: string) {
+// All formatters take an explicit business timezone. Without it, the Server
+// Component runtime (UTC on Vercel) renders every timestamp 7-8 hours off
+// for a Pacific business. See bookings/[id]/page.tsx for the same pattern.
+function formatDate(iso: string, tz: string | null) {
   return new Date(iso).toLocaleString("en-US", {
     weekday: "short",
     month: "short",
@@ -25,16 +28,18 @@ function formatDate(iso: string) {
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZone: tz ?? "UTC",
   });
 }
 
-function formatTime(iso: string) {
+function formatTime(iso: string, tz: string | null) {
   return new Date(iso).toLocaleString("en-US", {
     weekday: "short",
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZone: tz ?? "UTC",
   });
 }
 
@@ -56,9 +61,15 @@ export default async function InboxConversationPage({
 
   let conversation: ConversationWithMessages;
   let lead: Lead | null = null;
+  let tz: string | null = null;
   try {
     const sapi = await serverApi();
-    conversation = await sapi.getConversation(id);
+    const [conv, business] = await Promise.all([
+      sapi.getConversation(id),
+      sapi.getBusiness().catch(() => null),
+    ]);
+    conversation = conv;
+    tz = business?.timezone ?? null;
     if (conversation.lead_id) {
       lead = await sapi.getLead(conversation.lead_id).catch(() => null);
     }
@@ -85,7 +96,7 @@ export default async function InboxConversationPage({
     <div className="space-y-6">
       <PageHeader
         title={conversationTitle(conversation)}
-        description={`Updated ${formatDate(conversation.updated_at)}`}
+        description={`Updated ${formatDate(conversation.updated_at, tz)}`}
         action={
           <Link
             href="/inbox"
@@ -147,7 +158,7 @@ export default async function InboxConversationPage({
                         {msg.body}
                       </div>
                       <span className="px-1 text-[10px] text-slate-400">
-                        {formatTime(msg.created_at)}
+                        {formatTime(msg.created_at, tz)}
                       </span>
                       {msg.tool_calls_json && (
                         <span className="px-1 text-[10px] text-slate-400">
@@ -210,13 +221,13 @@ export default async function InboxConversationPage({
               <div className="flex items-center justify-between py-2">
                 <dt className="text-slate-500">Created</dt>
                 <dd className="text-right text-slate-700">
-                  {formatDate(conversation.created_at)}
+                  {formatDate(conversation.created_at, tz)}
                 </dd>
               </div>
               <div className="flex items-center justify-between py-2">
                 <dt className="text-slate-500">Updated</dt>
                 <dd className="text-right text-slate-700">
-                  {formatDate(conversation.updated_at)}
+                  {formatDate(conversation.updated_at, tz)}
                 </dd>
               </div>
               {lead?.conversation_summary && (

@@ -4,28 +4,35 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type Booking, type Lead } from "@/lib/api";
 
-function formatDatePart(date: Date) {
+// All formatters take an explicit business timezone (`tz`). Passing undefined
+// to toLocaleString falls back to the browser timezone, which is wrong for an
+// owner viewing the dashboard from anywhere other than the business's local
+// zone. Source of truth is businesses.timezone, plumbed through from the
+// parent Server Component.
+function formatDatePart(date: Date, tz: string | null) {
   return date.toLocaleDateString("en-US", {
     weekday: "short",
     month: "short",
     day: "numeric",
+    timeZone: tz ?? undefined,
   });
 }
 
-function formatTimePart(date: Date) {
+function formatTimePart(date: Date, tz: string | null) {
   return date.toLocaleTimeString("en-US", {
     hour: "numeric",
     minute: "2-digit",
+    timeZone: tz ?? undefined,
   });
 }
 
-function renderDateTime(iso: string | undefined) {
+function renderDateTime(iso: string | undefined, tz: string | null) {
   if (!iso) return "—";
   const date = new Date(iso);
   return (
     <span className="inline-flex flex-wrap gap-x-1.5 gap-y-0.5">
-      <span className="whitespace-nowrap">{formatDatePart(date)},</span>
-      <span className="whitespace-nowrap">{formatTimePart(date)}</span>
+      <span className="whitespace-nowrap">{formatDatePart(date, tz)},</span>
+      <span className="whitespace-nowrap">{formatTimePart(date, tz)}</span>
     </span>
   );
 }
@@ -83,10 +90,12 @@ export function LeadsTable({
   leads,
   bookings,
   live,
+  tz,
 }: {
   leads: Partial<Lead>[];
   bookings: Partial<Booking>[];
   live: boolean;
+  tz: string | null;
 }) {
   const router = useRouter();
   const bookingsByLead = buildBookingsByLead(bookings);
@@ -177,7 +186,7 @@ export function LeadsTable({
                 })()}
               </td>
               <td className="px-5 py-3 text-xs text-slate-500">
-                {renderDateTime(lead.created_at)}
+                {renderDateTime(lead.created_at, tz)}
               </td>
             </tr>
           );

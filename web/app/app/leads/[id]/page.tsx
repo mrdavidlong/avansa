@@ -25,27 +25,32 @@ const channelBadgeClass: Record<string, string> = {
   sms: "bg-amber-50 text-amber-700",
 };
 
-function formatDate(iso: string) {
+// All formatters take an explicit business timezone (`tz`). Server Component
+// runs in UTC on Vercel, so toLocaleString without a timeZone option renders
+// every timestamp 7-8 hours off for a Pacific business.
+function formatDate(iso: string, tz: string | null) {
   return new Date(iso).toLocaleString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZone: tz ?? "UTC",
   });
 }
 
-function formatTime(iso: string) {
+function formatTime(iso: string, tz: string | null) {
   return new Date(iso).toLocaleString("en-US", {
     weekday: "short",
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZone: tz ?? "UTC",
   });
 }
 
-function formatBookingRange(start?: string, end?: string) {
+function formatBookingRange(start: string | undefined, end: string | undefined, tz: string | null) {
   if (!start || !end) return "";
   const s = new Date(start);
   const e = new Date(end);
@@ -53,9 +58,10 @@ function formatBookingRange(start?: string, end?: string) {
     weekday: "short",
     month: "short",
     day: "numeric",
+    timeZone: tz ?? "UTC",
   });
   const time = (d: Date) =>
-    d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz ?? "UTC" });
   return `${day} · ${time(s)}–${time(e)}`;
 }
 
@@ -83,15 +89,22 @@ export default async function LeadDetailPage({
   let lead;
   let conversation: ConversationWithMessages | null = null;
   let bookings: Booking[] = [];
+  let tz: string | null = null;
 
   try {
     const sapi = await serverApi();
-    const [fetchedLead, conversations, fetchedBookings] = await Promise.all([
+    // Load business once per render so every Created/Updated/booking-time
+    // field renders in the owner's local time. Without this the Server
+    // Component falls back to the runtime's tz (UTC on Vercel) and every
+    // timestamp shows 7-8 hours off for a Pacific business.
+    const [fetchedLead, conversations, fetchedBookings, business] = await Promise.all([
       sapi.getLead(id),
       sapi.listConversations(id),
       sapi.listBookings(false).catch(() => [] as Booking[]),
+      sapi.getBusiness().catch(() => null),
     ]);
     lead = fetchedLead;
+    tz = business?.timezone ?? null;
     bookings = fetchedBookings
       .filter((booking) => booking.lead_id === id)
       .sort(
@@ -140,7 +153,7 @@ export default async function LeadDetailPage({
   const followupNote = intake.cancellation_note ?? intake.change_note ?? null;
   const primaryBooking = bookings[0];
   const primaryBookingRange = primaryBooking
-    ? formatBookingRange(primaryBooking.start_time, primaryBooking.end_time)
+    ? formatBookingRange(primaryBooking.start_time, primaryBooking.end_time, tz)
     : "";
   const isWaitingForPhoneTranscript =
     conversation?.channel === "phone" && conversation.messages.length === 0;
@@ -151,7 +164,7 @@ export default async function LeadDetailPage({
 
       <PageHeader
         title={`Lead ${lead.id.slice(0, 8)}`}
-        description={`Created ${formatDate(lead.created_at)} · source: ${lead.source ?? "unknown"}`}
+        description={`Created ${formatDate(lead.created_at, tz)} · source: ${lead.source ?? "unknown"}`}
         action={
           <Link
             href="/leads"
@@ -261,7 +274,7 @@ export default async function LeadDetailPage({
                 </div>
                 <div className="flex items-center justify-between py-2">
                   <dt className="text-slate-500">Created</dt>
-                  <dd className="text-slate-700">{formatDate(lead.created_at)}</dd>
+                  <dd className="text-slate-700">{formatDate(lead.created_at, tz)}</dd>
                 </div>
                 {intakeEntries.length > 0 && (
                   <>
@@ -385,7 +398,7 @@ export default async function LeadDetailPage({
                       {msg.body}
                     </div>
                     <span className="text-[10px] text-slate-400 px-1">
-                      {formatTime(msg.created_at)}
+                      {formatTime(msg.created_at, tz)}
                     </span>
                     {msg.tool_calls_json && (
                       <span className="text-[10px] text-slate-400 px-1">

@@ -1600,12 +1600,18 @@ const TONE_OPTIONS = [
   { value: "warm", label: "Warm & Personal", description: "Empathetic and conversational. Great for high-touch services." },
 ];
 
-function formatDeployedAt(iso: string): string {
+// Takes an explicit business timezone (`tz`). The Voice Agent tab is a Client
+// Component, so without `timeZone` toLocaleString would fall back to the
+// browser's tz — wrong for an owner viewing the dashboard from a different
+// region than their business. Falls back to the browser tz if tz is null
+// (defensive against the parent failing to load the business).
+function formatDeployedAt(iso: string, tz: string | null): string {
   if (!iso) return "Never synced";
   try {
     return new Date(iso).toLocaleString(undefined, {
       month: "short", day: "numeric", year: "numeric",
       hour: "numeric", minute: "2-digit",
+      timeZone: tz ?? undefined,
     });
   } catch {
     return iso;
@@ -1814,7 +1820,7 @@ function VoiceAgentTab({
             {/* Last synced */}
             {deployedAt && (
               <p className="text-xs text-slate-400">
-                Last synced: {formatDeployedAt(deployedAt)}
+                Last synced: {formatDeployedAt(deployedAt, initialBusiness?.timezone ?? null)}
               </p>
             )}
           </div>

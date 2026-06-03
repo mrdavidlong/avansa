@@ -32,7 +32,11 @@ async function getConversations(): Promise<{
   }
 }
 
-function formatDate(iso: string | undefined) {
+// Format a UTC ISO timestamp in the business's local timezone. Without an
+// explicit `timeZone`, toLocaleString uses the Server Component runtime's
+// timezone, which is UTC on Vercel — every timestamp would display 7-8 hours
+// off for a Pacific business.
+function formatDate(iso: string | undefined, tz: string | null) {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("en-US", {
     weekday: "short",
@@ -40,6 +44,7 @@ function formatDate(iso: string | undefined) {
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZone: tz ?? "UTC",
   });
 }
 
@@ -53,7 +58,15 @@ function conversationTitle(conversation: Partial<Conversation>) {
 
 export default async function InboxPage() {
   requireAuth();
-  const { conversations } = await getConversations();
+  const sapi = await serverApi();
+  const [{ conversations }, business] = await Promise.all([
+    getConversations(),
+    // Load business once per page render so every timestamp renders in the
+    // owner's local time. Null on failure so the page still renders — falls
+    // back to UTC display rather than crashing the inbox.
+    sapi.getBusiness().catch(() => null),
+  ]);
+  const tz = business?.timezone ?? null;
   // Always treat rows as live now that the demo fallback is gone — empty list
   // shows the empty-state, real rows render with their detail links.
   const live = true;
@@ -173,10 +186,10 @@ export default async function InboxPage() {
                   <td className="px-5 py-3 text-xs text-slate-500">
                     {conversation.id && live ? (
                       <Link href={`/inbox/${conversation.id}`} className="block text-slate-500">
-                        {formatDate(conversation.updated_at)}
+                        {formatDate(conversation.updated_at, tz)}
                       </Link>
                     ) : (
-                      formatDate(conversation.updated_at)
+                      formatDate(conversation.updated_at, tz)
                     )}
                   </td>
                 </tr>

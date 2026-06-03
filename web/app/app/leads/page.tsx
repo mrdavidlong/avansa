@@ -8,26 +8,31 @@ import { requireAuth } from "@/lib/require-auth";
 async function getLeads(): Promise<{
   leads: Partial<Lead>[];
   bookings: Partial<Booking>[];
+  tz: string | null;
 }> {
   try {
     const sapi = await serverApi();
-    const [leads, bookings] = await Promise.all([
+    // Load business once per page render so the table can render every
+    // timestamp in the owner's local time. See bookings/[id]/page.tsx for
+    // the underlying timezone-on-Vercel-is-UTC bug this prevents.
+    const [leads, bookings, business] = await Promise.all([
       sapi.listLeads(),
       sapi.listBookings(false),
+      sapi.getBusiness().catch(() => null),
     ]);
-    return { leads, bookings };
+    return { leads, bookings, tz: business?.timezone ?? null };
   } catch (err) {
     // Surface real failures in Vercel runtime logs instead of masking with
     // demo data. Empty result + visible log line is much clearer than
     // hardcoded fake rows that look like a working dashboard.
     console.error("[leads/page] failed to load leads:", err);
-    return { leads: [], bookings: [] };
+    return { leads: [], bookings: [], tz: null };
   }
 }
 
 export default async function LeadsPage() {
   requireAuth();
-  const { leads, bookings } = await getLeads();
+  const { leads, bookings, tz } = await getLeads();
 
   return (
     <div>
@@ -44,7 +49,7 @@ export default async function LeadsPage() {
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
-            <LeadsTable leads={leads} bookings={bookings} live={true} />
+            <LeadsTable leads={leads} bookings={bookings} live={true} tz={tz} />
           </div>
         </CardContent>
       </Card>
