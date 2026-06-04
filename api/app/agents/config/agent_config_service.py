@@ -491,7 +491,19 @@ class AgentConfigService:
             "endCallMessage": "Thanks for calling. Have a great day!",
             "endCallPhrases": ["goodbye", "bye now", "thanks bye"],
             "maxDurationSeconds": 600,
-            "silenceTimeoutSeconds": 8 if not voice_agent_enabled else 15,
+            # When the agent is live, re-prompt the caller a few times before
+            # giving up; only hard-end the call after ~40s of total silence.
+            # The paused-state assistant keeps the old short hangup.
+            "silenceTimeoutSeconds": 8 if not voice_agent_enabled else 40,
+            "messagePlan": {
+                "idleMessages": [
+                    "Sorry, I didn't catch that — could you say it again?",
+                    "Are you still there? Take your time.",
+                    "I'm still here whenever you're ready.",
+                ],
+                "idleMessageMaxSpokenCount": 3,
+                "idleTimeoutSeconds": 10,
+            } if voice_agent_enabled else {},
             "responseDelaySeconds": 0.4,
             "llmRequestDelaySeconds": 0.1,
             "numWordsToInterruptAssistant": 2,
