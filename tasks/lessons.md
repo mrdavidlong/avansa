@@ -392,3 +392,128 @@ is what turned the bad call into a hard failure.
    itself a signal.** Make every early-return branch write a structured
    tool_log entry so the same investigation doesn't have to reconstruct
    "did the tool run at all?" from sqlalchemy traces.
+
+---
+
+## L10 — `toLocaleString` without a `timeZone` is a hidden Vercel-vs-localhost bug
+
+**Trigger:** rendering any timestamp in the dashboard via
+`new Date(iso).toLocaleString(...)`, `.toLocaleDateString(...)`, or
+`.toLocaleTimeString(...)`. Especially in a Server Component (any
+`page.tsx` under `web/app/app/` that isn't marked `"use client"`).
+
+**Mistake to avoid:** omitting the `timeZone` option in the formatter's
+options object. Without it the call resolves against the *runtime's*
+timezone — which on a Mac dev box is whatever the developer is in
+(usually correct by luck), but in a Vercel serverless container is **UTC**.
+The dev sees the right time locally, ships to prod, and every timestamp
+silently jumps 7–8 hours.
+
+**Specific instance:** a 2:00 PM Pacific booking (`21:00 UTC` in the DB)
+rendered on `app.avansa.ai/bookings/<id>` as `9:00 PM` in both the "When"
+field and the datetime-local input on the edit form. Worked perfectly
+on `localhost`. Confirmed by reading the source: `formatBookingRange`
+called `s.toLocaleDateString("en-US", { weekday, month, day })` —
+options object had no `timeZone`. Vercel ran the Server Component in
+UTC, formatted `21:00 UTC` with UTC as the assumed wall clock, produced
+"9:00 PM".
+
+The bug compounded in the edit form: `toDatetimeLocal` rendered the
+input via `getHours()` (also server timezone — UTC), so the input
+displayed the wrong hour; the form action then `new Date(startRaw).toISOString()`-ed
+the user's input *also* interpreting the naive string as UTC. Net
+result: any user "correcting" the displayed time saved an even more
+wrong UTC value than the one they were trying to fix.
+
+The same root cause hit `/inbox`, `/inbox/[id]`, `/leads`,
+`/leads/[id]`, `/followups`, and `/settings` (Voice Agent "Last synced")
+— every page that displayed a timestamp.
+
+**Rule:**
+
+1. **Every `toLocaleString` family call in the dashboard codebase must
+   pass an explicit `timeZone` option.** No exceptions. The "browser
+   tz fallback by default" behavior is fine for a fully-client SPA
+   but actively wrong for a Next.js app with Server Components,
+   because the same formatter call renders differently depending on
+   where the render happened — invisible coupling that breaks at deploy
+   time, not at edit time.
+2. **Source the timezone from `businesses.timezone`, not the browser
+   and not the server clock.** The business's IANA tz string (e.g.
+   `America/Los_Angeles`) is the canonical render zone — the owner
+   wants to see times in *their business's* local time even when
+   they're checking the dashboard from vacation in Hawaii.
+3. **For Server Component pages: load `business` once per render
+   alongside the page's primary data**, e.g.
+   `const [data, business] = await Promise.all([sapi.getPrimary(), sapi.getBusiness().catch(() => null)])`,
+   and thread `business?.timezone ?? null` as `tz` into every formatter.
+   For Client Components: receive `tz` as a prop from the parent Server
+   Component; do not reach for browser tz as a fallback (it'll look
+   right locally and wrong on prod).
+4. **For `datetime-local` inputs, the rendered value AND the form-action
+   parse path both need to be timezone-aware.** Render the input value
+   in the business tz using `Intl.DateTimeFormat("en-CA", { timeZone, ... }).formatToParts`,
+   carry the tz into the server action via a hidden `<input name="tz">`,
+   and convert the submitted naive string back to UTC using the
+   `pretendUTC ± offset` trick (see
+   `naiveLocalToUTC` in `web/app/app/bookings/[id]/page.tsx`). Failing to
+   do this on either leg silently corrupts data on every edit.
+5. **When adding any new dashboard page that displays a timestamp,
+   `grep -rn "toLocaleString\|toLocaleDateString\|toLocaleTimeString"
+   --include="*.tsx" --include="*.ts" web/app` should show every match
+   paired with a `timeZone:` option in its options object.** This is a
+   per-codebase invariant; check it on any PR that touches date display.
+
+---
+
+## L11 — OpenAI billing is per-organization; projects are tagging, not silos
+
+**Trigger:** debugging an opaque `429 insufficient_quota` from
+`api.openai.com/v1/chat/completions` while staring at multiple OpenAI
+"projects" each showing `$0.00`, and reaching for "add credit to each
+project separately" as the fix.
+
+**Mistake to avoid:** thinking the OpenAI "project" concept is a billing
+boundary. It is not. Projects scope **API keys** and **usage analytics**;
+the **credit balance / quota / payment method** all live at the
+**organization** level. Three project pages each showing `$0.00` are
+three lenses on the same single `$0` wallet.
+
+**Specific instance:** the Avansa Personal OpenAI org had three projects
+(Default, avansa-dev, avansa-prod), all showing `$0.00` credit. Both
+local dev and the deployed prod backend were failing with
+`openai.RateLimitError: insufficient_quota`. The visible symptom in the
+chat widget was a generic *"Sorry, I'm having trouble connecting. Please
+try again."* — masking the actual quota error two layers down in
+`run_chat_turn.error` in `api/app/agents/graph.py:229`.
+
+The fix took 30 seconds once diagnosed: add credit *once* to the
+Personal organization. Both environments started working immediately
+on the next request — OpenAI re-checks balance per call, no restart
+required.
+
+**Rule:**
+
+1. **When `insufficient_quota` shows up, look at the organization
+   balance, not the project page you happened to open.** Project pages
+   show the same number — the misleading thing is that the URL bar
+   makes them look like distinct billing pages. The "auto recharge is
+   off" warning banner is the actual signal.
+2. **Always enable auto-recharge on prod OpenAI orgs.** $0 balance →
+   429 → the chat agent fails closed to a generic "having trouble
+   connecting" customer message. That failure mode has no observability
+   path from the customer's side — they just see broken AI. Set
+   *"recharge $X when balance drops below $Y"* with X large enough to
+   cover at least a week of normal usage at projected peak load.
+3. **Use a separate API key per environment, drawn from the matching
+   project.** Local `.env` → key from `avansa-dev` project; Railway
+   prod → key from `avansa-prod` project. Cost attribution shows up in
+   the OpenAI usage dashboard sliced by project. Leaked dev keys only
+   blow up local dev. Single shared org wallet, isolated keys per env.
+4. **Surface the underlying error code in the dashboard / chat
+   transcript metadata, not just a generic "having trouble".** A
+   2-second triage of the chat error would have been "saw 429, checked
+   balance, added credit" instead of "chat is broken, why, dig through
+   server logs". Distinguish quota errors from network errors from
+   auth errors when logging the upstream LLM call so future-you can
+   recognize the same symptom in 30 seconds.

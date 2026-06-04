@@ -1,0 +1,296 @@
+# Prod setup — status as of 2026-06-03
+
+Long handoff doc capturing where we are in standing up production
+infrastructure for Avansa, written so a new Claude session can pick
+this up cold without re-deriving context. Read this top-to-bottom
+before doing anything else if you're resuming.
+
+## What "prod" means here
+
+- **Landing**: `https://avansa.ai` — Vercel project `avansa`, deploys
+  from `web/landing/` on push to `main`.
+- **Dashboard**: `https://app.avansa.ai` — Vercel project
+  `avansa-dashboard`, deploys from `web/app/` on push to `main`.
+- **API**: `https://api.avansa.ai` — Railway service, deploys from
+  `api/` on push to `main`.
+- **Database**: Supabase Postgres.
+- **Voice**: Vapi (assistant deployed via `POST /api/v1/agents/deploy`).
+- **Auth**: Supabase JWT.
+- **Workspace**: Google Workspace Business Starter on `avansa.ai`,
+  super-admin `david@avansa.ai`.
+- **GCP**: organization `avansa.ai` (ID `394421170105`), two projects
+  parented under it — `avansa-ai-dev` and `avansa-ai-prod`.
+
+## ✅ Completed in 2026-06-02 → 2026-06-03 sessions
+
+### Code (committed and deployed unless noted)
+
+- **Reschedule bug** (`ad874e5 fix the reschedule bug`):
+  `reschedule_booking` and `cancel_booking` in
+  `api/app/agents/tools/booking_tools.py` now fall back to the
+  conversation's lead when the agent passes a `booking_id` as `lead_id`;
+  `create_booking`'s success message no longer leaks the booking UUID
+  (which is what made the agent confidently confuse the IDs). Regression
+  tests added in `tests/agents/test_booking_tools.py`. See
+  `tasks/lessons.md` L9 for the structural lesson.
+- **Frontend base URL** (`b0558ed fix frontend base url`):
+  `api/app/core/config.py` gained a `frontend_base_url` setting;
+  `api/app/api/v1/integrations.py` replaced the hardcoded
+  `http://localhost:3000` redirect after OAuth with a runtime
+  `_frontend_settings_url()` helper. Set `FRONTEND_BASE_URL=https://app.avansa.ai`
+  on Railway. Without this the prod OAuth callback would redirect to
+  localhost.
+- **Privacy + Terms pages** (`cbd7cc0 added privacy and terms pages`):
+  created `web/landing/privacy.html` and `web/landing/terms.html`
+  matching the landing site's styling. The Privacy Policy includes the
+  full Limited Use Disclosure required by Google API Services User Data
+  Policy. Footer updated to "Bellevue, WA". 120×120 logo PNG generated
+  from `web/landing/avansa-icon.svg` for the OAuth consent screen
+  upload (saved as `web/landing/avansa-icon-120.png` in the repo;
+  Quick Look render via `qlmanage -t -s 120 -o /tmp <svg>` if you need
+  to regenerate).
+- **Bookings timezone fix** (`3a83b64 bookings: render times in business timezone on dashboard`):
+  added `Booking.business` relationship + `business_timezone` property
+  to `api/app/models/__init__.py`; surfaced on `BookingRead` schema;
+  every booking endpoint now `selectinload(Booking.business)`. Dashboard
+  bookings detail page (`web/app/app/bookings/[id]/page.tsx`) renders
+  all timestamps in the business's tz, datetime-local inputs render in
+  business tz, and the form action carries a hidden `tz` field +
+  `naiveLocalToUTC` helper to convert the user's input back to UTC on
+  save. Also fixed `bookings-table.tsx`.
+- **All other dashboard pages timezone fix** (`385b12f fix dates`):
+  same fix applied to `/inbox`, `/inbox/[id]`, `/leads`, `/leads/[id]`,
+  `/followups`, and `/settings` (Voice Agent "Last synced"). Each
+  Server Component now does
+  `const [primary, business] = await Promise.all([sapi.getPrimary(), sapi.getBusiness().catch(() => null)])`
+  and threads `business?.timezone ?? null` through every formatter as
+  `tz`. Client Components receive `tz` as a prop. See L10 in
+  `tasks/lessons.md` for the durable rule.
+- **Vapi voice silence handling** (`01c464d voice agent to ask the
+  customer again when it's silent, instead of just hanging up`):
+  separate from prod setup but committed in this window.
+
+### Infrastructure done by hand
+
+- **Google Workspace** activated on `avansa.ai` (Business Starter,
+  $7/user/mo). MX swapped from Namecheap Email Forwarding (`eforward*`)
+  to the single-record `smtp.google.com` (priority 1). Namecheap
+  Mail Settings dropdown was flipped from "Email Forwarding" to
+  "Custom MX" — this is the toggle that owns whether the MX/SPF rows
+  are auto-managed.
+- **DNS records on `avansa.ai`** (Namecheap Advanced DNS):
+  - MX: `1 smtp.google.com` (only MX)
+  - SPF TXT @: `v=spf1 include:_spf.google.com ~all`
+  - DMARC TXT `_dmarc`: `v=DMARC1; p=none; rua=mailto:david@avansa.ai`
+  - DKIM TXT `google._domainkey`: ✅ present in DNS
+  - Workspace verification TXT (`google-site-verification=…`): present
+  - Search Console verification TXT: present (auto-verified because the
+    Workspace verification credential covers `avansa.ai`)
+- **Email aliases / Group** on Workspace:
+  - `david@avansa.ai` (primary user, super-admin)
+  - `info@avansa.ai` (alias on David)
+  - `noreply@avansa.ai` (alias on David)
+  - **`support@avansa.ai` — Google Group**, owner `david@avansa.ai`,
+    "Who can post: External ✓ checked". This is required for OAuth
+    consent screen User Support Email (which doesn't accept aliases).
+- **2-Step Verification enforced** for the org. David's account has
+  2SV configured (set up via `myaccount.google.com` before flipping
+  enforcement on).
+- **GCP org `avansa.ai`** auto-provisioned from Cloud Identity. Two
+  projects under it:
+  - **`avansa-ai-dev`**: External + Testing consent, app name
+    "Avansa (dev)", scope `calendar.events`, OAuth Web client with
+    redirect URI `http://localhost:8000/api/v1/integrations/google/callback`.
+    Test users include `david@avansa.ai`, `dhslong@gmail.com`,
+    `avansa.biz1@gmail.com`.
+  - **`avansa-ai-prod`**: External + Testing consent, app name
+    "Avansa", scope `calendar.events`, OAuth Web client with redirect
+    URI `https://api.avansa.ai/api/v1/integrations/google/callback`.
+    Privacy policy → `https://avansa.ai/privacy`, ToS →
+    `https://avansa.ai/terms`, authorized domain `avansa.ai`. Logo NOT
+    yet uploaded. Verification NOT yet submitted.
+- **Railway prod env vars** set:
+  ```
+  GOOGLE_CLIENT_ID=<avansa-ai-prod web client id>
+  GOOGLE_CLIENT_SECRET=<avansa-ai-prod web client secret>
+  GOOGLE_REDIRECT_URI=https://api.avansa.ai/api/v1/integrations/google/callback
+  FRONTEND_BASE_URL=https://app.avansa.ai
+  WEBHOOK_URL=https://api.avansa.ai
+  ```
+- **End-to-end OAuth on prod confirmed**: signing in to `app.avansa.ai`
+  → Settings → Integrations → Connect Google Calendar successfully
+  round-trips through Google's consent (with the expected yellow
+  "unverified app" Testing-mode banner), lands back at
+  `app.avansa.ai/settings?tab=integrations&connected=1`, and the
+  business shows the integration as connected. A test booking made via
+  the chat widget actually wrote an event to `david@avansa.ai`'s
+  Google Calendar.
+- **Vercel build optimization attempted, abandoned.** Both projects'
+  "Skip deployments when there are no changes to root directory"
+  toggles are on, but the `avansa-dashboard` project still rebuilds on
+  landing-only pushes. Conclusion was that Vercel's monorepo skip
+  detection is unreliable here and the ~90s of wasted build minutes
+  per push are not worth more debugging. Settings are left as-is
+  (skip toggle on, Ignored Build Step automatic, "Include files outside
+  root" disabled on `avansa-dashboard`).
+
+## ⏳ Outstanding to ship prod
+
+In rough priority order. Each item has the "why now" so the next
+session can re-prioritize against fresh context.
+
+### 1. Add OpenAI credit to the Personal org — **CHAT IS DOWN UNTIL THIS HAPPENS**
+
+The Avansa Personal OpenAI org is at `$0.00` with auto-recharge off.
+Every chat request returns `429 insufficient_quota`. Both local dev
+and prod fail with *"Sorry, I'm having trouble connecting"* on the
+widget side. See `tasks/lessons.md` L11 for the structural reason
+(billing is org-level, not project-level — the three project pages
+showing `$0` are three lenses on the same `$0` org wallet).
+
+Actions:
+- `platform.openai.com` → Personal org → Billing → **Add credit
+  balance** (start with $10 to confirm; raise once usage data is in).
+- Same page → click **Setup auto recharge**, configure something like
+  *"recharge $20 when balance drops below $5"*. Without auto-recharge,
+  the chat goes dark again whenever the balance hits zero.
+- Optional hygiene: use the **avansa-dev** project's API key in local
+  `api/.env`, **avansa-prod** project's API key on Railway, and delete
+  the key under "Default" project. Per-env attribution shows up in the
+  OpenAI usage dashboard.
+
+### 2. DKIM "Start authentication" in Workspace admin
+
+DKIM TXT (`google._domainkey`) is in DNS as of 2026-06-02. Workspace
+needs the human-clicked *"Start authentication"* button to finalize.
+Google says wait 24–72h after Gmail activation before clicking — by
+the next session that window is well past.
+
+Actions:
+- `admin.google.com` → Apps → Google Workspace → Gmail → Authenticate
+  email → **Start authentication**.
+- Status flips to "Authenticating email" → "Authenticating email with
+  DKIM key" (green). Can take minutes to ~24h. No babysitting needed
+  once kicked off.
+- Without this, outbound mail from `@avansa.ai` (booking confirmations
+  later, transactional email when wired) gets heavily filtered to
+  Gmail / Outlook spam — SPF + DMARC are not enough.
+
+### 3. Smoke-test prod chat once credit lands
+
+After step 1, retry the chat widget on `app.avansa.ai`. Watch for
+`{"event": "agent.chat_turn_complete", ...}` in the Railway API logs
+on the next request. If anything other than the previously-seen 429
+shows up, dig in — but the expected outcome is "works immediately,
+no restart".
+
+### 4. Upload the 120×120 logo to the prod consent screen
+
+The OAuth consent screen for `avansa-ai-prod` has Privacy/ToS URLs
+filled in but no logo. Google's verification reviewers compare the
+consent-screen logo to the landing site logo; mismatched or missing
+logos slow review.
+
+Actions:
+- `console.cloud.google.com` → project picker top bar must show
+  **Avansa** (not Avansa Dev or My First Project).
+- APIs & Services → OAuth consent screen → **Branding** → upload
+  `web/landing/avansa-icon-120.png` (regenerate from
+  `web/landing/avansa-icon.svg` via
+  `qlmanage -t -s 120 -o /tmp web/landing/avansa-icon.svg` if needed —
+  the PNG sibling already lives in the repo from `cbd7cc0`).
+
+### 5. Record the OAuth verification demo video
+
+Google's verification flow requires a screen-recorded walkthrough
+(~2–3 min). Loom or QuickTime is fine. Must show:
+
+- Landing page at `https://avansa.ai`
+- Privacy policy at `https://avansa.ai/privacy` (reviewer wants to see
+  the Limited Use Disclosure section)
+- Terms at `https://avansa.ai/terms`
+- Sign-in to dashboard at `https://app.avansa.ai`
+- Settings → Integrations → Click **Connect Google Calendar**
+- Google consent screen rendering with Avansa branding
+- Approve consent, redirect back to settings
+- Create a booking via chat widget — verify it appears on Google Calendar
+- Settings → Integrations → **Disconnect Google Calendar** (showing the
+  revocation path is required by Limited Use policy)
+- Verify in `myaccount.google.com/permissions` that Avansa no longer
+  has access
+
+### 6. Submit `avansa-ai-prod` for OAuth verification
+
+Once 4 and 5 are done:
+
+- Google Auth Platform → **Verification Center** → walk through the
+  submission form.
+- Scope justification for `calendar.events` (1–2 sentences): describe
+  why Avansa needs read/write on the owner's calendar (read availability
+  to offer slots, write events when bookings are confirmed, patch on
+  reschedule, delete on cancel — all on calendars the owner has
+  explicitly granted access to).
+- Data usage justification: point reviewers at Section 2.3 + the
+  Limited Use Disclosure callout in `web/landing/privacy.html`.
+- Submit. Expect 2–6 weeks of back-and-forth. **Start this clock now**
+  — the rest of prod setup can run in parallel.
+
+### 7. Add pilot customer Google accounts as Test Users
+
+While verification is pending, every pilot customer must be on the
+Test Users list to consent through the OAuth screen. Limit is 100.
+
+Actions:
+- `avansa-ai-prod` → Audience → Test users → Add each pilot's Google
+  account email.
+- Tell pilots in their onboarding email: "You'll see a yellow 'Google
+  hasn't verified this app' banner during the consent screen — click
+  Advanced → Go to Avansa (unsafe). This is normal during our
+  verification window and will disappear within a few weeks once
+  Google completes review."
+
+### 8. After verification approves → Publish to Production
+
+- Google Auth Platform → Audience → Publishing status → **Publish app**.
+- Yellow "unverified" banner disappears for everyone. Test user list
+  becomes irrelevant (can leave or clean up).
+- Email signup pilots that they don't need to click "Advanced" anymore.
+
+## Open questions / minor follow-ups (not blocking)
+
+- The 7-item "Next in onboarding" checklist on `admin.google.com` —
+  2SV done, support emails done. Remaining items (Workspace logo,
+  email footer branding, mobile device management, "Separate business
+  and personal emails" import) are optional polish; not blocking
+  customer-facing work.
+- `tasks/todo.md` still has a stale "Docs sync" task list from a prior
+  session. Not blocking — we just paused that to chase prod setup.
+- Vercel build optimization status: skip toggle is on but doesn't
+  reliably fire for landing-only pushes. Accepted as-is; do not spend
+  more time on it.
+
+## How to verify everything's healthy in one pass
+
+```bash
+# DNS
+dig MX avansa.ai +short                       # 1 smtp.google.com.
+dig TXT avansa.ai +short                      # SPF + 2× google-site-verification
+dig TXT _dmarc.avansa.ai +short               # DMARC string
+dig TXT google._domainkey.avansa.ai +short    # long DKIM v=DKIM1; k=rsa; p=…
+
+# Landing site
+curl -sI https://avansa.ai/         | head -3   # 200
+curl -sI https://avansa.ai/privacy  | head -3   # 200
+curl -sI https://avansa.ai/terms    | head -3   # 200
+
+# API health
+curl -sI https://api.avansa.ai/health 2>/dev/null | head -3   # 200
+
+# Chat endpoint (will currently 500 due to OpenAI quota — see #1 above)
+# After OpenAI credit lands, retry via the widget on app.avansa.ai
+# and watch Railway logs for {"event": "agent.chat_turn_complete"}.
+
+# Booking page renders in business tz now
+# Visit https://app.avansa.ai/bookings/<id> and confirm "When" shows
+# Pacific time (not 7-8h shifted to UTC).
+```
