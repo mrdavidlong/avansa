@@ -1,7 +1,14 @@
 (function () {
   var s = document.currentScript;
   var businessId = s.getAttribute("data-business-id");
-  var widgetUrl = s.getAttribute("data-widget-url") || "https://app.avansa.ai";
+  // Auto-pick the widget host based on the page we're embedded on so the
+  // same markup works for `python -m http.server` and prod. Mirrors the
+  // isLocal pattern used for assistant IDs / phone numbers elsewhere.
+  // An explicit data-widget-url always wins.
+  var isLocal = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+  var widgetUrl =
+    s.getAttribute("data-widget-url") ||
+    (isLocal ? "http://localhost:3000" : "https://app.avansa.ai");
 
   var iframe = document.createElement("iframe");
   iframe.src = widgetUrl + "/widget?businessId=" + encodeURIComponent(businessId);
