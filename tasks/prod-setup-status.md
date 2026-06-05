@@ -46,9 +46,11 @@ before doing anything else if you're resuming.
   full Limited Use Disclosure required by Google API Services User Data
   Policy. Footer updated to "Bellevue, WA". 120×120 logo PNG generated
   from `web/landing/avansa-icon.svg` for the OAuth consent screen
-  upload (saved as `web/landing/avansa-icon-120.png` in the repo;
-  Quick Look render via `qlmanage -t -s 120 -o /tmp <svg>` if you need
-  to regenerate).
+  upload (saved as `web/landing/avansa-icon-120.png` in the repo).
+  Regenerate at any size via `python3 web/landing/render_icon.py 120`
+  — NOT via `qlmanage`, which mis-renders SVGs (puts the tile at the
+  SVG's content size into the top-left of the canvas and leaves the
+  rest white). See L13 in `tasks/lessons.md`.
 - **Bookings timezone fix** (`3a83b64 bookings: render times in business timezone on dashboard`):
   added `Booking.business` relationship + `business_timezone` property
   to `api/app/models/__init__.py`; surfaced on `BookingRead` schema;
@@ -195,10 +197,14 @@ Actions:
 - `console.cloud.google.com` → project picker top bar must show
   **Avansa** (not Avansa Dev or My First Project).
 - APIs & Services → OAuth consent screen → **Branding** → upload
-  `web/landing/avansa-icon-120.png` (regenerate from
-  `web/landing/avansa-icon.svg` via
-  `qlmanage -t -s 120 -o /tmp web/landing/avansa-icon.svg` if needed —
-  the PNG sibling already lives in the repo from `cbd7cc0`).
+  `web/landing/avansa-icon-120.png`. Regenerate at any size via
+  `python3 web/landing/render_icon.py 120` if needed.
+
+  **Do NOT use `qlmanage`** for this — it mis-renders SVGs (writes
+  the tile at the SVG's content size into the top-left of the canvas
+  and leaves the rest white). The first attempt at this used qlmanage
+  and shipped a tiny "A" in an empty white square that David caught
+  on the live consent screen. See `tasks/lessons.md` L13.
 
 ### 5. Record the OAuth verification demo video
 

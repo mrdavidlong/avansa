@@ -583,3 +583,70 @@ becomes relevant once the audience is unbounded, i.e. after Publish.
    source-of-truth doc gets edited, AND a lesson gets written. Three
    actions, one turn. Otherwise the next session re-reads the wrong
    runbook and makes the same mistake.
+
+---
+
+## L13 — `qlmanage` is not an SVG rasterizer; verify pixels before shipping a generated logo
+
+**Trigger:** generating any image asset (favicon, OAuth consent screen
+logo, README badge, share-card thumbnail) from an SVG source on macOS,
+and being tempted to use `qlmanage -t -s <size> -o <dir> <svg>` because
+it's the built-in thumbnailer and doesn't require installing anything.
+
+**Mistake to avoid:** treating `qlmanage` as an SVG-to-PNG converter.
+It's not — it's macOS's *Quick Look thumbnail generator*. For raster
+sources (.jpg, .png, .heic, .mov) it produces correct downscaled
+thumbnails, but for SVG it has a longstanding bug: it reads the SVG's
+declared `width`/`height` attributes as **literal output-pixel
+dimensions** and pastes the result into the top-left of a `-s` sized
+canvas, leaving the rest filled with the rasterizer's default (white,
+opaque). The `viewBox` and CSS-style scaling are ignored.
+
+So `<svg width="64" height="64" viewBox="0 0 64 64">` rendered with
+`qlmanage -t -s 120` produces a 120×120 PNG with a 64×64 SVG tile in
+the top-left and 56px of opaque-white fill on the right and bottom.
+
+**Specific instance:** `web/landing/avansa-icon-120.png` was generated
+this way and uploaded to the `avansa-ai-prod` OAuth consent screen.
+End-to-end "smoke" looked fine (PNG is 120×120, file exists, upload
+accepted). Then David hit a live OAuth flow during the verification
+push and screenshotted the Google consent screen showing a tiny "A" in
+the upper-left of an empty white square. The runbook also told future
+sessions to "regenerate via qlmanage" — perpetuating the bug.
+
+Fix: a 55-line Python script (`web/landing/render_icon.py`) that draws
+the same shapes with PIL's `rounded_rectangle` + two `polygon` calls,
+scaling by `size/64`. Coordinates lifted verbatim from the SVG paths.
+Re-generated at 120×120 + pixel-sampled all four corners + the A-stem
++ the crossbar cutout before re-uploading.
+
+**Rule:**
+
+1. **Don't use `qlmanage` to rasterize SVGs.** Period. Use one of:
+   - A real SVG rasterizer: `rsvg-convert` (`brew install librsvg`),
+     Inkscape (`inkscape -w <px> -h <px> input.svg -o output.png`),
+     or ImageMagick with the rsvg delegate.
+   - A repo-checked-in renderer (as this fix did) — better when the
+     icon is simple, no system deps, and the script doubles as
+     documentation of the icon's geometry. `web/landing/render_icon.py`
+     is the template; copy the pattern for similar one-off icons.
+2. **Pixel-sample any generated image asset before shipping.** Sample
+   at least: the four corners, the center, and one point of each
+   distinct expected color. A 10-line PIL script catches "tile in the
+   top-left of an empty canvas" / "transparent where opaque expected"
+   / "color drift after compositing" in under a second; eyeballing the
+   PNG thumbnail in Finder does not. The cost is one Bash call; the
+   savings is not learning about the bug from the customer-facing surface.
+3. **When a generated asset goes wrong, fix the regen instructions in
+   the same commit as the asset.** The runbook had told future-Claude
+   to use the broken qlmanage command — if we'd shipped the new PNG
+   without updating the regen line, the next person regenerating
+   (different size, design tweak, anything) would re-ship the bug.
+   Generated artifacts and the recipe that produced them are one unit.
+4. **For any image asset that's customer-facing or appears in a
+   third-party flow you don't control (OAuth consent, app store
+   listing, social-share preview), check the rendered output IN that
+   destination surface, not just locally.** macOS Preview happily
+   displayed the broken PNG as "a 120×120 image with an A and white
+   background" — visually plausible, semantically wrong. The
+   consent-screen surface was the first place the bug was obvious.
