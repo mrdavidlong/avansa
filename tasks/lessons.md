@@ -650,3 +650,93 @@ Re-generated at 120×120 + pixel-sampled all four corners + the A-stem
    displayed the broken PNG as "a 120×120 image with an A and white
    background" — visually plausible, semantically wrong. The
    consent-screen surface was the first place the bug was obvious.
+
+---
+
+## L14 — "Disconnect" on a third-party integration must revoke at the third party, not just delete the local row
+
+**Trigger:** building or reviewing a UI control labeled
+*"Disconnect"*, *"Revoke"*, *"Unlink"*, *"Sign out of <provider>"*
+for any third-party integration the user explicitly granted (OAuth,
+API key paste, webhook subscription). Anywhere the customer's mental
+model is *"this app no longer has access to my X account."*
+
+**Mistake to avoid:** treating Disconnect as a database operation
+("delete the Integration row, stop the local sync job, done") rather
+than a contract with the third party ("the customer revoked us; tell
+the third party so the customer's view of who has access stays
+accurate"). The visible-from-the-customer signal of correctness is
+that the third party's "Apps with access" page no longer lists you —
+not that your dashboard says "not connected."
+
+**Specific instance:** `disconnect_google()` in
+`api/app/api/v1/integrations.py` deleted the `Integration` row, stopped
+the GCal push subscription, and re-labeled the integration's bookings
+back to native — but never POSTed to `https://oauth2.googleapis.com/revoke`.
+Avansa stayed listed under `myaccount.google.com/permissions` with
+`calendar.events` scope intact. David caught this during the OAuth
+verification push when the demo-video shot list asked for a revocation
+demonstration; if it had gone undiscovered the demo would have shown
+"Disconnect → check Google permissions → Avansa still listed,"
+which Google's reviewers would have rejected outright under Limited
+Use Disclosure rules.
+
+The deeper structural fact: **OAuth integrations have asymmetric
+implementation cost**. The connect side is one OAuth flow that ends
+with a successful callback — easy to test end-to-end, easy to forget
+nothing. The disconnect side is two halves (your DB + the third
+party's grant store) and one of them lives behind a UI the customer
+checks under exactly the conditions where they no longer trust you.
+The disconnect side has to be designed deliberately to match the
+connect side's surface area.
+
+**Rule:**
+
+1. **For every integration with a "connect" action, the matching
+   "disconnect" must include a real revoke call to the provider, not
+   just local state cleanup.**
+   - OAuth 2.0: POST the refresh_token (preferred — cascades to access
+     tokens) to the provider's RFC 7009 revocation endpoint (Google:
+     `oauth2.googleapis.com/revoke`; Microsoft: forced via Graph
+     `oauth2/v2.0/logout` + admin policies; etc.).
+   - API key paste: there is usually no programmatic revoke path; tell
+     the customer in the disconnect confirmation copy: *"You should
+     also rotate this key in <provider> to fully revoke our access."*
+     Don't pretend deleting it locally is sufficient — it isn't.
+   - Webhook subscriptions: separately stop the subscription on the
+     provider (`channels.stop` on Google, equivalent on Stripe etc.)
+     so they stop sending us events for a connection we no longer
+     have credentials for.
+
+2. **Best-effort, not blocking.** The revoke call may fail (network,
+   already-invalid token, provider downtime). Local disconnect must
+   still complete — the customer's intent is satisfied locally
+   regardless, and forcing them to retry because of a transient third-
+   party blip is worse UX than a stale row in their permissions page
+   that they can clean up by hand. Pattern:
+   ```python
+   try:
+       await _revoke_at_provider(integration)
+   except ProviderError as e:
+       log.warning("...network_error...")  # log loud, don't raise
+   # always continue to local cleanup
+   ```
+   Treat *already-revoked* responses (e.g. 400 invalid_token) as
+   success — same end-state we wanted.
+
+3. **Test the wire-level behavior, not just the row delete.** It's
+   trivial to write a passing test that asserts "row removed after
+   DELETE" and miss that the integration code never called the
+   provider. The regression-proof test mocks the HTTP client and
+   asserts both *that* a POST went out and *which* URL it went to and
+   *what* token it carried (see `test_api_integrations.py::test_disconnect_revokes_oauth_grant_at_google`).
+
+4. **For any Limited-Use-Disclosure / privacy-regulated integration,
+   verify the disconnect flow end-to-end in the third party's UI
+   before declaring the connect feature complete.** Loop:
+   *connect → check provider lists us → disconnect → check provider no
+   longer lists us*. Half of that loop is invisible in our own
+   product. Skipping it costs verification rejection (Google), app
+   store removal (Apple/Google), regulator findings (GDPR/CCPA).
+   Build it into the integration's manual QA checklist on day one,
+   not after a verification reviewer flags it.
