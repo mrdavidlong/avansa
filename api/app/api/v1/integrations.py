@@ -49,6 +49,11 @@ router = APIRouter()
 SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
 _GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/v2/auth"
 _GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+# RFC 7009 token revocation endpoint. Per Google's docs, POSTing the
+# refresh_token here also invalidates every access_token derived from it,
+# which is exactly the "disconnect = full revocation" guarantee that
+# Google API Services Limited Use Policy requires for our OAuth verification.
+_GOOGLE_REVOKE_URI = "https://oauth2.googleapis.com/revoke"
 
 
 def _frontend_settings_url() -> str:
@@ -201,6 +206,16 @@ async def disconnect_google(
     )
     if integration is None:
         raise HTTPException(status_code=404, detail="Google Calendar is not connected.")
+
+    # Revoke the OAuth grant at Google so Avansa stops appearing in the user's
+    # myaccount.google.com/permissions list. This is required by Google API
+    # Services User Data Policy (Limited Use Disclosure) — the customer's
+    # "Disconnect" click in the dashboard MUST translate to a real revocation
+    # at Google, not just a local row delete. Best-effort: if Google is
+    # unreachable or the token is already invalid we still finish the local
+    # disconnect (the customer gave the instruction, so the integration must
+    # go even if we can't notify the upstream).
+    await _revoke_google_oauth(integration)
 
     # Stop the push-notification subscription so Google stops sending webhooks.
     if integration.push_config_json:
@@ -401,6 +416,53 @@ async def google_calendar_webhook(
 
     await db.flush()
     return {"ok": True}
+
+
+# ── OAuth revocation ─────────────────────────────────────────────
+
+
+async def _revoke_google_oauth(integration: Integration) -> None:
+    """Revoke the OAuth grant at Google for an integration.
+
+    POSTs to Google's RFC-7009 revocation endpoint with the refresh_token
+    (preferred — revoking it cascades to every derived access_token), or
+    the access_token if no refresh_token is on file. Required by Google API
+    Services User Data Policy so that the customer's "Disconnect" click
+    removes Avansa from their myaccount.google.com/permissions list.
+
+    Best-effort: any failure (network, already-revoked token, malformed
+    response) is logged and swallowed. The local disconnect path that calls
+    this must still proceed — the customer's intent ("stop access") is
+    satisfied locally regardless, and forcing them to retry because of a
+    transient Google issue would be a worse experience than a stale row in
+    their permissions page.
+    """
+    token = integration.refresh_token or integration.access_token
+    if not token:
+        log.info("gcal.oauth_revoke.skipped reason=no_token_on_record")
+        return
+
+    token_kind = "refresh" if integration.refresh_token else "access"
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.post(_GOOGLE_REVOKE_URI, data={"token": token})
+    except httpx.HTTPError as exc:
+        # Network-level failure (DNS, timeout, TLS). Don't block disconnect.
+        log.warning("gcal.oauth_revoke.network_error token_kind=%s err=%s", token_kind, exc)
+        return
+
+    # 200 = revoked. 400 with "invalid_token" = already revoked or expired —
+    # the desired end-state is the same either way, so treat as success.
+    if resp.status_code == 200:
+        log.info("gcal.oauth_revoke.ok token_kind=%s", token_kind)
+        return
+    if resp.status_code == 400 and "invalid_token" in resp.text:
+        log.info("gcal.oauth_revoke.already_invalid token_kind=%s", token_kind)
+        return
+    log.warning(
+        "gcal.oauth_revoke.unexpected_status token_kind=%s status=%s body=%s",
+        token_kind, resp.status_code, resp.text[:200],
+    )
 
 
 # ── Push-subscription helpers ────────────────────────────────────
