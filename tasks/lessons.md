@@ -740,3 +740,83 @@ connect side's surface area.
    store removal (Apple/Google), regulator findings (GDPR/CCPA).
    Build it into the integration's manual QA checklist on day one,
    not after a verification reviewer flags it.
+
+---
+
+## L15 — A Google Workspace account ≠ access to every Google service; check admin gating before recommending "use the branded account"
+
+**Trigger:** recommending the user perform a task from their
+`@<custom-domain>` Workspace account instead of their personal
+`@gmail.com` account "for brand consistency" — uploading to YouTube,
+publishing a blog, posting to Google Business Profile, using Google
+Voice, etc.
+
+**Mistake to avoid:** assuming a fresh Workspace account has the same
+service surface area as a consumer Google account. It doesn't.
+Workspace splits services into **Core** (Gmail, Calendar, Drive,
+Meet — on by default) and **Additional** (YouTube, Maps, Photos,
+Voice, Search Console, Pay, etc. — **off by default**). Even after
+the admin enables an Additional Service, individual users typically
+need to sign out + back in, and Google's docs say propagation can
+take up to 24h. So a recommendation that looks like "30 seconds to
+upload from the branded account" can turn into "spend an hour on
+admin.google.com → wait until tomorrow → retry."
+
+For a small team where the user IS the Workspace admin, this is
+just a self-service speed bump. But if the user is mid-deadline (e.g.
+trying to start an OAuth verification clock), bouncing them into an
+admin-console detour is a worse failure mode than just suggesting the
+personal account from the start.
+
+**Specific instance:** I told David to upload the OAuth verification
+demo video from `david@avansa.ai` (Workspace) "for brand consistency."
+First click hit `youtube.com/oops` with *"This account is not yet
+eligible to use YouTube. Read https://support.google.com/a/answer/9000768
+for more information."* — that doc is exactly the "enable Additional
+Services in admin console" page. The 24h-propagation tax was about to
+land in the middle of the verification push.
+
+The brand-consistency argument also turned out to be vapor in context:
+the video is **Unlisted**, so the only audience is the Google
+verification reviewer, who watches the OAuth flow and doesn't look at
+the hosting channel's name. The benefit I was optimizing for didn't
+exist for this surface. The cost of the recommendation (Workspace
+admin friction) did.
+
+**Rule:**
+
+1. **Before recommending "use your branded/business account" for any
+   Google service that isn't Gmail or Calendar, check whether it's a
+   Core or Additional Service in Workspace.** The list of Additional
+   Services with default-off gating is in Google's
+   [Workspace admin docs](https://support.google.com/a/answer/181865).
+   If the answer is "Additional," lead with the personal-account
+   recommendation and treat the branded-account path as an
+   "if-you-have-time" follow-up.
+
+2. **Match the recommendation to the audience of the artifact, not
+   to a brand-consistency reflex.**
+   - Public-facing surface (landing page, podcast feed, marketing
+     YouTube channel) → branded account, accept the setup cost.
+   - Private/reviewer-facing surface (Unlisted demo videos, internal
+     status dashboards, support-ticket attachments) → personal
+     account is fine and ships faster.
+   - Long-lived business asset that needs survivor-friendly
+     ownership (the official Avansa YouTube channel for product
+     videos, eventually) → branded account, plan the migration.
+   The earlier defaults of "always pick the branded one" treats every
+   asset like the public one. Calibrate per surface.
+
+3. **When a "use the branded account" recommendation fails for
+   admin-gating reasons, suggest the personal-account fallback in
+   the same turn, not the admin-console deep dive.** The user can
+   always migrate later. Don't force them through a 24h propagation
+   wait inside a different time-sensitive task.
+
+4. **The "Additional Services" gotcha pattern is the same shape as
+   L1 (don't invent UI affordances) and L12 (don't invent workflow
+   ordering): assumptions about SaaS that I didn't verify. L1 is
+   *"does this button exist?"*, L12 is *"does this step go in this
+   order?"*, L15 is *"is this service even reachable from this
+   account?"* — all three are 30-second checks (WebFetch or the
+   user's screenshot) and all three are debt-cards when skipped.
