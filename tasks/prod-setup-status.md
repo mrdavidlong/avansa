@@ -242,9 +242,9 @@ Once 4 and 5 are done:
   right is greyed out** with the message *"You need to verify and publish
   your branding before you can request for verification."* — so Google
   gates the data-access review behind branding verification first.
-- **Branding verification (sub-step, ~days)**: click **View branding**.
-  Confirm every field is populated (and matches a URL that returns 200,
-  per the cleanUrls fix in commit `936d4ba`):
+- **Branding verification (sub-step, ~instant + 7-day publish window)**:
+  click **View branding**. Confirm every field is populated (and URL
+  fields hit 200, per the cleanUrls fix in commit `936d4ba`):
   - App name: Avansa
   - User support email: `support@avansa.ai` (the Google Group, not an
     alias — Google rejects email aliases here)
@@ -254,8 +254,16 @@ Once 4 and 5 are done:
   - Terms of service: `https://avansa.ai/terms` (200)
   - Authorized domains: `avansa.ai`
   - Developer contact: `david@avansa.ai`
-  Save, then look for the branding submit/publish action on that page.
-  Branding verification is faster than data-access (typically days).
+
+  Google auto-verifies the branding on Publish app (the runbook earlier
+  said "typically days" — that was wrong; the check is automated and
+  runs in seconds, the Branding page just immediately shows "Your
+  branding has been verified"). What's NOT automatic is the second
+  click: **the top-right Verification status panel shows a `Publish
+  branding` button with a 7-day expiration warning.** Click it. Without
+  that click the verified result decays and the whole branding sub-step
+  has to run again. Publishing branding also un-greys "Prepare for
+  verification" on the Verification Center page.
 - **Data access verification (main step, 2-6 weeks)**: once branding is
   approved, the "Prepare for verification" link on Verification Center
   un-greys. Click through to the submission form:
