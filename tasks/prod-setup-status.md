@@ -236,8 +236,29 @@ and was corrected in 2026-06-04. See `tasks/lessons.md` L12.
 Once 4 and 5 are done:
 
 - **Google Auth Platform → Audience → Publishing status → Publish app.**
-  Confirm the dialog. App moves from Testing → In production.
-- **Verification Center** now shows a submission form. Walk through:
+  Confirm the dialog. App moves from Testing → In production. Verification
+  Center now shows two status panels: Branding status (left) and Data
+  access status (right). **The "Prepare for verification" link on the
+  right is greyed out** with the message *"You need to verify and publish
+  your branding before you can request for verification."* — so Google
+  gates the data-access review behind branding verification first.
+- **Branding verification (sub-step, ~days)**: click **View branding**.
+  Confirm every field is populated (and matches a URL that returns 200,
+  per the cleanUrls fix in commit `936d4ba`):
+  - App name: Avansa
+  - User support email: `support@avansa.ai` (the Google Group, not an
+    alias — Google rejects email aliases here)
+  - App logo: `web/landing/avansa-icon-120.png`
+  - Application home page: `https://avansa.ai`
+  - Privacy policy: `https://avansa.ai/privacy` (200)
+  - Terms of service: `https://avansa.ai/terms` (200)
+  - Authorized domains: `avansa.ai`
+  - Developer contact: `david@avansa.ai`
+  Save, then look for the branding submit/publish action on that page.
+  Branding verification is faster than data-access (typically days).
+- **Data access verification (main step, 2-6 weeks)**: once branding is
+  approved, the "Prepare for verification" link on Verification Center
+  un-greys. Click through to the submission form:
   - Scope justification for `calendar.events` (1–2 sentences): describe
     why Avansa needs read/write on the owner's calendar (read availability
     to offer slots, write events when bookings are confirmed, patch on
