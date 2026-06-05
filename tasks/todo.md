@@ -1,8 +1,18 @@
 # Docs sync — bring docs current with prod deploy + today's fixes
 
+> ✅ **COMPLETE — verified 2026-06-05.** All Tier 1 + Tier 2 items below
+> are done and committed; checkboxes are ticked to match the Review
+> section at the bottom (they had been left unchecked, which made this
+> queue look pending). Spot-checked the four highest-value claims against
+> the live docs: only the one intentional `middleware.ts` mention remains
+> in `docs/PRODUCTION_SETUP.md`, no `(TBD)` on prod domains in `README.md`,
+> `ARCHITECTURE.md` uses `/api/v1/vapi/webhook`, and the
+> `provision_phones.py` bulk subsection exists in `docs/vapi-setup.md`.
+> Tier 3 is intentionally deferred. Nothing actionable here.
+
 ## Tier 1 — actively misleading (would steer a new contributor wrong)
 
-- [ ] **`docs/vapi-setup.md` § "Webhook secret (production)"** — completely rewrite.
+- [x] **`docs/vapi-setup.md` § "Webhook secret (production)"** — completely rewrite.
       Current text says "open the assistant → Server → set a Webhook Secret"
       (per-assistant approach we explicitly moved away from). Real prod:
       org-level Custom Credential under Settings → Integrations →
@@ -12,34 +22,34 @@
       HMAC) and the dev short-circuit on `ENV=dev`. Cross-link from
       `PRODUCTION_SETUP.md`.
 
-- [ ] **`docs/PRODUCTION_SETUP.md` Step 5** — references
+- [x] **`docs/PRODUCTION_SETUP.md` Step 5** — references
       `web/app/middleware.ts` (file deleted today). Replace with the current
       layout/per-page `requireAuth()` pattern (`lib/require-auth.ts`).
 
-- [ ] **`web/app/README.md`** — same `middleware.ts` reference; update Auth
+- [x] **`web/app/README.md`** — same `middleware.ts` reference; update Auth
       section to describe `requireAuth()` + `redirectIfAuthed()` helpers and
       the cookie-clearing logic that just shipped (L8 context).
 
-- [ ] **`docs/ARCHITECTURE.md` § "Endpoints" table (line ~290)** — lists
+- [x] **`docs/ARCHITECTURE.md` § "Endpoints" table (line ~290)** — lists
       `/voice/webhook` + `/voice/tool-call` (never existed). Real endpoint is
       `POST /api/v1/vapi/webhook`, single handler for both lifecycle events
       and tool calls. One-line fix.
 
 ## Tier 2 — drift that hurts the next contributor a little
 
-- [ ] **`README.md`** — Deployment table line 200-205. Drop "(TBD)" from
+- [x] **`README.md`** — Deployment table line 200-205. Drop "(TBD)" from
       `app.avansa.ai` and `api.avansa.ai`; both are live with valid certs.
       Update Status block (line 209-212) to "May 2026 → prod-deployed,
       pilot-ready" instead of "skeletons in place."
 
-- [ ] **`docs/vapi-setup.md` § "Connecting a business to Vapi"** — currently
+- [x] **`docs/vapi-setup.md` § "Connecting a business to Vapi"** — currently
       only documents the dashboard "Get Your AI Phone Number" flow.
       Add a "Bulk-provision via script" subsection pointing at
       `api/scripts/provision_phones.py` with the prod invocation pattern
       and the idempotency check (skips only when both `vapi_phone_number`
       AND `vapi_phone_number_id` are set — per L5).
 
-- [ ] **`docs/PRODUCTION_SETUP.md` Step 2c VAPI block** — `VAPI_WEBHOOK_SECRET`
+- [x] **`docs/PRODUCTION_SETUP.md` Step 2c VAPI block** — `VAPI_WEBHOOK_SECRET`
       currently buried in one-line table entry. Expand: how to generate
       (`python -c "import secrets; print(secrets.token_urlsafe(48))"`),
       that it must match what's bound in the org-level Custom Credential,

@@ -367,6 +367,11 @@ Bake this into the onboarding email template:
 > Your data is handled per our Limited Use Disclosure at
 > https://avansa.ai/privacy."*
 
+**DONE 2026-06-05** — full template drafted at
+`docs/pilot-onboarding-email.md` with this callout baked in, plus the
+booking-off / owner-approval framing and post-approval follow-up notes.
+Delete the ⚠️ callout from that file once verification approves.
+
 ### 8. After verification approves → "Unverified" warning disappears
 
 Submitted to Google on **2026-06-04**. Expected first reviewer email
@@ -412,8 +417,9 @@ curl -sI https://avansa.ai/         | head -3   # 200
 curl -sI https://avansa.ai/privacy  | head -3   # 200
 curl -sI https://avansa.ai/terms    | head -3   # 200
 
-# API health
-curl -sI https://api.avansa.ai/health 2>/dev/null | head -3   # 200
+# API health — route is GET-only /healthz (NOT /health, and NOT HEAD).
+# `curl -I` sends HEAD → 405; `/health` → 404. Use a GET on /healthz:
+curl -s https://api.avansa.ai/healthz 2>/dev/null   # {"status":"ok","db":"ok","env":"prod","version":"0.1.0"}
 
 # Chat endpoint (will currently 500 due to OpenAI quota — see #1 above)
 # After OpenAI credit lands, retry via the widget on app.avansa.ai
