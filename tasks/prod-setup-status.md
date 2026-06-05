@@ -136,10 +136,61 @@ before doing anything else if you're resuming.
   (skip toggle on, Ignored Build Step automatic, "Include files outside
   root" disabled on `avansa-dashboard`).
 
-## ⏳ Outstanding to ship prod
+## 🟢 2026-06-04 update — verification submitted
+
+Items 1, 2, 3, 4, 5, and 6 from the original outstanding list are now
+done. Net state at submit:
+
+- ✅ **OpenAI credit added** (`#1`) — prod chat smoke test returns a
+  real reply in ~2s, auto-recharge on the Personal org wallet.
+- ✅ **DKIM Start Authentication clicked** (`#2`) — Workspace flipped
+  through "Authenticating email with DKIM key".
+- ✅ **Prod chat verified** (`#3`).
+- ✅ **120×120 logo uploaded** (`#4`) — first attempt shipped a broken
+  qlmanage render (tiny "A" in white box on the live consent screen);
+  fixed in `91e81cf` via `web/landing/render_icon.py` (PIL-based, no
+  external SVG rasterizer). See L13.
+- ✅ **Demo video recorded + uploaded** (`#5`) — Unlisted on YouTube
+  at `https://youtu.be/2JTLnbcMlK8` from `dhslong@gmail.com`'s default
+  channel (Workspace gates YouTube as an Additional Service — see L15).
+- ✅ **Disconnect bug fixed in flight** (committed during the
+  verification push). The original `disconnect_google` endpoint deleted
+  the local row but never called Google's revoke endpoint; Avansa
+  stayed listed on `myaccount.google.com/permissions`. Demo video would
+  have failed Limited Use review. Fixed in `db619ae` — see L14.
+- ✅ **`avansa-ai-prod` published to Production** + **branding
+  verified and published** + **data-access verification submitted**
+  (`#6`) — Verification Center now shows *"Branding status: Your
+  branding has been verified and is being shown to users"* and
+  *"Data access status: Your app's data access is under review."*
+
+**Timeline expectations from the submission acknowledgment screen:**
+- First email from Trust & Safety team: **3-5 days** (so by
+  ~2026-06-09).
+- Full review: **4-6 weeks** (so approval by mid-July 2026 if no
+  back-and-forth, longer if reviewers ask follow-ups).
+- Watch `david@avansa.ai` for reviewer email. Reply quickly when it
+  comes — turnaround on responses directly affects review time. Common
+  asks: clarify scope justification, show timestamp X in the video,
+  point at section Y of the privacy policy.
+
+What changes for customers while review is pending: nothing visible —
+*"Your last approved consent screen is still in use"* on the verification
+page. New consents will show the *"Google hasn't verified this app"*
+warning until approval (Advanced → Go to Avansa → continue). Mention
+this in pilot onboarding emails so it isn't a surprise.
+
+## ⏳ Outstanding to ship prod (remaining after 2026-06-04)
 
 In rough priority order. Each item has the "why now" so the next
 session can re-prioritize against fresh context.
+
+### ~~1. Add OpenAI credit~~ — DONE 2026-06-04
+
+### ~~2-6. Verification submission~~ — DONE 2026-06-04
+
+Original step descriptions retained below for archaeology / future
+reference. Skip ahead to step 7 for what's still live.
 
 ### 1. Add OpenAI credit to the Personal org — **CHAT IS DOWN UNTIL THIS HAPPENS**
 
@@ -293,30 +344,46 @@ but cosmetically it's the same scary screen test users saw, now shown
 to everyone. Acceptable for B2B pilot rollout where you're hand-holding
 onboarding anyway. Mention the warning in pilot onboarding emails.
 
-### 7. Add pilot customer Google accounts as Test Users
+### 7. Pilot onboarding email needs the "unverified-warning" callout
 
-While verification is pending, every pilot customer must be on the
-Test Users list to consent through the OAuth screen. Limit is 100.
+Originally this step said *"add pilot Google accounts as Test Users"* —
+that mattered while the app was in Testing publishing state. Now that
+the app is Published + under verification review, the Test Users list
+is essentially moot (Test Users only had bypass behavior in Testing;
+in Published-but-unverified mode, every Google account hitting the
+consent screen sees the same warning regardless of whether they're
+on the Test Users list).
 
-Actions:
-- `avansa-ai-prod` → Audience → Test users → Add each pilot's Google
-  account email.
-- Tell pilots in their onboarding email: "You'll see a yellow 'Google
-  hasn't verified this app' banner during the consent screen — click
-  Advanced → Go to Avansa (unsafe). This is normal during our
-  verification window and will disappear within a few weeks once
-  Google completes review."
+What still matters: **pilots will see the *"Google hasn't verified
+this app"* warning during consent, and need to know it's expected.**
+Bake this into the onboarding email template:
+
+> *"When you connect Google Calendar, you'll see a yellow 'Google
+> hasn't verified this app' screen. Click **Advanced** → **Go to
+> Avansa (unsafe)** to continue. We're currently going through
+> Google's verification review (submitted 2026-06-04, typical
+> turnaround 4-6 weeks); this warning will disappear automatically
+> once review completes — no action from you needed at that point.
+> Your data is handled per our Limited Use Disclosure at
+> https://avansa.ai/privacy."*
 
 ### 8. After verification approves → "Unverified" warning disappears
 
-Note: this step used to say "Publish to Production" — but per step 6's
-corrected ordering, publish happens *before* verification, not after.
-This step is now just "wait for the green check."
+Submitted to Google on **2026-06-04**. Expected first reviewer email
+by ~2026-06-09 (3-5 day initial-response window per the submission
+acknowledgment). Full review by ~mid-July 2026 (4-6 weeks). Status
+visible at
+`console.cloud.google.com/auth/verification?project=avansa-ai-prod`.
 
 - Verification status in Verification Center flips to approved.
-- Yellow "Google hasn't verified this app" banner disappears for all
+- Yellow "Google hasn't verified this app" warning disappears for all
   users (no more Advanced → Go to Avansa (unsafe) click-through).
-- Email signup pilots that they don't need to click "Advanced" anymore.
+- Email pilots that they don't need to click "Advanced" anymore.
+
+**Watch `david@avansa.ai` inbox for reviewer emails.** Turnaround on
+responses directly affects how long the 4-6 weeks takes. Common asks:
+clarify scope justification, point at timestamp X in the video, show
+section Y of the privacy policy. Answer same-day if possible.
 
 ## Open questions / minor follow-ups (not blocking)
 
