@@ -517,3 +517,69 @@ required.
    server logs". Distinguish quota errors from network errors from
    auth errors when logging the upstream LLM call so future-you can
    recognize the same symptom in 30 seconds.
+
+---
+
+## L12 — Google OAuth verification requires Publish *first*; Testing mode has no submission form
+
+**Trigger:** writing a runbook, walkthrough, or pilot-onboarding plan
+that involves Google's OAuth verification flow for an app with sensitive
+or restricted scopes (Calendar, Gmail, Drive, etc.). Anywhere the
+sequence "submit for verification, then publish later" appears.
+
+**Mistake to avoid:** treating "submit for verification" as something
+you do while still in Testing publishing status, with "publish to
+production" as a later step that flips the switch *after* approval.
+Google's flow is the inverse. The Verification Center is empty/disabled
+while the app is in Testing — it literally renders the banner
+*"Verification is not required since your app is configured with a
+Testing publishing status."* The submission form does not exist on that
+screen. Publishing to Production is what activates the verification
+requirement, which is what causes the submission form to appear.
+
+**Specific instance:** `tasks/prod-setup-status.md` originally listed
+the order as #6 "Submit for verification" → #7 "Add pilot test users" →
+#8 "After verification approves, Publish to Production." David opened
+Verification Center to do step #6, hit the *"not required in Testing"*
+banner, sent the screenshot back, and the runbook had to be reordered.
+Reading Google's docs would have caught this in 60 seconds; I drafted
+the sequence from a model of "stricter side first, public side later"
+that doesn't match how Google gates the form.
+
+The deeper structural fact: in Testing mode the gated test-user list IS
+the trust mechanism — Google's reasoning is "the audience is already
+allowlisted by the developer, no need to verify." Verification only
+becomes relevant once the audience is unbounded, i.e. after Publish.
+
+**Rule:**
+
+1. **For Google OAuth + sensitive/restricted scopes, the canonical
+   sequence is: complete branding (logo + privacy + ToS URLs) →
+   record demo video → Publish to Production → Verification Center
+   surfaces submission form → submit → 2-6 week review.** Publish is
+   the *prerequisite* to verification, not the reward for verification
+   approval. Any runbook that has the steps in the other order is wrong.
+
+2. **State the tradeoff publishing imposes**: until verification
+   approves, every Google account hitting the consent screen sees the
+   "Google hasn't verified this app" warning — not just gated test
+   users. Users CAN still proceed (sensitive scopes don't block, only
+   restricted scopes do), but the warning is on every consent. Pilot
+   onboarding emails need to mention this so customers aren't surprised.
+   Don't bury this tradeoff at the bottom of a step — it's the cost of
+   starting the clock at all.
+
+3. **Before drafting third-party SaaS workflows that depend on
+   ordering, sanity-check by reading the relevant console screen's
+   docs link or the SaaS's official walkthrough.** I have L1 already
+   for "don't invent UI affordances"; this is the temporal-ordering
+   cousin: don't invent step ordering either. Cost is a 30-second
+   WebFetch; benefit is not making the user the integration tester for
+   my runbook.
+
+4. **When the user surfaces a screenshot proving the runbook is wrong,
+   fix the runbook in the same turn as answering the question.** The
+   immediate question gets answered with the corrected steps, AND the
+   source-of-truth doc gets edited, AND a lesson gets written. Three
+   actions, one turn. Otherwise the next session re-reads the wrong
+   runbook and makes the same mistake.

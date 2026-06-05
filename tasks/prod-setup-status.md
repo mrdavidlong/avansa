@@ -219,21 +219,44 @@ Google's verification flow requires a screen-recorded walkthrough
 - Verify in `myaccount.google.com/permissions` that Avansa no longer
   has access
 
-### 6. Submit `avansa-ai-prod` for OAuth verification
+### 6. Publish to Production, *then* submit for OAuth verification
+
+**Important:** the Verification Center is empty/disabled while the app
+is in Testing publishing status. It will literally say *"Verification
+is not required since your app is configured with a Testing publishing
+status."* You cannot start the verification clock while in Testing —
+the submission form does not exist on that screen. The gated test-user
+list IS the trust mechanism in Testing mode; verification only kicks
+in after you publish.
+
+So the actual order is **Publish first → Verification Center wakes up
+→ submit**. The original ordering in this runbook had this backwards
+and was corrected in 2026-06-04. See `tasks/lessons.md` L12.
 
 Once 4 and 5 are done:
 
-- Google Auth Platform → **Verification Center** → walk through the
-  submission form.
-- Scope justification for `calendar.events` (1–2 sentences): describe
-  why Avansa needs read/write on the owner's calendar (read availability
-  to offer slots, write events when bookings are confirmed, patch on
-  reschedule, delete on cancel — all on calendars the owner has
-  explicitly granted access to).
-- Data usage justification: point reviewers at Section 2.3 + the
-  Limited Use Disclosure callout in `web/landing/privacy.html`.
+- **Google Auth Platform → Audience → Publishing status → Publish app.**
+  Confirm the dialog. App moves from Testing → In production.
+- **Verification Center** now shows a submission form. Walk through:
+  - Scope justification for `calendar.events` (1–2 sentences): describe
+    why Avansa needs read/write on the owner's calendar (read availability
+    to offer slots, write events when bookings are confirmed, patch on
+    reschedule, delete on cancel — all on calendars the owner has
+    explicitly granted access to).
+  - Data usage justification: point reviewers at Section 2.3 + the
+    Limited Use Disclosure callout in `web/landing/privacy.html`.
+  - Upload demo video from step 5.
 - Submit. Expect 2–6 weeks of back-and-forth. **Start this clock now**
   — the rest of prod setup can run in parallel.
+
+**Tradeoff you're accepting by publishing now**: until verification
+approves, every Google account hitting the consent screen sees the
+*"Google hasn't verified this app"* warning (not just gated test users).
+Users CAN still proceed via Advanced → Go to Avansa (unsafe) —
+`calendar.events` is "sensitive" not "restricted" so it doesn't block —
+but cosmetically it's the same scary screen test users saw, now shown
+to everyone. Acceptable for B2B pilot rollout where you're hand-holding
+onboarding anyway. Mention the warning in pilot onboarding emails.
 
 ### 7. Add pilot customer Google accounts as Test Users
 
@@ -249,11 +272,15 @@ Actions:
   verification window and will disappear within a few weeks once
   Google completes review."
 
-### 8. After verification approves → Publish to Production
+### 8. After verification approves → "Unverified" warning disappears
 
-- Google Auth Platform → Audience → Publishing status → **Publish app**.
-- Yellow "unverified" banner disappears for everyone. Test user list
-  becomes irrelevant (can leave or clean up).
+Note: this step used to say "Publish to Production" — but per step 6's
+corrected ordering, publish happens *before* verification, not after.
+This step is now just "wait for the green check."
+
+- Verification status in Verification Center flips to approved.
+- Yellow "Google hasn't verified this app" banner disappears for all
+  users (no more Advanced → Go to Avansa (unsafe) click-through).
 - Email signup pilots that they don't need to click "Advanced" anymore.
 
 ## Open questions / minor follow-ups (not blocking)
