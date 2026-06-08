@@ -293,45 +293,19 @@
     .roi-callout strong { color: var(--brand); font-weight: 800; }
     .roi-callout .math { font-size: 21px; font-weight: 700; color: var(--text); margin-bottom: 8px; letter-spacing: -0.01em; }
     .roi-callout .desc { font-size: 14px; color: var(--text-soft); }
-    .pricing-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; max-width: 1000px; margin: 0 auto; }
-    .price-card {
-      background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
-      padding: 32px 28px; transition: all .25s; position: relative;
-    }
-    .price-card.featured {
-      border-color: var(--brand); box-shadow: var(--shadow); transform: scale(1.02);
-    }
-    .price-card.featured::before {
-      content: 'Most popular'; position: absolute; top: -12px; left: 50%; transform: translateX(-50%);
-      background: var(--brand); color: #fff; font-size: 11px; font-weight: 700;
-      padding: 5px 14px; border-radius: 999px; letter-spacing: 0.04em; text-transform: uppercase;
-    }
-    .price-tier { font-size: 13px; font-weight: 700; color: var(--brand); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 8px; }
-    .price-amount { display: flex; align-items: baseline; gap: 4px; margin-bottom: 8px; }
-    .price-amount .dollar { font-size: 24px; font-weight: 700; color: var(--text); }
-    .price-amount .num { font-size: 48px; font-weight: 900; letter-spacing: -0.04em; color: var(--text); }
-    .price-amount .per { font-size: 14px; color: var(--muted); margin-left: 4px; }
-    .price-desc { font-size: 14px; color: var(--text-soft); margin-bottom: 20px; min-height: 42px; }
-    .price-features { list-style: none; padding: 0; margin: 0 0 24px; }
-    .price-features li {
-      font-size: 14px; color: var(--text-soft); padding: 8px 0 8px 26px; position: relative;
-    }
-    .price-features li::before {
-      content: ''; position: absolute; left: 0; top: 12px;
-      width: 16px; height: 16px; border-radius: 50%; background: var(--green-soft);
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2316a34a' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
-      background-repeat: no-repeat; background-position: center;
-    }
-    .price-cta {
-      display: block; width: 100%; text-align: center; padding: 14px;
-      border-radius: 10px; font-weight: 700; font-size: 14px; transition: all .15s;
-      border: 1px solid var(--line); background: #fff; color: var(--text);
-    }
-    .price-cta:hover { border-color: var(--brand); color: var(--brand); }
-    .price-card.featured .price-cta { background: var(--brand); color: #fff; border-color: var(--brand); }
-    .price-card.featured .price-cta:hover { background: var(--brand-dark); border-color: var(--brand-dark); }
+    /* value-anchored pricing (no hard prices) */
+    .pricing-layout { max-width: 1000px; margin: 0 auto; }
+    .pricing-roi { max-width: 100%; margin: 0 auto 32px; text-align: center; }
+    .pricing-roi .math { text-wrap: balance; }
+    .value-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+    .value-card { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 32px 28px; }
+    .value-card h3 { font-size: 19px; font-weight: 700; margin: 0 0 10px; }
+    .value-card p { font-size: 15px; color: var(--text-soft); margin: 0; line-height: 1.6; }
+    .pricing-cta { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 40px; }
+    .pricing-demo-link { font-size: 14px; font-weight: 600; color: var(--brand); text-decoration: underline; }
+    .pricing-demo-link:hover { color: var(--brand-dark); }
     .pricing-note { text-align: center; font-size: 13px; color: var(--muted); margin-top: 36px; max-width: 600px; margin-left: auto; margin-right: auto; }
-    @media (max-width: 880px) { .pricing-grid { grid-template-columns: 1fr; } .price-card.featured { transform: none; } }
+    @media (max-width: 720px) { .value-grid { grid-template-columns: 1fr; } }
 
     /* ── FOUNDER ──────────────────────────────────── */
     .founder-section { background: linear-gradient(180deg, #fff 0%, var(--bg-soft) 100%); }
@@ -659,66 +633,43 @@
       <div class="section-tag">Pricing</div>
       <h2 class="section-title">Simple pricing. Real ROI.</h2>
       <p class="section-sub">
-        Pilot is free for 30 days. After that, pick a tier that fits how you want to run your front office.
+        Pilot is free for 30 days. After that, plans start at $99/mo, and we tailor the plan to your call volume and setup during the pilot.
       </p>
 
-      <div class="roi-callout">
-        <div class="math">One recovered $400 service call pays for Avansa for more than two months.</div>
-        <div class="desc">At Starter pricing, you only need to recover <strong>one call every two months</strong> to break even. Most pilots recover more than that in week one.</div>
-      </div>
-
-      <div class="pricing-grid">
-        <!-- Starter -->
-        <div class="price-card">
-          <div class="price-tier">Starter</div>
-          <div class="price-amount"><span class="dollar">$</span><span class="num">149</span><span class="per">/ mo</span></div>
-          <div class="price-desc">Web chat + missed-call SMS recovery for a single location.</div>
-          <ul class="price-features">
-            <li>24/7 AI web chat</li>
-            <li>Missed-call SMS recovery</li>
-            <li>Google Calendar sync</li>
-            <li>Lead inbox &amp; pipeline</li>
-            <li>Weekly recovered-revenue report</li>
-            <li>Email support</li>
-          </ul>
-          <a href="#waitlist" class="price-cta">Join the waitlist</a>
+      <div class="pricing-layout">
+        <div class="roi-callout pricing-roi">
+          <div class="math">Recover a single missed call a month and Avansa more than pays for itself.</div>
+          <div class="desc">Most pilots recover more than that in week one.</div>
         </div>
 
-        <!-- Standard (featured) -->
-        <div class="price-card featured">
-          <div class="price-tier">Standard</div>
-          <div class="price-amount"><span class="dollar">$</span><span class="num">299</span><span class="per">/ mo</span></div>
-          <div class="price-desc">Everything in Starter, plus a full AI phone receptionist.</div>
-          <ul class="price-features">
-            <li>Everything in Starter</li>
-            <li>AI phone answering (24/7)</li>
-            <li>After-hours &amp; overflow routing</li>
-            <li>Custom voice &amp; greeting</li>
-            <li>Live human takeover</li>
-            <li>Priority support</li>
-          </ul>
-          <a href="#waitlist" class="price-cta">Join the waitlist</a>
+        <div class="value-grid">
+          <!-- Recover missed calls -->
+          <div class="value-card">
+            <h3>Recover missed calls</h3>
+            <p>24/7 AI web chat, missed-call SMS recovery, lead inbox and pipeline, and a weekly recovered-revenue report.</p>
+          </div>
+
+          <!-- Answer the phone -->
+          <div class="value-card">
+            <h3>Answer the phone</h3>
+            <p>A full AI phone receptionist, 24/7. After-hours and overflow routing, custom voice and greeting, live human takeover, and booking straight into Google Calendar.</p>
+          </div>
+
+          <!-- Scale across locations -->
+          <div class="value-card">
+            <h3>Scale across locations</h3>
+            <p>Run multiple locations under one account with per-location routing, calendars, and intake. Custom intake flows per service, vertical integrations (Housecall Pro, ServiceTitan, Boulevard), and dedicated onboarding. Priced per location; we scope it with you during the pilot.</p>
+          </div>
         </div>
 
-        <!-- Pro -->
-        <div class="price-card">
-          <div class="price-tier">Pro</div>
-          <div class="price-amount"><span class="dollar">$</span><span class="num">599</span><span class="per">/ mo</span></div>
-          <div class="price-desc">For multi-location businesses and verticals with deeper integrations.</div>
-          <ul class="price-features">
-            <li>Everything in Standard</li>
-            <li>Custom intake flows per service</li>
-            <li>Multi-location support</li>
-            <li>Vertical integrations (Housecall Pro, ServiceTitan, Boulevard)</li>
-            <li>Custom knowledge base &amp; policies</li>
-            <li>Dedicated onboarding</li>
-          </ul>
-          <a href="#waitlist" class="price-cta">Join the waitlist</a>
+        <div class="pricing-cta">
+          <a href="#waitlist" class="btn btn-primary">Join the waitlist</a>
+          <a href="#demo" class="pricing-demo-link">Or try the live demo</a>
         </div>
       </div>
 
       <p class="pricing-note">
-        Pricing is per location. Vertical integrations (Housecall Pro, ServiceTitan, Boulevard, etc.) roll out as we build them — Google Calendar is the V1 calendar integration. Cancel anytime; no setup fee during the pilot cohort.
+        Pricing is per location and tailored during the pilot. Vertical integrations roll out as we build them; Google Calendar is the V1 calendar integration. Cancel anytime, no setup fee during the pilot cohort.
       </p>
     </div>
   </section>
