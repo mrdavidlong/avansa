@@ -7,7 +7,7 @@
 ## Table of Contents
 
 1. [Agent Runtime — LangGraph ReAct](#agent-runtime)
-2. [Conversation State Management](#conversation-state)
+2. [Conversation State & Agent Memory](#conversation-state)
 3. [DB → System Prompt: How Config Becomes Context](#db-to-system-prompt)
 4. [Tool Injection — ContextVar Pattern](#tool-injection)
 5. [The Five Tools](#five-tools)
@@ -44,19 +44,33 @@ We use the prebuilt `create_react_agent` from `langgraph.prebuilt` — **not** a
 - **`tools_node`**: Executes all tool calls from the latest AIMessage in parallel. Appends a `ToolMessage` per call. Loops back to `agent_node`.
 - The loop repeats until `agent_node` produces an AIMessage with no tool calls.
 
-**Wiring code** — `api/app/agents/graph.py:192`:
+**Wiring code** — `api/app/agents/graph.py:204`:
 ```python
 agent = create_react_agent(
     model=_build_llm(),
-    tools=ALL_TOOLS,
+    tools=get_tools(booking_enabled=booking_on),   # graph.py:206 — per-business toolset
     prompt=system_prompt,
 )
-lc_messages = _db_messages_to_langchain(prior_messages)   # graph.py:199
+lc_messages = _db_messages_to_langchain(prior_messages)   # graph.py:211
 lc_messages.append(HumanMessage(content=user_message))
-result = await agent.ainvoke({"messages": lc_messages})   # graph.py:202
+result = await agent.ainvoke({"messages": lc_messages})   # graph.py:214
 ```
 
-**No LangGraph checkpointer.** State is reconstructed from PostgreSQL on every turn (`graph.py:154-156`). This keeps V1 simple: no Redis or external checkpoint store required.
+**No LangGraph checkpointer.** State is reconstructed from PostgreSQL on every turn (`graph.py:156-159` docstring; reconstruction at `graph.py:211`). This keeps V1 simple: no Redis or external checkpoint store required.
+
+---
+
+**Q: How does the tool-use loop work — how does the agent decide *which* tool to call?**
+
+We never parse text to guess intent. Tool selection is **native function calling** handled inside the LLM, and the loop is driven by LangGraph inspecting structured fields on the model's response:
+
+1. **Bind + advertise.** `create_react_agent` calls `model.bind_tools(tools)` under the hood. Each `@tool`-decorated function's signature and docstring become a JSON-schema tool definition sent to the LLM on every request. The docstrings *are* the selection instructions — e.g. `create_lead`'s docstring says "Call this after collecting the customer's name, phone number, and the service they need" (`tools/lead_tools.py:27`).
+2. **Model emits tool calls.** When the LLM decides a tool is needed, it returns an `AIMessage` whose `.tool_calls` is a populated list of `{name, args, id}` objects (OpenAI `tool_calls` / Anthropic `tool_use` blocks, normalized by LangChain). When it's done, it returns an `AIMessage` with an empty `.tool_calls` and plain text content.
+3. **LangGraph routes on that field.** The prebuilt graph's conditional edge (`tools_condition`) checks `last_message.tool_calls`: non-empty → go to `tools_node`; empty → go to `__end__`. *That boolean is the entire "which path" decision* — no regex, no manual JSON parsing in our code.
+4. **`tools_node` executes + appends.** It runs each requested tool (in parallel if the model emitted several), wraps each return value in a `ToolMessage` tagged with the matching `tool_call_id`, and appends them to the message list. Control loops back to `agent_node`, which calls the LLM again — now with the tool results in context.
+5. **Repeat until settled.** The cycle runs until the model emits a tool-call-free `AIMessage`. We pull the final reply out of `result["messages"][-1]` and unwrap any Anthropic content-block list with `_extract_text` (`graph.py:66`).
+
+So our code's only jobs are: define the tools, bind them, kick off `agent.ainvoke`, and read the last message. The ReAct "reason → act → observe → repeat" loop is owned by LangGraph; tool *choice* is owned by the model.
 
 **LLM selection** — `api/app/agents/graph.py:29`:
 ```python
@@ -80,22 +94,26 @@ The `agents` table supports multiple types per business, but in V1 only the conc
 
 ---
 
-## 2. Conversation State Management {#conversation-state}
+## 2. Conversation State & Agent Memory {#conversation-state}
 
-**Q: Where is state stored within a conversation?**
+**Q: Where is the agent's memory stored?**
 
-All state lives in PostgreSQL — no Redis, no in-memory cache, no LangGraph checkpointer.
+There is **no separate "memory store."** Memory *is* the PostgreSQL conversation
+record. No Redis, no in-memory cache, no vector "memory" index, no LangGraph
+checkpointer. Both the chat agent and the phone agent read and write the same
+tables. Memory lives in five tiers:
 
-| State tier | Column / Table | What's stored | When updated |
-|-----------|---------------|---------------|--------------|
-| Full history | `messages` rows (FK → `conversations`) | Every customer ↔ AI exchange as ordered rows | After each turn (chat) or at end-of-call (voice) |
-| Ephemeral slot state | `conversations.state_json → last_offered_slots` | Up to 6 slot objects: `{label, service_name, provider_id, start_time}` | When `get_availability` tool runs |
-| System prompt snapshot | `conversations.system_prompt` | The rendered prompt string for the current turn | Start of each turn |
-| Lead link | `conversations.lead_id` | UUID FK to `leads` row | When `create_lead` tool runs |
-| Customer link | `conversations.customer_id` | UUID FK to `customers` row | When `create_lead` tool runs |
-| Channel + status | `conversations.channel`, `.status` | `"chat"` / `"phone"`, `"open"` / `"closed"` | On create and on end-of-call |
+| Memory tier | Column / Table | What's stored | When updated | Lifetime |
+|-----------|---------------|---------------|--------------|----------|
+| **Working memory** (turn-by-turn dialogue) | `messages` rows (FK → `conversations`) | Every customer ↔ AI utterance as ordered, append-only rows (`sender_type`, `body`, `created_at`) | After each turn (chat) or all at once at end-of-call (voice) | Lives with the conversation |
+| **Scratch / slot memory** | `conversations.state_json → last_offered_slots` | Up to 6 slot objects: `{label, service_name, provider_id, start_time}` | When `get_availability` tool runs | Overwritten each availability lookup |
+| **Prompt snapshot** | `conversations.system_prompt` | The exact prompt string the model saw this turn (audit/debug) | Start of each chat turn; from transcript at end-of-call | Last write wins |
+| **Long-term / cross-conversation memory** | `leads.intake_json`, `leads.conversation_summary`, `customers` | Structured intake facts, a 2–4 sentence call summary, and the customer identity (name/phone/address) | When `create_lead` / `update_lead_intake` tools run, and at end-of-call | Persists across separate conversations |
+| **Audit memory** | `tool_logs` rows | Every tool call: name, inputs, output, error | On every tool invocation (`write_tool_log`) | Append-only |
+| Lead / customer links | `conversations.lead_id`, `.customer_id` | UUID FKs joining a conversation to its lead + customer | When `create_lead` tool runs | — |
+| Channel + status | `conversations.channel`, `.status` | `"chat"` / `"phone"`, `"open"` / `"closed"` | On create and on end-of-call | — |
 
-**State reconstruction per turn** — `api/app/agents/graph.py:51`:
+**State reconstruction per turn** — `api/app/agents/graph.py:54`:
 ```python
 def _db_messages_to_langchain(db_messages: list[Message]) -> list[BaseMessage]:
     for msg in db_messages:
@@ -106,7 +124,7 @@ def _db_messages_to_langchain(db_messages: list[Message]) -> list[BaseMessage]:
     # tool/system messages live in tool_logs, not injected here
 ```
 
-Called from `run_chat_turn` at `graph.py:199`:
+Called from `run_chat_turn` at `graph.py:211`:
 ```python
 lc_messages = _db_messages_to_langchain(prior_messages)
 lc_messages.append(HumanMessage(content=user_message))
@@ -128,7 +146,73 @@ result = await agent.ainvoke({"messages": lc_messages})
 }
 ```
 
-**Why `state_json` for slots?** Vapi dispatches each tool call as a separate HTTP request — it doesn't replay prior tool results in the next tool call. When the customer says "I'll take option 2", Vapi calls `create_booking` with no context of what options were offered. The slots are read from `state_json` at the start of the next turn and injected into the system prompt so the agent knows `"option 2" → provider_id=X, start_time=Y`. See `_build_conversation_state_prompt` at `graph.py:127`.
+**Why `state_json` for slots?** Vapi dispatches each tool call as a separate HTTP request — it doesn't replay prior tool results in the next tool call. When the customer says "I'll take option 2", Vapi calls `create_booking` with no context of what options were offered. The slots are read from `state_json` at the start of the next turn and injected into the system prompt so the agent knows `"option 2" → provider_id=X, start_time=Y`. See `_build_conversation_state_prompt` at `graph.py:80` (slot read at `graph.py:130`).
+
+---
+
+**Q: How far back does the agent remember? Is there a context window or truncation?**
+
+**Within one conversation: the agent remembers the entire history — there is no
+window, no truncation, and no rolling summary in V1.** Every chat turn rebuilds
+the *full* message list from the first message onward and hands all of it to the
+model:
+
+```python
+# api/app/api/v1/chat.py:97 — load EVERY prior message, oldest-first
+prior_result = await db.execute(
+    select(Message)
+    .where(Message.conversation_id == conversation.id)
+    .order_by(Message.created_at)          # no LIMIT, no offset
+)
+prior_messages = prior_result.scalars().all()
+```
+
+Those rows are converted to LangChain messages and replayed in full on each turn
+(`graph.py:211`). So "how far back" = **back to the very first turn of the
+conversation, every time.** The practical ceiling is the model's context window
+(and our `max_tokens=1024` *output* cap), not any application-level cutoff. A
+sliding window or recursive summarization is a known V1.5 task for very long
+threads — deliberately deferred to keep behavior predictable for the pilot.
+
+**Across conversations: memory is selective and goes through the lead/customer
+records, not the raw transcript.** A returning caller is matched by phone number
+in `create_lead` (`tools/lead_tools.py:83`), which reuses the existing
+`Customer` row. Durable facts about them live in `leads.intake_json` and the
+`leads.conversation_summary` (a 2–4 sentence past-tense recap). A brand-new
+conversation does **not** automatically replay an old conversation's messages
+into the prompt — it starts with an empty message list and pulls long-term
+context only via tools and the `_build_conversation_state_prompt` injection.
+
+---
+
+**Q: Chat vs. phone — where does the "live" memory of an in-progress call live?**
+
+| | **Chat agent** | **Phone agent (Vapi)** |
+|---|---|---|
+| Who holds working memory *during* the conversation | Our DB. Each `POST /chat/message` persists the inbound row, runs the agent, persists the outbound row (`chat.py:104–131`). | **Vapi's runtime**, in-memory, for the duration of the call. Vapi runs the LLM loop and only calls our server when a *tool* fires (`run_vapi_tool_call`, `graph.py:237`). |
+| When the transcript hits our DB | Immediately, turn by turn. | **All at once at `end-of-call-report`** (`vapi.py:400`), which writes every utterance as `Message` rows and snapshots the system prompt. |
+| Mid-call cross-tool memory | `state_json` + DB messages between turns. | `conversations.state_json` only — Vapi gives each tool call a fresh HTTP request with no prior tool output, so anything one tool needs to tell the next (e.g. offered slots) is parked in `state_json` and re-injected via the system prompt. |
+
+The consequence worth knowing for interviews: during a voice call, if you query
+our DB you will see **zero `messages` until the call ends** — the live memory is
+inside Vapi. That's also why `ensure_lead_summary(..., force=True)` runs in the
+end-of-call handler (`vapi.py:469`): it's the first moment the full transcript is
+canonical on our side.
+
+---
+
+**Q: How long is memory retained?**
+
+- **`messages`, `tool_logs`, `leads`, `customers`:** retained for the life of
+  the business record in Postgres. In V1 there is **no automatic purge job** —
+  the 7-day transcript-deletion policy described in
+  [ARCHITECTURE.md §11](ARCHITECTURE.md#11-security-and-privacy) is a stated
+  privacy commitment that is **not yet enforced by code**. (A scheduled
+  Inngest/cron purge of `messages` older than 7 days is the planned
+  implementation; flagged here so the doc doesn't overstate current behavior.)
+- **Raw call audio:** never stored. We persist Vapi's text transcript only.
+- **Application logs:** rotated after `LOG_RETENTION_DAYS` (default 30,
+  `core/config.py:32`) — separate from conversation memory.
 
 ---
 
@@ -556,21 +640,25 @@ Business (22222222-...)
 
 | What | File | Line |
 |------|------|------|
-| LangGraph agent wiring | `api/app/agents/graph.py` | 192 |
-| `run_chat_turn` entry point | `api/app/agents/graph.py` | 141 |
-| `run_vapi_tool_call` entry point | `api/app/agents/graph.py` | 225 |
-| Conversation state prompt builder | `api/app/agents/graph.py` | 77 |
-| `_db_messages_to_langchain` | `api/app/agents/graph.py` | 51 |
+| LangGraph agent wiring | `api/app/agents/graph.py` | 204 |
+| `run_chat_turn` entry point | `api/app/agents/graph.py` | 144 |
+| `run_vapi_tool_call` entry point | `api/app/agents/graph.py` | 237 |
+| **Memory: full-history reload (chat)** | `api/app/api/v1/chat.py` | 97 |
+| **Memory: DB messages → LangChain replay** | `api/app/agents/graph.py` | 54 |
+| **Memory: conversation-state prompt builder** | `api/app/agents/graph.py` | 80 |
+| **Memory: voice transcript persisted at end-of-call** | `api/app/api/v1/vapi.py` | 400 |
+| **Long-term memory: lead summary generator** | `api/app/agents/summarize.py` | 43 / 133 |
 | `_build_llm` (LLM selection) | `api/app/agents/graph.py` | 29 |
 | ContextVar definitions | `api/app/agents/context.py` | 26 |
-| `ALL_TOOLS` list | `api/app/agents/tools/__init__.py` | top |
-| `create_lead` tool | `api/app/agents/tools/lead_tools.py` | 16 |
-| `get_availability` tool | `api/app/agents/tools/booking_tools.py` | 126 |
-| `create_booking` tool | `api/app/agents/tools/booking_tools.py` | 266 |
-| `handoff_to_human` tool | `api/app/agents/tools/messaging.py` | 14 |
-| `search_knowledge` tool | `api/app/agents/tools/search_knowledge.py` | 35 |
-| Tool logger utility | `api/app/agents/tools/tool_logger.py` | top |
-| `AgentConfigService` class | `api/app/agents/config/agent_config_service.py` | 65 |
+| `get_tools(booking_enabled)` toolset | `api/app/agents/tools/__init__.py` | 7 |
+| `create_lead` tool | `api/app/agents/tools/lead_tools.py` | 19 |
+| `update_lead_intake` tool | `api/app/agents/tools/lead_tools.py` | 429 |
+| `get_availability` tool | `api/app/agents/tools/booking_tools.py` | 253 |
+| `create_booking` tool | `api/app/agents/tools/booking_tools.py` | 486 |
+| `handoff_to_human` tool | `api/app/agents/tools/messaging.py` | 15 |
+| `search_knowledge` tool | `api/app/agents/tools/search_knowledge.py` | 41 |
+| Tool logger (audit memory) | `api/app/agents/tools/tool_logger.py` | 16 |
+| `AgentConfigService` class | `api/app/agents/config/agent_config_service.py` | 71 |
 | `render_system_prompt` | `api/app/agents/config/agent_config_service.py` | 106 |
 | `render_vapi_assistant` | `api/app/agents/config/agent_config_service.py` | 145 |
 | `deploy_to_vapi` | `api/app/agents/config/agent_config_service.py` | 343 |

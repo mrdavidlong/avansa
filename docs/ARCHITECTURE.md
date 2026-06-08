@@ -168,6 +168,8 @@ One LangGraph agent handles the full conversation. Each turn:
 
 No LangGraph checkpointer: state is reconstructed from DB messages each turn (V1 simplicity).
 
+**Memory model.** The agent's memory *is* the Postgres conversation record — there's no separate memory store, Redis, or vector memory index. Working memory = the append-only `messages` rows; both chat and phone share the same tables. Within a conversation the agent always sees the **full** history (no window/truncation in V1 — every turn replays from the first message). Across conversations, durable facts are carried by the `customers` (matched by phone) and `leads` records (`intake_json` + a 2–4 sentence `conversation_summary`), not by replaying old transcripts. Mid-conversation scratch state (offered slots) lives in `conversations.state_json`. **Chat** persists each turn immediately; **phone (Vapi)** holds the live transcript in Vapi's runtime and writes it all to `messages` at `end-of-call-report`. Full deep-dive (where stored, critical code lines, how far back, retention): [ARCHITECTURE_DETAILS.md — Conversation State & Agent Memory](ARCHITECTURE_DETAILS.md#conversation-state).
+
 **Tools** (`api/app/agents/tools/`):
 - `search_knowledge(query)` — pgvector cosine search on `knowledge_chunks`, falls back gracefully if no embeddings
 - `create_lead(customer_name, phone, service_type, urgency, address, preferred_time?)` — creates `Customer` + `Lead`, links to conversation. When `preferred_time` is set (lead-capture mode), the lead is also flagged with `requires_booking_followup=true` for dashboard surfacing.
