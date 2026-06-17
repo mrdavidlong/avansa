@@ -140,9 +140,9 @@ export function SettingsTabs({
       <TabsList>
         <TabsTrigger value="profile">Business Profile</TabsTrigger>
         <TabsTrigger value="services">Services &amp; Pricing</TabsTrigger>
+        <TabsTrigger value="concierge">Concierge Agent</TabsTrigger>
         <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
         <TabsTrigger value="availability">Appointment Booking</TabsTrigger>
-        <TabsTrigger value="concierge">Concierge Agent</TabsTrigger>
       </TabsList>
       <TabsContent value="profile">
         <ProfileTab
