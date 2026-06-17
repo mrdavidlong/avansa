@@ -1,10 +1,10 @@
-"""Tests for the booking_enabled toggle.
+"""Tests for the booking_mode model + tool gating.
 
 Covers:
-  - default_business_settings() defaults to OFF (lead-capture mode).
-  - business_booking_enabled() preserves legacy ON behavior for rows that
-    pre-date the toggle (i.e. missing the key).
-  - get_tools() filters the tool set based on the flag.
+  - default_business_settings() defaults to "none" (no booking).
+  - business_booking_mode() reads the explicit mode and falls back to "none".
+  - business_booking_enabled() is True only in calendar mode.
+  - get_tools() filters the tool set based on the mode.
   - create_lead with preferred_time flags the lead as requiring follow-up.
   - update_lead_change_request updates an existing lead OR creates a new
     one (fallback) when no lead is linked to the conversation.
@@ -31,76 +31,87 @@ from app.models import (
     Lead,
     ServiceCatalogItem,
     business_booking_enabled,
+    business_booking_mode,
     default_business_settings,
 )
 
 # ── default + helper (sync) ─────────────────────────────────────
 
 
-def test_default_business_settings_disables_booking() -> None:
+def _biz(**settings_json) -> Business:
+    return Business(
+        name="Test HVAC",
+        timezone="America/Los_Angeles",
+        vertical="hvac",
+        plan="standard",
+        settings_json=settings_json,
+    )
+
+
+def test_default_business_settings_is_none_mode() -> None:
     settings = default_business_settings()
-    assert settings["booking_enabled"] is False, (
-        "New businesses should default to lead-capture-only mode; owners opt "
-        "into booking explicitly from the Availability tab."
+    assert settings["booking_mode"] == "none", (
+        "New businesses should default to no booking; owners opt into a richer "
+        "mode explicitly from the Appointment Booking tab."
     )
+    # The legacy boolean must be gone — booking_mode is the only source of truth.
+    assert "booking_enabled" not in settings
 
 
-def test_business_booking_enabled_defaults_true_for_legacy_rows() -> None:
-    # Row that pre-dates the toggle — key is missing. Helper must return True
-    # so existing pilots keep working with the legacy booking flow.
-    business = Business(
-        name="Legacy HVAC",
-        timezone="America/Los_Angeles",
-        vertical="hvac",
-        plan="standard",
-        settings_json={"hours": {}},
-    )
-    assert business_booking_enabled(business) is True
+def test_business_booking_mode_reads_explicit_value() -> None:
+    for mode in ("none", "preferred_time", "booking_link", "calendar"):
+        assert business_booking_mode(_biz(booking_mode=mode)) == mode
 
 
-def test_business_booking_enabled_respects_explicit_false() -> None:
-    business = Business(
-        name="Lead-capture HVAC",
-        timezone="America/Los_Angeles",
-        vertical="hvac",
-        plan="standard",
-        settings_json={"hours": {}, "booking_enabled": False},
-    )
-    assert business_booking_enabled(business) is False
+def test_business_booking_mode_defaults_to_none() -> None:
+    # Row missing the key, an unknown value, and a null business all fall back
+    # to the conservative "none" — an unidentifiable business must not book.
+    assert business_booking_mode(_biz(hours={})) == "none"
+    assert business_booking_mode(_biz(booking_mode="bogus")) == "none"
+    assert business_booking_mode(None) == "none"
 
 
-def test_business_booking_enabled_handles_none() -> None:
-    assert business_booking_enabled(None) is True
+def test_business_booking_enabled_true_only_for_calendar() -> None:
+    assert business_booking_enabled(_biz(booking_mode="calendar")) is True
+    for mode in ("none", "preferred_time", "booking_link"):
+        assert business_booking_enabled(_biz(booking_mode=mode)) is False
+    assert business_booking_enabled(None) is False
 
 
 # ── get_tools ────────────────────────────────────────────────────
 
 
-def test_get_tools_with_booking_on_includes_booking_tools() -> None:
-    tools = get_tools(booking_enabled=True)
-    names = {t.name for t in tools}
+def test_get_tools_calendar_includes_booking_tools() -> None:
+    names = {t.name for t in get_tools(mode="calendar")}
     assert "get_availability" in names
     assert "create_booking" in names
     assert "reschedule_booking" in names
     assert "cancel_booking" in names
     assert "update_lead_change_request" not in names
+    assert "send_booking_link" not in names
 
 
-def test_get_tools_with_booking_off_excludes_booking_tools() -> None:
-    tools = get_tools(booking_enabled=False)
-    names = {t.name for t in tools}
-    assert "get_availability" not in names
-    assert "create_booking" not in names
-    assert "reschedule_booking" not in names
-    assert "cancel_booking" not in names
-    # Lead-capture-mode tool must be present so the agent can record
-    # reschedule/cancel intent onto a lead.
-    assert "update_lead_change_request" in names
+def test_get_tools_non_calendar_excludes_booking_tools() -> None:
+    for mode in ("none", "preferred_time", "booking_link"):
+        names = {t.name for t in get_tools(mode=mode)}
+        assert "get_availability" not in names
+        assert "create_booking" not in names
+        assert "reschedule_booking" not in names
+        assert "cancel_booking" not in names
+        # Lead-capture-mode tool must be present so the agent can record
+        # reschedule/cancel intent onto a lead.
+        assert "update_lead_change_request" in names
+
+
+def test_get_tools_send_booking_link_only_for_booking_link() -> None:
+    for mode in ("none", "preferred_time", "calendar"):
+        assert "send_booking_link" not in {t.name for t in get_tools(mode=mode)}
+    assert "send_booking_link" in {t.name for t in get_tools(mode="booking_link")}
 
 
 def test_get_tools_always_includes_base_tools() -> None:
-    for flag in (True, False):
-        names = {t.name for t in get_tools(booking_enabled=flag)}
+    for mode in ("none", "preferred_time", "booking_link", "calendar"):
+        names = {t.name for t in get_tools(mode=mode)}
         assert "search_knowledge" in names
         assert "create_lead" in names
         assert "update_lead_intake" in names

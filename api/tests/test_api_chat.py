@@ -10,9 +10,11 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sqlalchemy import select
+
 from app.core.database import get_db
 from app.main import app
-from app.models import Agent, Business
+from app.models import Agent, Business, Message
 
 BUSINESS_ID = "22222222-2222-2222-2222-222222222222"
 
@@ -101,6 +103,34 @@ async def test_chat_invalid_business_id(client: AsyncClient) -> None:
         json={"business_id": "not-a-uuid", "message": "hello"},
     )
     assert resp.status_code == 422
+
+
+async def test_chat_first_turn_persists_opening_greeting(
+    client: AsyncClient, seed_business: Business, db: AsyncSession
+) -> None:
+    """A new conversation should start with the AI greeting the widget showed."""
+    resp = await client.post(
+        "/api/v1/chat/message",
+        json={"business_id": BUSINESS_ID, "message": "furnace repair"},
+    )
+    conv_id = resp.json()["conversation_id"]
+
+    result = await db.execute(
+        select(Message)
+        .where(Message.conversation_id == uuid.UUID(conv_id))
+        .order_by(Message.created_at)
+    )
+    messages = result.scalars().all()
+
+    # First message is the persisted AI greeting, then the customer's message.
+    assert messages[0].sender_type == "ai"
+    assert messages[0].direction == "out"
+    assert messages[0].body == (
+        "Hello, welcome to Mike's HVAC. What can we do for you today? "
+        "Just let us know"
+    )
+    assert messages[1].sender_type == "customer"
+    assert messages[1].body == "furnace repair"
 
 
 async def test_chat_config_uses_agent_opening_message(

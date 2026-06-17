@@ -19,6 +19,18 @@ engine = create_async_engine(
     max_overflow=20,
 )
 
+# SQLAlchemy hard-codes a 300-char cap on the bound-parameter/row values it echoes
+# (sqlalchemy.sql.util._repr_base.trunc), so long values like a full assistant
+# message print as "... (N characters truncated) ...". There's no engine-level knob
+# for this, so when SQL echo is on (debug) we relax the truncator to log full values.
+if settings.debug:
+    from sqlalchemy.sql import util as _sa_sql_util
+
+    def _no_truncate(self: object, value: object) -> str:
+        return repr(value)
+
+    _sa_sql_util._repr_base.trunc = _no_truncate  # type: ignore[assignment]
+
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
     class_=AsyncSession,

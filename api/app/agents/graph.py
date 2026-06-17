@@ -19,7 +19,14 @@ from app.agents.config import AgentConfigService
 from app.agents.context import current_business_id, current_conversation_id, current_source, db_session
 from app.agents.tools import get_tools
 from app.core.config import settings
-from app.models import Booking, Business, Conversation, Message, business_booking_enabled
+from app.models import (
+    Booking,
+    Business,
+    Conversation,
+    Message,
+    business_booking_enabled,
+    business_booking_mode,
+)
 
 log = structlog.get_logger()
 
@@ -198,12 +205,12 @@ async def run_chat_turn(
             business = await db.get(Business, business_uuid)
         except ValueError:
             business = None
-        booking_on = business_booking_enabled(business)
+        mode = business_booking_mode(business)
 
         # Build fresh agent for this turn (cheap — just wires the graph).
         agent = create_react_agent(
             model=_build_llm(),
-            tools=get_tools(booking_enabled=booking_on),
+            tools=get_tools(mode=mode),
             prompt=system_prompt,
         )
 
@@ -256,6 +263,7 @@ async def run_vapi_tool_call(
         handoff_to_human,
         reschedule_booking,
         search_knowledge,
+        send_booking_link,
         update_lead_change_request,
         update_lead_intake,
     )
@@ -269,6 +277,7 @@ async def run_vapi_tool_call(
         "create_booking": create_booking,
         "reschedule_booking": reschedule_booking,
         "cancel_booking": cancel_booking,
+        "send_booking_link": send_booking_link,
         "handoff_to_human": handoff_to_human,
     }
 

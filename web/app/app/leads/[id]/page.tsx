@@ -376,10 +376,12 @@ export default async function LeadDetailPage({
             <div className="flex h-[480px] min-h-[200px] resize-y flex-col gap-3 overflow-y-auto py-1 pr-1">
               {conversation.messages.map((msg) => {
                 const isOutbound = msg.direction === "out";
+                // Customer messages sit on the right, AI/owner on the left.
+                const isCustomer = msg.sender_type === "customer";
                 return (
                   <div
                     key={msg.id}
-                    className={`flex flex-col gap-0.5 ${isOutbound ? "items-end" : "items-start"}`}
+                    className={`flex flex-col gap-0.5 ${isCustomer ? "items-end" : "items-start"}`}
                   >
                     <span className="text-[10px] text-slate-400 px-1">
                       {msg.sender_type === "ai"
@@ -391,9 +393,9 @@ export default async function LeadDetailPage({
                     <div
                       className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                         isOutbound
-                          ? "bg-slate-800 text-white rounded-br-sm"
-                          : "bg-slate-100 text-slate-800 rounded-bl-sm"
-                      }`}
+                          ? "bg-slate-800 text-white"
+                          : "bg-slate-100 text-slate-800"
+                      } ${isCustomer ? "rounded-br-sm" : "rounded-bl-sm"}`}
                     >
                       {msg.body}
                     </div>

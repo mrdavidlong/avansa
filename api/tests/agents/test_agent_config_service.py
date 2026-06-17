@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 
 import pytest
@@ -33,6 +34,8 @@ async def seeded(db: AsyncSession):
             "hours": {
                 "Mon–Sat": {"open": "10:00 AM", "close": "7:00 PM"},
             },
+            # Exercise the full booking toolset in the rendered Vapi assistant.
+            "booking_mode": "calendar",
         },
     )
     db.add(biz)
@@ -102,6 +105,16 @@ async def test_render_system_prompt_warm_tone(db: AsyncSession, seeded: Business
     prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
     # warm tone block is present
     assert "empathetic" in prompt.lower() or "warm" in prompt.lower()
+
+
+@pytest.mark.asyncio
+async def test_render_system_prompt_includes_current_time(db: AsyncSession, seeded: Business) -> None:
+    # Web chat is rendered fresh per conversation, so it should ground the agent
+    # with the current date AND time (e.g. greetings, "are you open now?").
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
+    assert "Today is" in prompt
+    # The time portion ("at H:MM AM/PM") distinguishes this from the date-only form.
+    assert re.search(r"Today is .+ at \d{1,2}:\d{2} (?:AM|PM)", prompt)
 
 
 @pytest.mark.asyncio
@@ -285,3 +298,35 @@ async def test_render_prompt_graceful_with_no_services(db: AsyncSession) -> None
     assert "Empty Biz" in prompt
     # Should still render a complete prompt (no crash).
     assert len(prompt) > 50
+
+
+@pytest.mark.asyncio
+async def test_booking_link_mode_grounds_real_url_in_prompt(db: AsyncSession) -> None:
+    """booking_link mode must inject the owner's actual URL into the web-chat
+    prompt so the agent copies it verbatim instead of hallucinating a placeholder
+    like example.com (regression: the model was inventing booking links)."""
+    biz_id = uuid.uuid4()
+    db.add(
+        Business(
+            id=biz_id,
+            name="Mike's HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+            settings_json={
+                "booking_mode": "booking_link",
+                "booking_link_url": "https://calendly.com/mikes-hvac/repair",
+            },
+        )
+    )
+    await db.flush()
+
+    prompt = await _svc.render_system_prompt(str(biz_id), db)
+    # The real URL is present and grounded for the agent to copy.
+    assert "https://calendly.com/mikes-hvac/repair" in prompt
+    # And the prompt explicitly warns against inventing a placeholder.
+    assert "example.com" in prompt
+    # booking_link customers self-schedule on the link, so the agent must NOT
+    # ask for a preferred time (regression: it was asking "when would you prefer?").
+    assert "Preferred appointment day and time window" not in prompt
+    assert "Do NOT ask for a preferred time" in prompt

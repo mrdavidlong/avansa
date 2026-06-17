@@ -180,6 +180,134 @@ page. New consents will show the *"Google hasn't verified this app"*
 warning until approval (Advanced → Go to Avansa → continue). Mention
 this in pilot onboarding emails so it isn't a surprise.
 
+## ✅ 2026-06-11 update — OAuth verification APPROVED + email auth confirmed
+
+Two milestones landed, both ahead of schedule.
+
+### OAuth verification APPROVED (the last hard blocker)
+
+Google's Trust & Safety team **approved** the data-access verification
+for `avansa-ai-prod` (Project ID `avansa-ai-prod`, project number
+`207572391861`), scope `.../auth/calendar.events`. Submitted 2026-06-04,
+approved by 2026-06-11 — **~7 days, far faster than the 4-6 weeks the
+acknowledgment screen quoted.** Confirmation arrived by email to the
+project owner; status is also visible at
+`console.cloud.google.com/auth/verification?project=avansa-ai-prod`.
+
+What this changes, effective immediately:
+
+- The yellow **"Google hasn't verified this app"** warning is gone for
+  **all** Google accounts hitting the consent screen — no more
+  Advanced → Go to Avansa (unsafe) click-through. Consent now shows clean
+  Avansa branding.
+- Step 8 below is **DONE**.
+- The ⚠️ callout was removed from `docs/pilot-onboarding-email.md` (it
+  became false — the warning no longer appears). Already-onboarded pilots
+  should get the one-line follow-up noted in that file: *"Google finished
+  verifying Avansa — you won't see that 'unverified app' warning anymore
+  if you ever reconnect."*
+
+Reminders from the approval email (do NOT regress these):
+
+- Keep **Project Owner / Project Editor** accounts current in Cloud
+  Console so future Google communications are received.
+- Verification is **not inheritable** and is **per-scope + per-consent-
+  config**. Any *new* scope, or any edit to the OAuth consent screen
+  branding/config, **triggers a fresh verification submission**. So:
+  don't casually re-touch the consent screen, and budget for a new review
+  cycle if we ever add a scope (e.g. moving from `calendar.events` to a
+  broader calendar or Gmail scope).
+
+### Email authentication confirmed by first DMARC aggregate report
+
+The first DMARC `rua` aggregate report (delivered to `david@avansa.ai`
+from `noreply-dmarc-support@google.com`) covers activity on
+**2026-06-09** and shows mail from `@avansa.ai` passing cleanly:
+
+- `header_from: avansa.ai`, source IP `209.85.220.69` (a Google sending
+  server — i.e. Workspace outbound).
+- **DKIM: pass** (selector `google`, aligned to `avansa.ai`).
+- **SPF: pass** (aligned to `avansa.ai`).
+- `policy_evaluated` disposition: `none` (we publish `p=none`, monitor
+  only — nothing was quarantined/rejected).
+
+This is real-world confirmation that the DKIM "Start authentication"
+step (#2) and the SPF/DMARC DNS records all work together with correct
+alignment. Outbound `@avansa.ai` mail (booking confirmations, transactional
+email when wired) should now land in inbox rather than spam.
+
+- No action required — `p=none` is the right place to sit while volume is
+  low. **Optional future hardening:** once we've watched a few weeks of
+  reports with 100% pass and no legitimate sources failing, tighten DMARC
+  from `p=none` → `p=quarantine` (and eventually `p=reject`) to actually
+  block spoofed mail. Not blocking anything; revisit when sending volume
+  grows.
+
+## 🟡 2026-06-16 update — Toll-free SMS verification submitted (in review)
+
+Stood up the **outbound SMS path** so the AI can text booking links to real
+customers (`send_booking_link` in `booking_link` booking mode). Status: **submitted,
+in carrier review.**
+
+### What was submitted
+
+- **Number:** `+18886188356` (toll-free, the shared Avansa SMS sender —
+  `TWILIO_FROM_NUMBER` is already set to it in env).
+- **Path chosen:** **toll-free verification as a Sole Proprietor** — *not* 10DLC.
+  No EIN and no legal entity required; registered under David's legal name
+  (`Hon Seng David Long`) with DBA `Avansa`. Toll-free also gives higher
+  throughput than the 10DLC sole-prop brand for the same zero-entity effort, and
+  we already owned the number.
+- **Submitted:** 2026-06-16 via Twilio console → number → *Regulatory
+  Information* tab. Twilio shows **"Verification in progress."**
+- **Form values** (for re-submission if rejected): Website `https://avansa.ai/`;
+  Business Type Sole Proprietor; DBA Avansa; Use case **Customer Care**; Opt-in
+  type **Verbal**; Proof of consent `https://avansa.ai/privacy#sms`; Privacy
+  `https://avansa.ai/privacy`; Terms `https://avansa.ai/terms`; sample message
+  uses a real Google scheduling link; volume 1,000/mo; Help message filled.
+
+### Supporting code/site changes (committed to landing)
+
+- **`web/landing/privacy.html`** — added **Section 12 "Text messaging (SMS)
+  program and consent"** with `id="sms"` anchor (verbal inbound-call opt-in,
+  message types/frequency, "msg & data rates may apply", STOP/HELP, and the
+  carrier-required *"No mobile information will be shared with third parties or
+  affiliates for marketing or promotional purposes"* line). Added
+  `scroll-margin-top: 90px` to `.page h2` so the `#sms` deep-link clears the
+  sticky nav. This URL doubles as the "Proof of consent" — **no separate
+  sms-consent page needed.**
+- **`web/landing/privacy.html` + `terms.html`** — changed all "Avansa, **Inc.**"
+  → "Avansa" (we're a sole proprietorship + DBA, not an incorporated entity;
+  the "Inc." claim mismatched the toll-free form's Sole Proprietor registration
+  and risked a reviewer kickback).
+- **Twilio Messaging config** — "A message comes in" webhook pointed at
+  `https://api.avansa.ai/api/v1/sms/inbound` (the STOP/START/HELP handler).
+  ⚠️ verify there's **no trailing dot** and that `api.avansa.ai` is live before
+  texting real customers.
+
+### State while review is pending
+
+- The number **cannot deliver** until approved — real sends return Twilio
+  **error 30032** ("toll-free number not verified"). Keep any demos on **Tier 1**
+  (no creds / logged-only) per `docs/SMS_AND_FOLLOWUPS_SETUP.md`.
+- The red "verification required" banner on the Configure tab stays until
+  *approved* — ignore it. **Do not click "Delete Verification"** (pulls it from
+  the queue → start over).
+- The **"add emergency address / $75 charge"** nag can be **ignored** — this is
+  an outbound-SMS-only number; nothing dials 911 from it. The charge only applies
+  to an actual 911 call placed from the number.
+- Twilio trial **Verified Caller IDs** is a trial-only allowlist; customer
+  numbers never auto-populate it and it becomes irrelevant once verified.
+
+### Timeline + what to do on approval
+
+- Toll-free review typically **a few days to ~2 weeks**. Status email goes to
+  `david@avansa.ai`.
+- On approval: place a real call, confirm the booking-link text lands, and check
+  Twilio Messaging logs show `delivered` (no 30032). Ensure the inbound STOP
+  webhook points at the stable prod URL (not the ngrok dev tunnel) before real
+  customer traffic.
+
 ## ⏳ Outstanding to ship prod (remaining after 2026-06-04)
 
 In rough priority order. Each item has the "why now" so the next
@@ -372,23 +500,18 @@ Bake this into the onboarding email template:
 booking-off / owner-approval framing and post-approval follow-up notes.
 Delete the ⚠️ callout from that file once verification approves.
 
-### 8. After verification approves → "Unverified" warning disappears
+### ~~8. After verification approves → "Unverified" warning disappears~~ — DONE 2026-06-11
 
-Submitted to Google on **2026-06-04**. Expected first reviewer email
-by ~2026-06-09 (3-5 day initial-response window per the submission
-acknowledgment). Full review by ~mid-July 2026 (4-6 weeks). Status
-visible at
-`console.cloud.google.com/auth/verification?project=avansa-ai-prod`.
+**APPROVED 2026-06-11** (submitted 2026-06-04, ~7 days — no reviewer
+back-and-forth needed). See the "2026-06-11 update" section near the top
+of this doc for details. Net effect:
 
-- Verification status in Verification Center flips to approved.
-- Yellow "Google hasn't verified this app" warning disappears for all
-  users (no more Advanced → Go to Avansa (unsafe) click-through).
-- Email pilots that they don't need to click "Advanced" anymore.
-
-**Watch `david@avansa.ai` inbox for reviewer emails.** Turnaround on
-responses directly affects how long the 4-6 weeks takes. Common asks:
-clarify scope justification, point at timestamp X in the video, show
-section Y of the privacy policy. Answer same-day if possible.
+- ✅ Verification status in Verification Center shows approved for
+  `calendar.events`.
+- ✅ Yellow "Google hasn't verified this app" warning gone for all users.
+- ⬜ **Remaining nicety:** send the one-line follow-up to already-onboarded
+  pilots that they won't see the warning anymore (template line lives in
+  `docs/pilot-onboarding-email.md`).
 
 ## Open questions / minor follow-ups (not blocking)
 

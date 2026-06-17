@@ -41,16 +41,43 @@ Building toward an a16z application on May 17.
 3. **Trust and fallback are P0.** Per PRD §11: owner-approval mode default ON
    for the first 14 days of any pilot. Conservative booking rules. Full audit
    trail. Don't ship features that break this.
-   - Booking is per-business and **off by default for new businesses**
-     (`businesses.settings_json.booking_enabled`). In off mode the agent
-     captures a `preferred_time` onto the lead and uses
-     `update_lead_change_request` for reschedule/cancel — it never offers
-     specific slots or creates calendar events. Owners turn booking on from
-     Settings → Availability. Single source of truth is
-     `app.models.business_booking_enabled()`; for legacy rows missing the
-     key it defaults to True so pre-toggle pilots keep working. The seed
-     business (Mike's HVAC) explicitly overrides to `True` so local dev
-     keeps exercising the full booking flow.
+   - How the AI handles scheduling is a single per-business **booking mode**
+     (`businesses.settings_json.booking_mode`), one of:
+     `none` | `preferred_time` | `booking_link` | `calendar`. New businesses
+     default to **`none`** (pure message-taker — never asks a time or books).
+     Owners pick a richer mode from Settings → **Appointment Booking**. Single
+     source of truth is `app.models.business_booking_mode()` (a plain reader,
+     defaulting to `none`); `business_booking_enabled()` (== `calendar`) and
+     `business_booking_link_url()` (the URL only in `booking_link` mode) are
+     derived accessors. The four modes:
+     - **`none`** — collect name/phone/service, `create_lead`, "the team will
+       follow up." No `preferred_time`, no slots, no link.
+     - **`preferred_time`** — also captures a `preferred_time` window onto the
+       lead; uses `update_lead_change_request` for reschedule/cancel. Never
+       offers specific slots or creates calendar events.
+     - **`booking_link`** — the agent's *primary* action when the customer wants to
+       book is `send_booking_link`, which surfaces the owner's own scheduling URL
+       (`settings_json.booking_link_url`; Calendly, their site, etc.). The tool
+       is **channel-aware** (keyed off `current_source`): on a **phone call** it
+       texts the link (and the agent confirms the caller's number first); in
+       **web chat** there's nothing to text, so it returns the link for the agent
+       to paste straight into the conversation (no phone number, no SMS — tool
+       log `status="shared_in_chat"`). Texts go through `app.services.sms.send_sms`
+       (shared Twilio number; no-ops without creds). Opt-outs (STOP) arrive at
+       `POST /api/v1/sms/inbound` and set
+       `customers.preferences_json.sms_opt_out`, which the send path respects.
+       Requires A2P 10DLC registration — see docs/SMS_AND_FOLLOWUPS_SETUP.md.
+     - **`calendar`** — the agent offers real slots and books them via the
+       native scheduler, optionally synced to Google Calendar (the GCal
+       `Integration` row, managed in Settings → Integrations, is the source of
+       truth for native-vs-Google; the adapter factory auto-selects).
+     The mode gates the chat toolset (`get_tools(mode)`), the Vapi schema, and
+     the `concierge.j2` branches. `run_vapi_tool_call()` also refuses booking
+     tools server-side as defense in depth against a stale Vapi config. The
+     seed business (Mike's HVAC) sets `booking_mode: "calendar"` so local dev
+     keeps exercising the full booking flow. Legacy `booking_enabled` /
+     `sms_booking_link_enabled` keys were backfilled into `booking_mode` by an
+     Alembic data migration and removed.
 4. **Tenant isolation is non-negotiable.** Every business-scoped table has a
    `business_id` FK with an index. Every API query filters by
    `user.business_id`. Don't write code that lets one business see another's

@@ -134,11 +134,13 @@ export default async function InboxConversationPage({
               <div className="flex max-h-[680px] flex-col gap-3 overflow-y-auto py-1 pr-1">
                 {conversation.messages.map((msg) => {
                   const isOutbound = msg.direction === "out";
+                  // Customer messages sit on the right, AI/owner on the left.
+                  const isCustomer = msg.sender_type === "customer";
                   return (
                     <div
                       key={msg.id}
                       className={`flex flex-col gap-0.5 ${
-                        isOutbound ? "items-end" : "items-start"
+                        isCustomer ? "items-end" : "items-start"
                       }`}
                     >
                       <span className="px-1 text-[10px] text-slate-400">
@@ -151,9 +153,9 @@ export default async function InboxConversationPage({
                       <div
                         className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                           isOutbound
-                            ? "rounded-br-sm bg-slate-800 text-white"
-                            : "rounded-bl-sm bg-slate-100 text-slate-800"
-                        }`}
+                            ? "bg-slate-800 text-white"
+                            : "bg-slate-100 text-slate-800"
+                        } ${isCustomer ? "rounded-br-sm" : "rounded-bl-sm"}`}
                       >
                         {msg.body}
                       </div>

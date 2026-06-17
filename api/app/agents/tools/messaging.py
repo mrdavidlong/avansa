@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from uuid import UUID
+
 import structlog
 from langchain_core.tools import tool
 
-from app.agents.context import current_business_id, db_session
+from app.agents.context import (
+    current_business_id,
+    current_conversation_id,
+    current_source,
+    db_session,
+)
 from app.agents.tools.tool_logger import write_tool_log
+from app.models import Business, Conversation, Customer, Message, business_booking_link_url
+from app.services.sms import send_sms
 
 log = structlog.get_logger()
 
@@ -44,4 +54,143 @@ async def handoff_to_human(reason: str) -> str:
         "Escalation recorded. Tell the customer: "
         "'I'll make sure a team member follows up with you shortly — "
         "typically within one business day. Is there anything else I can note for them?'"
+    )
+
+
+@tool
+async def send_booking_link(customer_phone: str = "") -> str:
+    """Share the business's online booking link so the customer can schedule themselves.
+
+    Use when the caller wants to book and this business handles its own
+    scheduling (no live calendar to offer slots from). The link is delivered to
+    fit the channel:
+      - Web chat: the link is returned for you to paste straight into the chat —
+        no phone number needed.
+      - Phone call: the link is texted to the customer. Only call this AFTER the
+        customer agrees to receive a text and you've confirmed the mobile number.
+
+    Args:
+        customer_phone: On a phone call, the mobile number to text. If omitted,
+            the number already on file for this conversation is used. Ignored in
+            web chat.
+    """
+    db = db_session.get()
+    business_id = current_business_id.get()
+    conversation_id = current_conversation_id.get()
+    # web_chat (the default) shows the link inline; voice channels text it.
+    is_web_chat = current_source.get() == "web_chat"
+
+    business = await db.get(Business, UUID(business_id))
+    booking_url = business_booking_link_url(business)
+
+    # Defense in depth: refuse if the owner hasn't enabled + configured a booking
+    # link, even if a stale Vapi assistant still exposes this tool (mirrors the
+    # booking-tool guard in graph.run_vapi_tool_call).
+    if booking_url is None:
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="send_booking_link",
+            input_data={"customer_phone": customer_phone},
+            output_data={"status": "disabled"},
+        )
+        return (
+            "A self-booking link isn't enabled for this business. Capture the "
+            "customer's preferred time with create_lead instead and let them know "
+            "someone will follow up to confirm."
+        )
+
+    # Web chat: no SMS, no phone number — just hand the link back to share inline.
+    if is_web_chat:
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="send_booking_link",
+            input_data={"customer_phone": customer_phone},
+            output_data={"status": "shared_in_chat", "url": booking_url},
+        )
+        log.info("agent.send_booking_link", business_id=business_id, status="shared_in_chat")
+        return (
+            "Share this booking link with the customer right here in the chat so they "
+            f"can pick a time: {booking_url}"
+        )
+
+    # Resolve the destination: explicit arg wins, else the number on file.
+    conv = await db.get(Conversation, UUID(conversation_id)) if conversation_id else None
+    customer = await db.get(Customer, conv.customer_id) if conv and conv.customer_id else None
+    to_number = (customer_phone or "").strip() or (customer.phone if customer else "") or ""
+    if not to_number:
+        return (
+            "I don't have a mobile number to text yet. Ask the customer for the "
+            "best number to receive the booking link, then call this again."
+        )
+
+    # Respect opt-outs (STOP). Never text a number that has unsubscribed.
+    if customer and (customer.preferences_json or {}).get("sms_opt_out"):
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="send_booking_link",
+            input_data={"to": to_number},
+            output_data={"status": "opted_out"},
+        )
+        return (
+            "This customer previously opted out of texts, so I can't text the "
+            "link. Offer to read the booking details out, or take their preferred "
+            "time instead."
+        )
+
+    name_part = f" {customer.name}" if customer and customer.name else ""
+    body = (
+        f"Hi{name_part}, it's {business.name}. Book your appointment here: "
+        f"{booking_url} Reply STOP to opt out."
+    )
+
+    result = await send_sms(to_number, body)
+
+    await write_tool_log(
+        db=db,
+        business_id=business_id,
+        tool_name="send_booking_link",
+        input_data={"to": to_number, "body": body},
+        output_data={"status": result.status, "sid": result.sid},
+        error=result.error,
+    )
+
+    if not result.ok:
+        return (
+            "I couldn't send the text just now. Offer to read out the booking link "
+            "or take the customer's preferred time instead."
+        )
+
+    # Log the outbound text in the conversation thread so it shows in the Inbox.
+    if conv:
+        db.add(
+            Message(
+                conversation_id=conv.id,
+                direction="out",
+                sender_type="ai",
+                body=body,
+            )
+        )
+    # Record the consent basis for A2P compliance (caller agreed on a call they
+    # initiated). Reassign the dict so SQLAlchemy detects the JSONB change.
+    if customer is not None:
+        prefs = dict(customer.preferences_json or {})
+        prefs["sms_consent"] = {
+            "granted_at": datetime.now(timezone.utc).isoformat(),
+            "basis": "verbal, inbound call",
+        }
+        customer.preferences_json = prefs
+    await db.flush()
+
+    log.info(
+        "agent.send_booking_link",
+        business_id=business_id,
+        to=to_number,
+        status=result.status,
+    )
+    return (
+        "Booking link texted. Tell the customer: 'I've just texted you the booking "
+        "link — you should see it in a few seconds. Anything else I can help with?'"
     )

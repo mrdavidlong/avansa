@@ -1,0 +1,286 @@
+"""Tests for the send_booking_link agent tool and its gating.
+
+Covers:
+  - business_booking_link_url() single-source-of-truth gating.
+  - get_tools() exposes send_booking_link only when the SMS flag is set.
+  - render_vapi_assistant() includes/excludes the tool schema accordingly.
+  - The tool: refuses when disabled, respects opt-outs, shares the link inline
+    in web chat, and on a phone-call success writes a tool log + an outbound
+    Message + a consent marker.
+
+The phone-call success test stubs send_sms() so it never hits the network and
+doesn't depend on whether Twilio creds happen to be loaded from .env.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.config import AgentConfigService
+from app.agents.context import (
+    current_business_id,
+    current_conversation_id,
+    current_source,
+    db_session,
+)
+from app.agents.tools import get_tools
+from app.agents.tools.messaging import send_booking_link
+from app.services.sms import SmsResult
+from app.models import (
+    Agent,
+    Business,
+    Conversation,
+    Customer,
+    Message,
+    ToolLog,
+    business_booking_link_url,
+)
+
+# ── helper gating (sync) ─────────────────────────────────────────
+
+
+def _biz(**settings_json) -> Business:
+    return Business(
+        name="Mike's HVAC",
+        timezone="America/Los_Angeles",
+        vertical="hvac",
+        plan="standard",
+        settings_json=settings_json,
+    )
+
+
+def test_booking_link_url_none_when_not_sms_mode() -> None:
+    # URL present but the mode isn't booking_link → never surfaced.
+    assert business_booking_link_url(_biz(booking_mode="calendar", booking_link_url="https://x.co")) is None
+    assert business_booking_link_url(_biz(booking_link_url="https://x.co")) is None  # defaults to "none"
+
+
+def test_booking_link_url_none_when_url_missing() -> None:
+    assert business_booking_link_url(_biz(booking_mode="booking_link")) is None
+
+
+def test_booking_link_url_returned_when_sms_mode_and_set() -> None:
+    biz = _biz(booking_mode="booking_link", booking_link_url=" https://cal.com/mike ")
+    assert business_booking_link_url(biz) == "https://cal.com/mike"
+
+
+def test_booking_link_url_handles_none() -> None:
+    assert business_booking_link_url(None) is None
+
+
+# ── get_tools gating ─────────────────────────────────────────────
+
+
+def test_get_tools_includes_send_booking_link_for_sms_mode() -> None:
+    names = {t.name for t in get_tools(mode="booking_link")}
+    assert "send_booking_link" in names
+
+
+def test_get_tools_excludes_send_booking_link_for_other_modes() -> None:
+    for mode in ("none", "preferred_time", "calendar"):
+        assert "send_booking_link" not in {t.name for t in get_tools(mode=mode)}
+
+
+# ── async tool + render tests ────────────────────────────────────
+
+
+async def _seed(
+    db: AsyncSession,
+    *,
+    sms_on: bool,
+    url: str = "https://cal.com/mike",
+    with_customer: bool = True,
+    opt_out: bool = False,
+) -> tuple[uuid.UUID, uuid.UUID]:
+    business_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+    settings_json: dict = {"hours": {}, "booking_mode": "none"}
+    if sms_on:
+        settings_json["booking_mode"] = "booking_link"
+        settings_json["booking_link_url"] = url
+    db.add(
+        Business(
+            id=business_id,
+            name="Mike's HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+            settings_json=settings_json,
+        )
+    )
+    customer_id = None
+    if with_customer:
+        customer_id = uuid.uuid4()
+        db.add(
+            Customer(
+                id=customer_id,
+                business_id=business_id,
+                name="Pat",
+                phone="(425) 555-0100",
+                preferences_json={"sms_opt_out": True} if opt_out else {},
+            )
+        )
+    db.add(
+        Conversation(
+            id=conversation_id,
+            business_id=business_id,
+            customer_id=customer_id,
+            channel="phone",
+            status="open",
+        )
+    )
+    await db.flush()
+    return business_id, conversation_id
+
+
+def _ctx(
+    business_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    db: AsyncSession,
+    source: str = "vapi_inbound",
+):
+    # Default to a voice source so the SMS path is exercised; pass
+    # source="web_chat" to test the inline-link path.
+    return (
+        db_session.set(db),
+        current_business_id.set(str(business_id)),
+        current_conversation_id.set(str(conversation_id)),
+        current_source.set(source),
+    )
+
+
+def _reset(tokens) -> None:
+    db_session.reset(tokens[0])
+    current_business_id.reset(tokens[1])
+    current_conversation_id.reset(tokens[2])
+    current_source.reset(tokens[3])
+
+
+@pytest.mark.asyncio
+async def test_send_booking_link_refuses_when_disabled(db: AsyncSession) -> None:
+    business_id, conversation_id = await _seed(db, sms_on=False)
+    tokens = _ctx(business_id, conversation_id, db)
+    try:
+        result = await send_booking_link.ainvoke({})
+    finally:
+        _reset(tokens)
+
+    assert "isn't enabled" in result
+    # No outbound message should be created when the feature is off.
+    msgs = (await db.execute(select(Message))).scalars().all()
+    assert msgs == []
+
+
+@pytest.mark.asyncio
+async def test_send_booking_link_success_writes_message_and_consent(
+    db: AsyncSession, monkeypatch
+) -> None:
+    # Stub the sender so the success path is hermetic — otherwise the result
+    # depends on whether real Twilio creds happen to be loaded from .env
+    # (which differs by working directory and would make a live API call).
+    async def _fake_send_sms(to: str, body: str):
+        return SmsResult(ok=True, status="sent", sid="SM_test")
+
+    monkeypatch.setattr("app.agents.tools.messaging.send_sms", _fake_send_sms)
+
+    business_id, conversation_id = await _seed(db, sms_on=True)
+    tokens = _ctx(business_id, conversation_id, db)
+    try:
+        result = await send_booking_link.ainvoke({})
+    finally:
+        _reset(tokens)
+
+    assert "texted" in result.lower()
+
+    # Outbound Message logged in the conversation thread.
+    msgs = (await db.execute(select(Message))).scalars().all()
+    assert len(msgs) == 1
+    assert msgs[0].direction == "out"
+    assert "https://cal.com/mike" in msgs[0].body
+    assert "Reply STOP" in msgs[0].body
+
+    # Consent recorded on the customer.
+    customer = (await db.execute(select(Customer))).scalars().one()
+    assert customer.preferences_json.get("sms_consent", {}).get("basis") == "verbal, inbound call"
+
+    # Tool log written, capturing the send status + SID from the sender.
+    logs = (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link"))).scalars().all()
+    assert len(logs) == 1
+    assert logs[0].output_json["status"] == "sent"
+    assert logs[0].output_json["sid"] == "SM_test"
+
+
+@pytest.mark.asyncio
+async def test_send_booking_link_web_chat_shares_link_inline(db: AsyncSession) -> None:
+    # In web chat the tool returns the link to paste inline — no SMS, no Message,
+    # no consent marker, and no phone number required.
+    business_id, conversation_id = await _seed(db, sms_on=True, with_customer=False)
+    tokens = _ctx(business_id, conversation_id, db, source="web_chat")
+    try:
+        result = await send_booking_link.ainvoke({})
+    finally:
+        _reset(tokens)
+
+    assert "https://cal.com/mike" in result
+    assert "texted" not in result.lower()
+
+    # No outbound SMS Message is logged in web chat.
+    msgs = (await db.execute(select(Message))).scalars().all()
+    assert msgs == []
+
+    # Tool log records the inline-share status.
+    logs = (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link"))).scalars().all()
+    assert len(logs) == 1
+    assert logs[0].output_json["status"] == "shared_in_chat"
+
+
+@pytest.mark.asyncio
+async def test_send_booking_link_respects_opt_out(db: AsyncSession) -> None:
+    business_id, conversation_id = await _seed(db, sms_on=True, opt_out=True)
+    tokens = _ctx(business_id, conversation_id, db)
+    try:
+        result = await send_booking_link.ainvoke({})
+    finally:
+        _reset(tokens)
+
+    assert "opted out" in result.lower()
+    msgs = (await db.execute(select(Message))).scalars().all()
+    assert msgs == []
+
+
+@pytest.mark.asyncio
+async def test_send_booking_link_needs_a_number(db: AsyncSession) -> None:
+    business_id, conversation_id = await _seed(db, sms_on=True, with_customer=False)
+    tokens = _ctx(business_id, conversation_id, db)
+    try:
+        result = await send_booking_link.ainvoke({})
+    finally:
+        _reset(tokens)
+
+    assert "mobile number" in result.lower()
+
+
+@pytest.mark.asyncio
+async def test_render_vapi_includes_tool_when_enabled(db: AsyncSession) -> None:
+    business_id, _ = await _seed(db, sms_on=True)
+    db.add(Agent(business_id=business_id, type="concierge", voice_agent_enabled=True))
+    await db.flush()
+
+    assistant = await AgentConfigService().render_vapi_assistant(str(business_id), db)
+    tool_names = {t["function"]["name"] for t in assistant["model"]["tools"]}
+    assert "send_booking_link" in tool_names
+
+
+@pytest.mark.asyncio
+async def test_render_vapi_excludes_tool_when_disabled(db: AsyncSession) -> None:
+    business_id, _ = await _seed(db, sms_on=False)
+    db.add(Agent(business_id=business_id, type="concierge", voice_agent_enabled=True))
+    await db.flush()
+
+    assistant = await AgentConfigService().render_vapi_assistant(str(business_id), db)
+    tool_names = {t["function"]["name"] for t in assistant["model"]["tools"]}
+    assert "send_booking_link" not in tool_names

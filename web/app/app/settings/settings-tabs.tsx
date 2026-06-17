@@ -27,6 +27,33 @@ import { IntegrationsTab } from "./integrations-tab";
 
 const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+// How the AI handles scheduling, as one per-business mode. Mirrors
+// app.models.BOOKING_MODES on the backend — keep the two in sync.
+type BookingMode = "none" | "preferred_time" | "booking_link" | "calendar";
+const BOOKING_MODES: BookingMode[] = ["none", "preferred_time", "booking_link", "calendar"];
+const BOOKING_MODE_OPTIONS: { value: BookingMode; title: string; desc: string }[] = [
+  {
+    value: "none",
+    title: "No booking",
+    desc: "The AI just takes the request and your team follows up. It won't ask for a preferred time or offer slots.",
+  },
+  {
+    value: "preferred_time",
+    title: "Capture preferred time",
+    desc: "The AI asks when the customer would like to come in and saves it as a lead for you to confirm. No calendar.",
+  },
+  {
+    value: "booking_link",
+    title: "Send a booking link",
+    desc: "The AI shares your scheduling link (Calendly, your site, etc.) so customers pick a time themselves — shown right in web chat, and sent as a text message on phone calls.",
+  },
+  {
+    value: "calendar",
+    title: "Book on a calendar",
+    desc: "The AI offers real appointment slots and books them — on the built-in scheduler, optionally synced to Google Calendar.",
+  },
+];
 const DEFAULT_OPEN_TIME = "09:00";
 const DEFAULT_CLOSE_TIME = "17:00";
 const DEFAULT_TIMEZONE = "America/Los_Angeles";
@@ -113,7 +140,7 @@ export function SettingsTabs({
     <Tabs defaultValue={defaultTab}>
       <TabsList>
         <TabsTrigger value="services">Services &amp; Pricing</TabsTrigger>
-        <TabsTrigger value="availability">Availability</TabsTrigger>
+        <TabsTrigger value="availability">Appointment Booking</TabsTrigger>
         <TabsTrigger value="profile">Business Profile</TabsTrigger>
         <TabsTrigger value="concierge">Concierge Agent</TabsTrigger>
         <TabsTrigger value="integrations">Integrations</TabsTrigger>
@@ -493,46 +520,84 @@ function AvailabilityTab({
   const [saving, setSaving] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
 
-  // Per-business booking flag. When OFF, the AI captures a preferred time
-  // onto a lead instead of offering / creating calendar appointments. New
-  // businesses default to OFF — owner opts in here. Existing pre-toggle
-  // rows missing the key default to ON to preserve legacy behavior.
-  const bookingEnabledInitial = (() => {
+  // Booking mode — single source of truth for how the AI handles scheduling.
+  // Maps 1:1 to the radio options below. New businesses default to "none".
+  const bookingModeInitial = ((): BookingMode => {
     const sj = (initialBusiness?.settings_json ?? {}) as Record<string, unknown>;
-    return sj.booking_enabled === undefined ? true : Boolean(sj.booking_enabled);
+    const m = sj.booking_mode;
+    return BOOKING_MODES.includes(m as BookingMode) ? (m as BookingMode) : "none";
   })();
-  const [bookingEnabled, setBookingEnabled] = useState(bookingEnabledInitial);
-  const [savingBooking, setSavingBooking] = useState(false);
-  const [bookingSaved, setBookingSaved] = useState(false);
+  const [bookingMode, setBookingMode] = useState<BookingMode>(bookingModeInitial);
+  // Booking link URL used only by the booking_link mode.
+  const [smsUrl, setSmsUrl] = useState(
+    ((initialBusiness?.settings_json ?? {}) as Record<string, unknown>).booking_link_url as string ?? ""
+  );
+  const [savingMode, setSavingMode] = useState(false);
+  const [modeSaved, setModeSaved] = useState(false);
+  const [modeError, setModeError] = useState("");
 
-  async function toggleBookingEnabled(next: boolean) {
-    if (!live || !initialBusiness) {
-      setBookingEnabled(next);
+  // Google Calendar connection drives the calendar sub-choice (native vs native
+  // + Google). The Integration row is the source of truth — selecting "Native +
+  // Google" launches OAuth; "Native" disconnects. We just reflect/trigger it.
+  const [googleConnected, setGoogleConnected] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(true);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  useEffect(() => {
+    if (!live) {
+      setGoogleLoading(false);
       return;
     }
-    setSavingBooking(true);
-    setBookingEnabled(next);
+    api
+      .listIntegrations()
+      .then((rows) => setGoogleConnected(rows.some((i) => i.provider === "google_calendar")))
+      .catch(() => {})
+      .finally(() => setGoogleLoading(false));
+  }, [live]);
+
+  async function saveBookingMode() {
+    if (!live || !initialBusiness) return;
+    const trimmed = smsUrl.trim();
+    if (bookingMode === "booking_link" && !/^https?:\/\/.+/i.test(trimmed)) {
+      setModeError("Enter a valid booking link starting with http:// or https://");
+      return;
+    }
+    setModeError("");
+    setSavingMode(true);
     try {
-      const updated = await api.updateBusiness({
-        settings_json: {
-          ...(initialBusiness.settings_json ?? {}),
-          booking_enabled: next,
-        },
-      });
+      const settings_json: Record<string, unknown> = {
+        ...(initialBusiness.settings_json ?? {}),
+        booking_mode: bookingMode,
+      };
+      if (bookingMode === "booking_link") settings_json.booking_link_url = trimmed;
+      const updated = await api.updateBusiness({ settings_json });
       onBusinessChange(updated);
-      // Vapi assistant exposes a different tool set per mode; resync so the
-      // voice agent matches the new flag.
-      if (voiceAgentEnabled) {
-        await syncToVapi();
-      }
-      setBookingSaved(true);
-      setTimeout(() => setBookingSaved(false), 2500);
-    } catch (err) {
-      // Revert local state on failure so the toggle doesn't lie.
-      setBookingEnabled(!next);
-      throw err;
+      // The Vapi assistant exposes a different tool set per mode; resync so the
+      // voice agent matches.
+      if (voiceAgentEnabled) await syncToVapi();
+      setModeSaved(true);
+      setTimeout(() => setModeSaved(false), 2500);
     } finally {
-      setSavingBooking(false);
+      setSavingMode(false);
+    }
+  }
+
+  async function connectGoogle() {
+    setGoogleBusy(true);
+    try {
+      const { url } = await api.getGoogleAuthUrl();
+      window.location.href = url;
+    } catch {
+      setGoogleBusy(false);
+    }
+  }
+
+  async function disconnectGoogle() {
+    setGoogleBusy(true);
+    try {
+      await api.disconnectGoogle();
+      setGoogleConnected(false);
+    } finally {
+      setGoogleBusy(false);
     }
   }
 
@@ -588,48 +653,130 @@ function AvailabilityTab({
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">Online booking</h2>
-            {bookingSaved && <span className="text-xs text-emerald-600">Saved</span>}
+            <h2 className="text-base font-semibold text-slate-900">Booking mode</h2>
+            {modeSaved && <span className="text-xs text-emerald-600">Saved</span>}
           </div>
         </CardHeader>
         <CardContent>
-          <label className="flex cursor-pointer items-start gap-3">
-            <input
-              type="checkbox"
-              checked={bookingEnabled}
-              onChange={(e) => toggleBookingEnabled(e.target.checked)}
-              disabled={!live || savingBooking}
-              className="mt-1 rounded border-slate-300"
-            />
-            <div className="text-sm">
-              <div className="font-medium text-slate-800">
-                Let the AI book appointments on your calendar
-              </div>
-              <div className="mt-1 text-slate-500">
-                When off, the AI captures customer requests with a preferred time
-                and saves them as leads for you to follow up — no appointments
-                are created on a calendar. Turn this on once you&apos;ve connected
-                Google Calendar or are ready to use the built-in scheduler.
-              </div>
+          <p className="mb-4 text-sm text-slate-500">
+            Choose how the AI receptionist helps customers schedule.
+          </p>
+          <div className="space-y-2">
+            {BOOKING_MODE_OPTIONS.map((opt) => (
+              <label
+                key={opt.value}
+                className="flex cursor-pointer items-start gap-3 rounded-md border border-slate-200 p-3 hover:bg-slate-50"
+              >
+                <input
+                  type="radio"
+                  name="booking_mode"
+                  checked={bookingMode === opt.value}
+                  onChange={() => {
+                    setModeError("");
+                    setBookingMode(opt.value);
+                  }}
+                  disabled={!live || savingMode}
+                  className="mt-1 border-slate-300"
+                />
+                <div className="text-sm">
+                  <div className="font-medium text-slate-800">{opt.title}</div>
+                  <div className="mt-1 text-slate-500">{opt.desc}</div>
+
+                  {/* booking_link: the owner's scheduling URL + a live message preview. */}
+                  {opt.value === "booking_link" && bookingMode === "booking_link" && (
+                    <div className="mt-3 flex max-w-lg flex-col gap-3">
+                      <label className="flex flex-col gap-1.5">
+                        <span className="font-medium text-slate-600">Booking link URL</span>
+                        <input
+                          value={smsUrl}
+                          onChange={(e) => setSmsUrl(e.target.value)}
+                          disabled={!live}
+                          placeholder="https://calendly.com/your-business"
+                          className="rounded-md border border-slate-200 px-3 py-2 disabled:bg-slate-50 disabled:text-slate-400"
+                        />
+                        {modeError && <span className="text-xs text-rose-600">{modeError}</span>}
+                      </label>
+                      <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                        <span className="font-medium text-slate-600">Text message preview (phone calls) · </span>
+                        Hi [name], it&apos;s {initialBusiness?.name ?? "your business"}. Book your
+                        appointment here: {smsUrl.trim() || "[your link]"} Reply STOP to opt out.
+                        <span className="mt-1 block text-slate-400">In web chat, the AI shares this link directly in the conversation — no text message.</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* calendar: native vs native + Google Calendar. The Google
+                      connection (Integrations) is the source of truth. */}
+                  {opt.value === "calendar" && bookingMode === "calendar" && (
+                    <div className="mt-3 flex max-w-lg flex-col gap-2">
+                      <div className="text-xs font-medium text-slate-600">Calendar</div>
+                      {googleLoading ? (
+                        <span className="text-xs text-slate-400">Checking Google Calendar…</span>
+                      ) : (
+                        <>
+                          <div className="text-xs text-slate-500">
+                            {googleConnected
+                              ? "Native scheduler + Google Calendar — new bookings sync to your Google Calendar."
+                              : "Native scheduler — bookings live in Avansa. Connect Google Calendar to also sync them there."}
+                          </div>
+                          {live &&
+                            (googleConnected ? (
+                              <button
+                                type="button"
+                                onClick={disconnectGoogle}
+                                disabled={googleBusy}
+                                className="w-fit rounded-md border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                              >
+                                {googleBusy ? "Working…" : "Disconnect Google Calendar"}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={connectGoogle}
+                                disabled={googleBusy}
+                                className="w-fit rounded-md border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                              >
+                                {googleBusy ? "Redirecting…" : "Connect Google Calendar"}
+                              </button>
+                            ))}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </label>
+            ))}
+          </div>
+
+          {live && (
+            <div className="mt-4">
+              <button
+                onClick={saveBookingMode}
+                disabled={savingMode}
+                className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+              >
+                {savingMode ? "Saving…" : "Save"}
+              </button>
             </div>
-          </label>
+          )}
         </CardContent>
       </Card>
 
-      {!bookingEnabled && (
+      {bookingMode !== "calendar" && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-          Provider availability is locked while online booking is off — the AI
-          isn&apos;t scheduling appointments. Turn online booking on above to
-          edit these schedules.
+          Provider availability is locked unless booking mode is &ldquo;Book on a
+          calendar&rdquo; — in the other modes the AI isn&apos;t scheduling
+          appointments. Switch to &ldquo;Book on a calendar&rdquo; above to edit
+          these schedules.
         </div>
       )}
 
-      {/* Lock the controls below when booking is off so owners can't accidentally
-          edit schedules that aren't doing anything. Each input combines the
-          existing !live (read-only) guard with !bookingEnabled. */}
-      <fieldset disabled={!bookingEnabled} className="space-y-6 disabled:cursor-not-allowed disabled:opacity-60">
+      {/* Lock the controls below outside calendar mode so owners can't
+          accidentally edit schedules that aren't doing anything. Each input
+          combines the existing !live (read-only) guard with the mode check. */}
+      <fieldset disabled={bookingMode !== "calendar"} className="space-y-6 disabled:cursor-not-allowed disabled:opacity-60">
         {initialProviders.map((provider) => {
-          const controlsDisabled = !live || !bookingEnabled;
+          const controlsDisabled = !live || bookingMode !== "calendar";
           return (
         <Card key={provider.id}>
           <CardHeader>
@@ -642,7 +789,7 @@ function AvailabilityTab({
                   )}
                   <button
                     onClick={() => saveProvider(provider.id)}
-                    disabled={saving === provider.id || !bookingEnabled}
+                    disabled={saving === provider.id || bookingMode !== "calendar"}
                     className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
                   >
                     {saving === provider.id ? "Saving…" : "Save schedule"}

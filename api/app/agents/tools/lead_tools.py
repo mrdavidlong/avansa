@@ -4,15 +4,46 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
+
 import structlog
 from langchain_core.tools import tool
 from sqlalchemy import select
 
-from app.agents.context import current_business_id, current_conversation_id, current_source, db_session
+from app.agents.context import (
+    current_business_id,
+    current_conversation_id,
+    current_source,
+    db_session,
+)
 from app.agents.tools.tool_logger import write_tool_log
-from app.models import Conversation, Customer, Lead, ServiceCatalogItem
+from app.models import (
+    Business,
+    Conversation,
+    Customer,
+    Lead,
+    ServiceCatalogItem,
+    business_booking_mode,
+)
 
 log = structlog.get_logger()
+
+
+def _backfill_customer_address(customer: Customer, address: str) -> bool:
+    """Persist a collected address onto a customer only when none is on file.
+
+    Customers are deduped per-business (matched by phone), so a returning
+    customer keeps one record across leads/conversations. Address is set when
+    that record is first inserted; this helper fills it in afterwards if it was
+    missing. Fill-only-when-empty is deliberate: the agent may later supply a
+    partial value (e.g. a bare zip for service-area confirmation), and we must
+    never clobber a full address already on record.
+
+    Returns True if it mutated the customer.
+    """
+    if address and not customer.address:
+        customer.address = address
+        return True
+    return False
 
 
 @tool
@@ -61,14 +92,62 @@ async def create_lead(
     try:
         biz_uuid = UUID(business_id)
 
-        # Guard: if this conversation already has a lead, return it instead of
+        # Guard: if this conversation already has a lead, reuse it instead of
         # creating a duplicate. Agents sometimes call create_lead twice during
-        # a single session (e.g. after clarifying details).
+        # a single session (e.g. after clarifying details). When the customer
+        # supplies a new/changed value on the re-call (most importantly a revised
+        # preferred_time in lead-capture mode), patch it onto the existing lead so
+        # the change is persisted — otherwise the new value is silently dropped.
         if conversation_id:
             conv = await db.get(Conversation, UUID(conversation_id))
             if conv and conv.lead_id:
                 existing = await db.get(Lead, conv.lead_id)
                 if existing:
+                    patched = {**(existing.intake_json or {})}
+                    changed: list[str] = []
+                    if preferred_time and patched.get("preferred_time") != preferred_time:
+                        patched["preferred_time"] = preferred_time
+                        patched["requires_booking_followup"] = True
+                        changed.append("preferred_time")
+                    # urgency always has a value ("normal" default); only treat a
+                    # non-default change as meaningful so the guard doesn't churn.
+                    if urgency and urgency != "normal" and patched.get("urgency") != urgency:
+                        patched["urgency"] = urgency
+                        changed.append("urgency")
+                    if address and patched.get("address") != address:
+                        patched["address"] = address
+                        changed.append("address")
+                    # Mirror the address onto the customer record (not just
+                    # intake_json) so the Leads UI's Address field is populated.
+                    # Same fill-only-when-empty rule as the find-or-create path;
+                    # done independently of the intake patch so a customer with a
+                    # blank address is still backfilled even if intake already
+                    # carried it.
+                    if address and existing.customer_id:
+                        cust = await db.get(Customer, existing.customer_id)
+                        if cust and _backfill_customer_address(cust, address):
+                            if "address" not in changed:
+                                changed.append("address")
+                    if changed:
+                        existing.intake_json = patched
+                        await db.flush()
+                        log.info(
+                            "db.lead.update_on_recall",
+                            business_id=business_id,
+                            lead_id=str(existing.id),
+                            updated_keys=changed,
+                        )
+                        await write_tool_log(
+                            db=db,
+                            business_id=business_id,
+                            tool_name="create_lead",
+                            input_data=inputs,
+                            output_data={
+                                "lead_id": str(existing.id),
+                                "mode": "updated_existing",
+                                "updated_keys": changed,
+                            },
+                        )
                     return (
                         f"internal_create_lead_result:\n"
                         f"customer_facing_status=I have your information saved.\n"
@@ -131,6 +210,14 @@ async def create_lead(
                 source=current_source.get(),
             )
 
+        # Backfill the address onto an existing customer. It's only set above
+        # when the customer is first inserted, so a returning customer (matched
+        # by phone) who supplies an address on a new lead would otherwise never
+        # get it persisted to their customer record — leaving the Leads UI's
+        # Address field ("lead.customer.address") blank even though the agent
+        # collected one.
+        _backfill_customer_address(customer, address)
+
         # Resolve service_type to a ServiceCatalogItem if possible.
         svc_result = await db.execute(
             select(ServiceCatalogItem).where(
@@ -150,6 +237,15 @@ async def create_lead(
             # can flag it for owner follow-up.
             intake["preferred_time"] = preferred_time
             intake["requires_booking_followup"] = True
+
+        # In booking_link mode the agent's flow is to hand the customer the
+        # self-booking link, so a lead created here means the link was shared.
+        # Flag it so the Leads dashboard shows "booking link sent" rather than a
+        # blank booking column. (Works for both channels and needs no tool call:
+        # web chat pastes the grounded URL, voice texts it via send_booking_link.)
+        business = await db.get(Business, biz_uuid)
+        if business_booking_mode(business) == "booking_link":
+            intake["booking_link_shared"] = True
 
         lead = Lead(
             business_id=biz_uuid,

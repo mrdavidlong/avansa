@@ -65,6 +65,8 @@ type LeadCaptureIntake = {
   requires_booking_followup?: boolean;
   change_request?: boolean;
   cancellation_request?: boolean;
+  // Set in booking_link mode: the agent handed the customer the self-booking link.
+  booking_link_shared?: boolean;
 };
 
 function getLeadCaptureIntake(lead: Partial<Lead>): LeadCaptureIntake {
@@ -180,6 +182,15 @@ export function LeadsTable({
                           </span>
                         )}
                       </div>
+                    );
+                  }
+                  // booking_link mode: the customer was handed the self-booking
+                  // link to pick their own time.
+                  if (intake.booking_link_shared) {
+                    return (
+                      <span className="inline-flex w-fit rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-700">
+                        Booking link sent
+                      </span>
                     );
                   }
                   return "—";

@@ -1,16 +1,15 @@
 # Pilot onboarding email template
 
 Canonical email sent to a new pilot business when they're invited to
-connect Avansa. The non-negotiable part is the **"Google hasn't verified
-this app" callout** — pilots WILL hit that yellow screen during the
-Google Calendar consent step while OAuth verification is under review
-(submitted 2026-06-04, typical turnaround 4-6 weeks; see
-`tasks/prod-setup-status.md` step 7/8). If they don't know it's expected,
-they bounce off onboarding at the scariest possible moment.
+connect Avansa.
 
-Keep the callout until the Verification Center flips to approved, then
-delete that section (it becomes false — the warning disappears for
-everyone automatically, no pilot action needed).
+> **OAuth verification approved 2026-06-11.** The old "Google hasn't
+> verified this app" callout was removed from the template below — the
+> warning no longer appears on the consent screen, so telling pilots to
+> expect it would be false and alarming. If we ever add a new scope or
+> edit the OAuth consent screen, verification resets to pending and the
+> warning returns for everyone; re-add the callout then (git history has
+> the wording). See `tasks/prod-setup-status.md`.
 
 Placeholders: `{{first_name}}`, `{{business_name}}`, `{{dashboard_url}}`
 (usually `https://app.avansa.ai`), `{{login_email}}`, `{{calendar_account}}`
@@ -35,15 +34,9 @@ real time.
 **2. Connect Google Calendar** (Settings → Integrations → *Connect Google
 Calendar*). Sign in with **{{calendar_account}}** — the calendar you want
 jobs booked onto. This lets the agent read your availability before
-offering a time and write confirmed bookings onto your calendar.
-
-> ⚠️ **You'll see a yellow "Google hasn't verified this app" screen
-> during this step. This is expected.** Click **Advanced** → **Go to
-> Avansa (unsafe)** to continue. We're currently going through Google's
-> standard verification review (submitted June 2026; typical turnaround
-> 4-6 weeks). The warning disappears automatically once review completes
-> — nothing for you to do at that point. Your calendar data is handled
-> per our Limited Use Disclosure: https://avansa.ai/privacy
+offering a time and write confirmed bookings onto your calendar. Your
+calendar data is handled per our Limited Use Disclosure:
+https://avansa.ai/privacy
 
 **3. Turn on booking when you're ready** (Settings → Availability).
 Booking starts **off** — until you flip it on, the agent captures each
@@ -72,9 +65,9 @@ Avansa
 - **`calendar_account` matters.** The agent books into whichever Google
   account the owner authorizes in step 2. For multi-location or
   shared-calendar setups, confirm which calendar before sending.
-- **After verification approves:** drop the ⚠️ callout, and send a
-  one-line follow-up to already-onboarded pilots: *"Google finished
-  verifying Avansa — you won't see that 'unverified app' warning anymore
-  if you ever reconnect."*
+- **Verification approved 2026-06-11** — the ⚠️ callout has been dropped.
+  Send a one-line follow-up to any pilots onboarded *before* that date:
+  *"Google finished verifying Avansa — you won't see that 'unverified app'
+  warning anymore if you ever reconnect."*
 - **support@avansa.ai** is the Google Group (external posting enabled),
   not an alias — it's monitored. Safe to put in front of customers.

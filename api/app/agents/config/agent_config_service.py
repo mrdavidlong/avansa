@@ -25,7 +25,8 @@ from app.models import (
     Agent,
     Business,
     ServiceCatalogItem,
-    business_booking_enabled,
+    business_booking_link_url,
+    business_booking_mode,
 )
 
 log = structlog.get_logger()
@@ -129,13 +130,13 @@ class AgentConfigService:
 
         biz_tz = pytz.timezone(business.timezone or "America/Los_Angeles")
         now_local = datetime.now(biz_tz)
-        # Omit the date for VAPI — it's baked at deploy time and would go stale.
-        # Chat renders this fresh per conversation so always gets the correct date.
-        today = (
-            None
-            if for_vapi
-            else f"{now_local.strftime('%A, %B')} {now_local.day}, {now_local.year}"
-        )
+        # Omit the date for VAPI — it's baked at deploy time and would go stale;
+        # render_vapi_assistant injects a Liquid expression VAPI resolves per call.
+        # Chat renders this fresh per conversation so always gets the correct
+        # date/time. Include the time (matching the VAPI format) for conversational
+        # grounding — greetings, "are you open now?", "this afternoon". Booking dates
+        # are still resolved by get_availability, not the model (see concierge.j2).
+        today = None if for_vapi else now_local.strftime("%A, %B %-d, %Y at %-I:%M %p")
 
         template = _jinja_env.get_template("concierge.j2")
         return template.render(
@@ -148,9 +149,19 @@ class AgentConfigService:
             agent_instructions=agent_instructions,
             intake_instructions=intake_instructions,
             today=today,
-            # Drives intake-step-5, tool list, and style rules. When False the
-            # agent collects a preferred_time and never offers slots.
-            booking_enabled=business_booking_enabled(business),
+            # Single source of truth for scheduling behavior — drives intake
+            # step 5, the tool list, and the style rules. One of BOOKING_MODES;
+            # see app.models.business_booking_mode.
+            booking_mode=business_booking_mode(business),
+            # The owner's actual scheduling URL (booking_link mode only; None
+            # otherwise). Grounding the real URL in the prompt stops the model
+            # from inventing a placeholder link in web chat — it copies this
+            # exact value instead of guessing.
+            booking_link_url=business_booking_link_url(business),
+            # for_vapi distinguishes the channel: voice (phone) vs web chat. The
+            # booking_link branch shares the booking link differently per channel —
+            # texted on a call, shown inline in chat.
+            is_voice=for_vapi,
         )
 
     async def render_vapi_assistant(self, business_id: str, db: AsyncSession) -> dict[str, Any]:
@@ -192,13 +203,17 @@ class AgentConfigService:
         # and first-token latency dominates UX. See config.Settings.voice_model.
         vapi_model = settings.voice_model
 
-        # Per-business switch — when off, Vapi never sees the booking tools.
-        # graph.run_vapi_tool_call also refuses booking tools on the server
-        # side in case a stale assistant config still exposes them.
-        booking_on = business_booking_enabled(business)
+        # The scheduling mode drives which tools Vapi sees and the shape of
+        # create_lead. graph.run_vapi_tool_call also refuses booking tools on the
+        # server side in case a stale assistant config still exposes them.
+        mode = business_booking_mode(business)
+        booking_on = mode == "calendar"
+        # preferred_time is collected only in "preferred_time" mode, where we
+        # capture a time window but don't book it ourselves. "booking_link" must
+        # NOT ask for a time — the customer self-schedules on the owner's link;
+        # "none" just takes a message; "calendar" books a real slot instead.
+        collect_preferred_time = mode == "preferred_time"
 
-        # create_lead changes shape based on the mode: in lead-capture mode the
-        # agent also passes preferred_time and waits until that's collected.
         create_lead_properties: dict[str, Any] = {
             "customer_name": {"type": "string"},
             "customer_phone": {"type": "string"},
@@ -206,7 +221,7 @@ class AgentConfigService:
             "urgency": {"type": "string", "enum": ["normal", "emergency"]},
             "address": {"type": "string"},
         }
-        if not booking_on:
+        if collect_preferred_time:
             create_lead_properties["preferred_time"] = {
                 "type": "string",
                 "description": (
@@ -215,17 +230,27 @@ class AgentConfigService:
                     "business will follow up to confirm a real time."
                 ),
             }
-        create_lead_description = (
-            "Internal tool: save the customer's request immediately once you have their name, "
-            "phone number, and the service they need. Do not wait until a slot "
-            "is confirmed. Never tell the customer you created a lead, record, "
-            "CRM entry, or lead ID; simply say you have their information."
-        ) if booking_on else (
-            "Internal tool: save the customer's complete request. Wait until you have "
-            "name, phone, service type, AND preferred_time before calling — the goal is "
-            "a single complete record for the business to act on. Never tell the customer "
-            "you created a lead, record, or CRM entry."
-        )
+        if booking_on:
+            create_lead_description = (
+                "Internal tool: save the customer's request immediately once you have their name, "
+                "phone number, and the service they need. Do not wait until a slot "
+                "is confirmed. Never tell the customer you created a lead, record, "
+                "CRM entry, or lead ID; simply say you have their information."
+            )
+        elif collect_preferred_time:
+            create_lead_description = (
+                "Internal tool: save the customer's complete request. Wait until you have "
+                "name, phone, service type, AND preferred_time before calling — the goal is "
+                "a single complete record for the business to act on. Never tell the customer "
+                "you created a lead, record, or CRM entry."
+            )
+        else:  # mode == "none" — pure message-taker, no preferred_time
+            create_lead_description = (
+                "Internal tool: save the customer's request once you have their name, "
+                "phone number, and the service they need. Do not ask for or wait on a "
+                "preferred time — the team follows up directly. Never tell the customer "
+                "you created a lead, record, or CRM entry."
+            )
 
         _tools: list[dict[str, Any]] = [
             {
@@ -438,6 +463,36 @@ class AgentConfigService:
         ]
 
         _tools.extend(booking_tools if booking_on else lead_capture_tools)
+
+        # SMS booking-link tool — only when the owner enabled texting AND set a
+        # URL. Most useful in lead-capture mode (no calendar), but harmless when
+        # booking is on, so we gate purely on the SMS feature flag.
+        if business_booking_link_url(business) is not None:
+            _tools.append({
+                "type": "function",
+                "function": {
+                    "name": "send_booking_link",
+                    "description": (
+                        "Text the customer this business's online booking link so they can "
+                        "schedule themselves. Use when the caller wants to book and we don't "
+                        "offer specific times. Call ONLY after the customer agrees to receive "
+                        "a text and you've confirmed their mobile number."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "customer_phone": {
+                                "type": "string",
+                                "description": (
+                                    "The customer's mobile number to text. Omit to use the "
+                                    "number already collected on this call."
+                                ),
+                            },
+                        },
+                        "required": [],
+                    },
+                },
+            })
 
         _tools.extend([
             {

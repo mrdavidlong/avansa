@@ -31,6 +31,31 @@ from app.models import (
 pytestmark = pytest.mark.asyncio
 
 
+def _future_local_utc(
+    local_hour: int,
+    *,
+    weekday: int | None = None,
+    days_ahead: int = 7,
+    tz: str = "America/Los_Angeles",
+) -> datetime:
+    """Return a UTC datetime `days_ahead`+ days out at `local_hour` local time.
+
+    If `weekday` is given (Mon=0…Sun=6), roll forward to the next matching
+    weekday so callers that also seed ProviderAvailability(weekday=...) stay
+    aligned. Using a date relative to today keeps booking tests in the future as
+    real time advances — get_availability filters out slots in the past, so
+    hardcoded calendar dates silently rot into zero-availability failures.
+    """
+    import pytz
+
+    local_tz = pytz.timezone(tz)
+    d = date.today() + timedelta(days=days_ahead)
+    if weekday is not None:
+        while d.weekday() != weekday:
+            d += timedelta(days=1)
+    return local_tz.localize(datetime.combine(d, time(local_hour, 0))).astimezone(timezone.utc)
+
+
 async def test_parse_next_weekday_uses_nearest_upcoming_day() -> None:
     start, end = _parse_date_preference("next Thursday")
 
@@ -848,7 +873,7 @@ async def test_create_booking_uses_conversation_lead_when_argument_is_stale(
                 "lead_id": str(stale_lead_id),
                 "provider_id": str(provider_id),
                 "service_type": "Furnace Repair",
-                "start_time": datetime(2026, 5, 21, 20, 0, tzinfo=timezone.utc).isoformat(),
+                "start_time": _future_local_utc(13, weekday=3).isoformat(),
             }
         )
     finally:
@@ -981,7 +1006,7 @@ async def test_create_booking_uses_native_adapter_without_google_integration(
             "lead_id": str(lead_id),
             "provider_id": str(provider_id),
             "service_type": "Furnace Repair",
-            "start_time": datetime(2026, 5, 21, 20, 0, tzinfo=timezone.utc).isoformat(),
+            "start_time": _future_local_utc(13, weekday=3).isoformat(),
         })
     finally:
         db_session.reset(token_db)
@@ -1032,7 +1057,7 @@ async def test_create_booking_routes_to_google_calendar_when_integration_exists(
                 "lead_id": str(lead_id),
                 "provider_id": str(provider_id),
                 "service_type": "Furnace Repair",
-                "start_time": datetime(2026, 5, 21, 20, 0, tzinfo=timezone.utc).isoformat(),
+                "start_time": _future_local_utc(13, weekday=3).isoformat(),
             })
     finally:
         db_session.reset(token_db)
@@ -1116,13 +1141,13 @@ async def _seed_lead_with_booking(
 
 async def test_reschedule_booking_updates_existing_row(db: AsyncSession) -> None:
     """The customer's existing booking is updated in place — no duplicate row."""
-    original_start = datetime(2026, 5, 27, 16, 0, tzinfo=timezone.utc)  # Wed 9 AM PDT
+    original_start = _future_local_utc(9, weekday=2)  # a future Wednesday 9 AM local
     original_end = original_start + timedelta(minutes=90)
     business_id, lead_id, _provider_id, booking_id = await _seed_lead_with_booking(
         db, original_start, original_end
     )
 
-    new_start = datetime(2026, 5, 26, 21, 0, tzinfo=timezone.utc)  # Tue 2 PM PDT
+    new_start = _future_local_utc(14, weekday=1)  # a future Tuesday 2 PM local
 
     token_db = db_session.set(db)
     token_biz = current_business_id.set(str(business_id))

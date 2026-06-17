@@ -12,6 +12,41 @@ interface Message {
   body: string;
 }
 
+// The widget renders message text as a plain text node, so links would
+// otherwise show up as dead text — or, worse, as duplicated raw markdown when
+// the agent emits [text](url). Turn both markdown links and bare URLs into a
+// single clickable anchor each. (The model keeps emitting markdown regardless
+// of the system prompt, so we render it rather than fight it.)
+//   group 1/2 → markdown [label](url); group 3 → bare URL.
+const LINK_RE =
+  /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<]+[^\s<.,:;"')\]])/g;
+
+function renderBody(body: string) {
+  const nodes: (string | JSX.Element)[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  LINK_RE.lastIndex = 0;
+  while ((match = LINK_RE.exec(body)) !== null) {
+    if (match.index > lastIndex) nodes.push(body.slice(lastIndex, match.index));
+    const href = match[2] ?? match[3];
+    const label = match[1] ?? match[3];
+    nodes.push(
+      <a
+        key={match.index}
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        style={{ color: "inherit", textDecoration: "underline" }}
+      >
+        {label}
+      </a>,
+    );
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < body.length) nodes.push(body.slice(lastIndex));
+  return nodes;
+}
+
 function ChatWidget() {
   const params = useSearchParams();
   const businessId = params.get("businessId") ?? "";
@@ -264,7 +299,7 @@ function ChatWidget() {
                     lineHeight: 1.5,
                   }}
                 >
-                  {m.body}
+                  {renderBody(m.body)}
                 </div>
               </div>
             ))}

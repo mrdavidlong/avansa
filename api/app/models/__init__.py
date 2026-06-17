@@ -41,30 +41,67 @@ DEFAULT_BUSINESS_HOURS: dict[str, dict[str, str]] = {
 }
 
 
+# How the AI handles scheduling, as a single per-business mode. One source of
+# truth, stored at settings_json.booking_mode. Replaces the old pair of
+# booking_enabled / sms_booking_link_enabled booleans (backfilled to an explicit
+# mode by the alembic data migration, so the reader below needs no derivation).
+#   none           — pure message-taker; AI never asks for a time or books.
+#   preferred_time — AI asks for a preferred window, captures it on the lead.
+#   booking_link       — AI offers to text the owner's booking link (booking_link_url).
+#   calendar       — AI offers real slots and books them (native or +Google).
+BOOKING_MODES: tuple[str, ...] = ("none", "preferred_time", "booking_link", "calendar")
+DEFAULT_BOOKING_MODE = "none"
+
+
 def default_business_settings() -> dict[str, Any]:
-    # New businesses default to lead-capture-only mode so the AI never books
-    # without explicit owner opt-in. Owners turn booking on from the
-    # Availability tab once they've wired up a calendar (or accepted the
-    # native scheduler) — this becomes the upsell moment.
+    # New businesses default to "no booking" so the AI never books — or even
+    # promises scheduling — without explicit owner opt-in. Owners pick a richer
+    # mode from the Appointment Booking tab once they're ready; that's the
+    # upsell moment.
     return {
         "hours": {
             day: hours.copy()
             for day, hours in DEFAULT_BUSINESS_HOURS.items()
         },
-        "booking_enabled": False,
+        "booking_mode": DEFAULT_BOOKING_MODE,
     }
 
 
-def business_booking_enabled(business: "Business | None") -> bool:
-    """Single source of truth for the booking_enabled flag.
+def business_booking_mode(business: "Business | None") -> str:
+    """Single source of truth for how the AI handles scheduling.
 
-    Defaults True for rows that pre-date the toggle (the key is missing) so
-    existing pilots keep the legacy book-by-default behavior. Brand-new rows
-    written via default_business_settings() get False explicitly.
+    Returns one of BOOKING_MODES. Every business row carries an explicit
+    booking_mode after the backfill migration, so this is a plain read with a
+    conservative fallback: an absent/unknown value (a null business, or a row
+    that somehow predates the field) means "none" — an unidentifiable business
+    must not book.
     """
     if business is None:
-        return True
-    return bool((business.settings_json or {}).get("booking_enabled", True))
+        return DEFAULT_BOOKING_MODE
+    mode = (business.settings_json or {}).get("booking_mode")
+    return mode if mode in BOOKING_MODES else DEFAULT_BOOKING_MODE
+
+
+def business_booking_enabled(business: "Business | None") -> bool:
+    """True only in calendar mode — i.e. the AI may offer slots and book.
+
+    Semantic accessor over business_booking_mode(); the booking tools and the
+    Vapi booking-tool guard gate on this.
+    """
+    return business_booking_mode(business) == "calendar"
+
+
+def business_booking_link_url(business: "Business | None") -> str | None:
+    """The owner's booking link the AI may text, or None when not applicable.
+
+    Returns a URL only in booking_link mode with booking_link_url set; the
+    send_booking_link tool (chat + Vapi) is exposed only when this is non-None,
+    so a half-configured feature is never surfaced.
+    """
+    if business_booking_mode(business) != "booking_link":
+        return None
+    url = ((business.settings_json or {}).get("booking_link_url") or "").strip()
+    return url or None
 
 
 # ── Business & user ─────────────────────────────────────────────

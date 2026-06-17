@@ -18,6 +18,7 @@ from app.api.v1 import (
     overview,
     providers,
     services,
+    sms,
     vapi,
 )
 
@@ -36,5 +37,6 @@ api_v1.include_router(agents.router, prefix="/agents", tags=["agents"])
 api_v1.include_router(services.router, prefix="/services", tags=["services"])
 api_v1.include_router(providers.router, prefix="/providers", tags=["providers"])
 api_v1.include_router(vapi.router, prefix="/vapi", tags=["vapi"])
+api_v1.include_router(sms.router, prefix="/sms", tags=["sms"])
 api_v1.include_router(integrations.router, prefix="/integrations", tags=["integrations"])
 api_v1.include_router(knowledge.router, prefix="/knowledge", tags=["knowledge"])

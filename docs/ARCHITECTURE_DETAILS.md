@@ -185,6 +185,51 @@ context only via tools and the `_build_conversation_state_prompt` injection.
 
 ---
 
+**Q: Web chat — how long does the agent keep "remembering" in the browser? What
+survives a new tab, a new window, or a laptop reboot?**
+
+Server-side a conversation lives forever (it's just Postgres rows). The thing
+that decides whether the *agent* keeps remembering is whether the **browser still
+holds the `conversation_id`** to send back. In V1 the widget keeps that id in
+**React in-memory state only** — there is **no `localStorage`, no
+`sessionStorage`, and no cookie** (`web/app/app/widget/page.tsx:49`):
+
+```ts
+const [conversationId, setConversationId] = useState<string | null>(null);
+```
+
+Flow: the first `POST /chat/message` is sent with `conversation_id: null`, so
+the server creates a fresh `Conversation` (`chat.py:86`) and returns its id; the
+widget stores that id and includes it on every subsequent message
+(`page.tsx:121`), which makes the server reload the **full** prior history
+(`chat.py:97`). The moment that in-memory id is lost, the next message starts a
+brand-new conversation with empty history.
+
+| Scenario | Agent remembers? | Why |
+|---|---|---|
+| Same tab, keep chatting | ✅ Full history | `conversationId` stays in React state; server replays all prior `messages` each turn |
+| Minimize/close the widget bubble and reopen (same page) | ✅ Yes | The open/close toggle is just UI visibility (`open` state) — the conversation state is untouched |
+| Refresh / reload the page | ❌ Fresh start | React state is wiped → `conversationId` resets to `null` → next message creates a new `Conversation` |
+| Open a **new tab** | ❌ No | Separate document, separate JS context, its own `null` state — nothing is shared |
+| Open a **new window** | ❌ No | Same as a new tab |
+| Turn the laptop off and back on | ❌ No | The page is gone; a fresh load = a brand-new conversation |
+
+**Key consequence:** the old conversation's `messages` are never deleted on the
+server, but the widget has **no mechanism to reconnect** to a previous
+`conversation_id` once the browser drops it — so from the visitor's perspective
+that history is orphaned. (The greeting that re-appears on reload is rendered
+client-side from `GET /chat/config` and is **not** persisted as a `Message`, so
+it never becomes part of the replayed history either.)
+
+Unlike phone, web chat has no phone number to match on, so a refreshed/return
+web visitor is effectively anonymous — they are **not** re-linked to their prior
+`Customer`/`Lead`, and none of the cross-conversation memory above applies. If we
+later want web sessions to survive a reload or a return visit, the fix is to
+persist `conversation_id` in `localStorage` (and, for cross-device continuity,
+fold it into the lead/customer identity layer) — a deliberate V1.5 item.
+
+---
+
 **Q: Chat vs. phone — where does the "live" memory of an in-progress call live?**
 
 | | **Chat agent** | **Phone agent (Vapi)** |
@@ -213,6 +258,31 @@ canonical on our side.
 - **Raw call audio:** never stored. We persist Vapi's text transcript only.
 - **Application logs:** rotated after `LOG_RETENTION_DAYS` (default 30,
   `core/config.py:32`) — separate from conversation memory.
+
+---
+
+**Q: Planned — how will a returning customer keep continuity (e.g. reschedule/cancel
+across sessions)? (V1.5 TODO)**
+
+Today a returning customer in a *new* conversation cannot reschedule or cancel, because
+reschedule/cancel and the booking-state injection all key off `conversation.lead_id`
+(`booking_tools.py` reschedule/cancel fall back to it; `_build_conversation_state_prompt`
+at `graph.py:87` only loads the booking for the current conversation's lead). On a fresh
+conversation that field is `null`.
+
+**Agreed direction:** make the **phone number** the durable, channel-symmetric identity key
+(it already matches the `Customer` row in `create_lead`, `lead_tools.py:82`). When the agent
+has the caller's phone — auto-supplied via caller ID on **phone**, asked for in-chat on
+**webchat** — look up the business-scoped customer's most recent open lead + active booking
+and link them onto the current conversation, so the existing reschedule/cancel paths work.
+This intentionally yields **many conversations → one lead/booking**. Memory load is hybrid:
+full thread replay within one live session (already happens), summary + structured
+lead/booking state for a phone-identified returning customer (not a verbatim replay).
+Browser `localStorage` conversation-resume is a separate, optional same-device nicety —
+*not* the backbone, and not required for reschedule/cancel. Because phone-only lookup is
+weak auth, a lightweight verification step (e.g. name-on-file match) gates exposing or
+modifying a booking (CLAUDE.md §3 trust/fallback P0). Full plan, file touch-points, and
+verification steps live in `docs/BACKLOG.md` → "Returning-customer continuity."
 
 ---
 

@@ -23,6 +23,29 @@ log = structlog.get_logger()
 router = APIRouter()
 
 
+async def _opening_message(db: AsyncSession, business: Business) -> str:
+    """Resolve the configured concierge greeting for a business.
+
+    Single source of truth for both the widget's `/config` call and the
+    greeting we persist as the first message of a new conversation, so the
+    saved transcript matches what the customer actually saw.
+    """
+    result = await db.execute(
+        select(Agent)
+        .where(
+            Agent.business_id == business.id,
+            Agent.type == "concierge",
+        )
+        .order_by(Agent.updated_at.desc(), Agent.created_at.desc())
+    )
+    agent = result.scalars().first()
+    return (
+        agent.opening_message
+        if agent and agent.opening_message
+        else f"Hi, you've reached {business.name}. How can I help you today?"
+    )
+
+
 @router.get("/config", response_model=ChatConfigRead, status_code=status.HTTP_200_OK)
 async def chat_config(
     business_id: str,
@@ -38,22 +61,7 @@ async def chat_config(
     if business is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
 
-    result = await db.execute(
-        select(Agent)
-        .where(
-            Agent.business_id == business_uuid,
-            Agent.type == "concierge",
-        )
-        .order_by(Agent.updated_at.desc(), Agent.created_at.desc())
-    )
-    agent = result.scalars().first()
-    opening_message = (
-        agent.opening_message
-        if agent and agent.opening_message
-        else f"Hi, you've reached {business.name}. How can I help you today?"
-    )
-
-    return ChatConfigRead(opening_message=opening_message)
+    return ChatConfigRead(opening_message=await _opening_message(db, business))
 
 
 @router.post("/message", response_model=ChatMessageResponse, status_code=status.HTTP_200_OK)
@@ -92,6 +100,17 @@ async def chat_message(
         db.add(conversation)
         await db.flush()
         await db.refresh(conversation)
+
+        # Persist the opening greeting the widget showed as the first message,
+        # so the saved transcript starts where the customer's view did.
+        greeting = Message(
+            conversation_id=conversation.id,
+            direction="out",
+            sender_type="ai",
+            body=await _opening_message(db, business),
+        )
+        db.add(greeting)
+        await db.flush()
 
     # Load prior messages so the agent can reconstruct conversation history.
     prior_result = await db.execute(
