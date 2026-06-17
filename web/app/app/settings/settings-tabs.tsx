@@ -23,7 +23,6 @@ import {
   type Provider,
   type AvailabilitySlotInput,
 } from "@/lib/api";
-import { IntegrationsTab } from "./integrations-tab";
 
 const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -117,7 +116,7 @@ interface Props {
   live: boolean;
 }
 
-const VALID_TABS = ["services", "availability", "profile", "concierge", "integrations", "knowledge"];
+const VALID_TABS = ["services", "availability", "profile", "concierge", "knowledge"];
 
 export function SettingsTabs({
   initialBusiness,
@@ -128,7 +127,7 @@ export function SettingsTabs({
 }: Props) {
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab") ?? "";
-  const defaultTab = VALID_TABS.includes(tabParam) ? tabParam : "services";
+  const defaultTab = VALID_TABS.includes(tabParam) ? tabParam : "profile";
 
   const [business, setBusiness] = useState<Business | null>(initialBusiness);
   const [services, setServices] = useState<ServiceCatalogItem[]>(initialServices);
@@ -139,13 +138,20 @@ export function SettingsTabs({
   return (
     <Tabs defaultValue={defaultTab}>
       <TabsList>
-        <TabsTrigger value="services">Services &amp; Pricing</TabsTrigger>
-        <TabsTrigger value="availability">Appointment Booking</TabsTrigger>
         <TabsTrigger value="profile">Business Profile</TabsTrigger>
-        <TabsTrigger value="concierge">Concierge Agent</TabsTrigger>
-        <TabsTrigger value="integrations">Integrations</TabsTrigger>
+        <TabsTrigger value="services">Services &amp; Pricing</TabsTrigger>
         <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
+        <TabsTrigger value="availability">Appointment Booking</TabsTrigger>
+        <TabsTrigger value="concierge">Concierge Agent</TabsTrigger>
       </TabsList>
+      <TabsContent value="profile">
+        <ProfileTab
+          initialBusiness={business}
+          voiceAgentEnabled={voiceAgentEnabled}
+          live={live}
+          onBusinessChange={setBusiness}
+        />
+      </TabsContent>
       <TabsContent value="services">
         <ServicesTab
           initialServices={services}
@@ -154,6 +160,9 @@ export function SettingsTabs({
           onServicesChange={setServices}
         />
       </TabsContent>
+      <TabsContent value="knowledge">
+        <KnowledgeTab live={live} />
+      </TabsContent>
       <TabsContent value="availability">
         <AvailabilityTab
           initialProviders={providers}
@@ -161,14 +170,6 @@ export function SettingsTabs({
           voiceAgentEnabled={voiceAgentEnabled}
           live={live}
           onProvidersChange={setProviders}
-          onBusinessChange={setBusiness}
-        />
-      </TabsContent>
-      <TabsContent value="profile">
-        <ProfileTab
-          initialBusiness={business}
-          voiceAgentEnabled={voiceAgentEnabled}
-          live={live}
           onBusinessChange={setBusiness}
         />
       </TabsContent>
@@ -182,12 +183,6 @@ export function SettingsTabs({
           onBusinessChange={setBusiness}
           live={live}
         />
-      </TabsContent>
-      <TabsContent value="integrations">
-        <IntegrationsTab live={live} />
-      </TabsContent>
-      <TabsContent value="knowledge">
-        <KnowledgeTab live={live} />
       </TabsContent>
     </Tabs>
   );
@@ -315,6 +310,10 @@ function ServicesTab({
             )}
           </div>
         </div>
+        <p className="mt-1 text-xs text-slate-500">
+          Each service&apos;s duration sets how long the appointment blocks on the
+          calendar when booking mode is &ldquo;Book on a calendar.&rdquo;
+        </p>
       </CardHeader>
       <CardContent className="p-0">
         <table className="w-full text-sm">
@@ -532,6 +531,11 @@ function AvailabilityTab({
   const [smsUrl, setSmsUrl] = useState(
     ((initialBusiness?.settings_json ?? {}) as Record<string, unknown>).booking_link_url as string ?? ""
   );
+  // Gap-between-appointments minutes (calendar mode) — padding reserved around
+  // each booking so back-to-back slots aren't offered. Defaults to 0 (no gap).
+  const [appointmentGap, setAppointmentGap] = useState(
+    String(((initialBusiness?.settings_json ?? {}) as Record<string, unknown>).appointment_gap_min ?? 0)
+  );
   const [savingMode, setSavingMode] = useState(false);
   const [modeSaved, setModeSaved] = useState(false);
   const [modeError, setModeError] = useState("");
@@ -542,6 +546,8 @@ function AvailabilityTab({
   const [googleConnected, setGoogleConnected] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(true);
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
     if (!live) {
       setGoogleLoading(false);
@@ -554,11 +560,41 @@ function AvailabilityTab({
       .finally(() => setGoogleLoading(false));
   }, [live]);
 
+  // Show a success toast when Google redirects back here after OAuth
+  // (callback lands on /settings?tab=availability&connected=1).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("connected") === "1") {
+      setToast("Google Calendar connected. New bookings will sync automatically.");
+      const url = new URL(window.location.href);
+      url.searchParams.delete("connected");
+      window.history.replaceState({}, "", url.toString());
+      api
+        .listIntegrations()
+        .then((rows) => setGoogleConnected(rows.some((i) => i.provider === "google_calendar")))
+        .catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
   async function saveBookingMode() {
     if (!live || !initialBusiness) return;
     const trimmed = smsUrl.trim();
     if (bookingMode === "booking_link" && !/^https?:\/\/.+/i.test(trimmed)) {
       setModeError("Enter a valid booking link starting with http:// or https://");
+      return;
+    }
+    const gapMin = Number(appointmentGap);
+    if (
+      bookingMode === "calendar" &&
+      (!Number.isInteger(gapMin) || gapMin < 0)
+    ) {
+      setModeError("Gap between appointments must be a whole number of minutes (0 or more).");
       return;
     }
     setModeError("");
@@ -569,6 +605,7 @@ function AvailabilityTab({
         booking_mode: bookingMode,
       };
       if (bookingMode === "booking_link") settings_json.booking_link_url = trimmed;
+      if (bookingMode === "calendar") settings_json.appointment_gap_min = gapMin;
       const updated = await api.updateBusiness({ settings_json });
       onBusinessChange(updated);
       // The Vapi assistant exposes a different tool set per mode; resync so the
@@ -596,6 +633,8 @@ function AvailabilityTab({
     try {
       await api.disconnectGoogle();
       setGoogleConnected(false);
+      setShowDisconnectConfirm(false);
+      setToast("Google Calendar disconnected.");
     } finally {
       setGoogleBusy(false);
     }
@@ -650,6 +689,11 @@ function AvailabilityTab({
 
   return (
     <div className="space-y-6">
+      {toast && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-700">
+          {toast}
+        </div>
+      )}
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
@@ -704,48 +748,152 @@ function AvailabilityTab({
                       </div>
                     </div>
                   )}
-
-                  {/* calendar: native vs native + Google Calendar. The Google
-                      connection (Integrations) is the source of truth. */}
-                  {opt.value === "calendar" && bookingMode === "calendar" && (
-                    <div className="mt-3 flex max-w-lg flex-col gap-2">
-                      <div className="text-xs font-medium text-slate-600">Calendar</div>
-                      {googleLoading ? (
-                        <span className="text-xs text-slate-400">Checking Google Calendar…</span>
-                      ) : (
-                        <>
-                          <div className="text-xs text-slate-500">
-                            {googleConnected
-                              ? "Native scheduler + Google Calendar — new bookings sync to your Google Calendar."
-                              : "Native scheduler — bookings live in Avansa. Connect Google Calendar to also sync them there."}
-                          </div>
-                          {live &&
-                            (googleConnected ? (
-                              <button
-                                type="button"
-                                onClick={disconnectGoogle}
-                                disabled={googleBusy}
-                                className="w-fit rounded-md border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-                              >
-                                {googleBusy ? "Working…" : "Disconnect Google Calendar"}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={connectGoogle}
-                                disabled={googleBusy}
-                                className="w-fit rounded-md border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-                              >
-                                {googleBusy ? "Redirecting…" : "Connect Google Calendar"}
-                              </button>
-                            ))}
-                        </>
-                      )}
-                    </div>
-                  )}
                 </div>
               </label>
             ))}
+
+            {/* Calendar config nested directly under the "Book on a calendar"
+                option (the last radio). Rendered as a sibling of the labels —
+                not inside one — so its controls don't retrigger the radio. */}
+            {bookingMode === "calendar" && (
+              <div className="ml-7 space-y-4">
+                {/* Google Calendar connection */}
+                <div className="rounded-md border border-slate-200 p-4">
+                  <div className="text-sm font-medium text-slate-800">Calendar</div>
+                  {googleLoading ? (
+                    <span className="text-xs text-slate-400">Checking Google Calendar…</span>
+                  ) : (
+                    <div className="mt-2 flex max-w-lg flex-col gap-2">
+                      <div className="text-sm text-slate-500">
+                        {googleConnected
+                          ? "Native scheduler + Google Calendar — new bookings sync to your Google Calendar."
+                          : "Native scheduler — bookings live in Avansa. Connect Google Calendar to also sync them there."}
+                      </div>
+                      {live &&
+                        (googleConnected ? (
+                          <button
+                            type="button"
+                            onClick={() => setShowDisconnectConfirm(true)}
+                            disabled={googleBusy}
+                            className="w-fit rounded-md border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            Disconnect Google Calendar
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={connectGoogle}
+                            disabled={googleBusy}
+                            className="w-fit rounded-md border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            {googleBusy ? "Redirecting…" : "Connect Google Calendar"}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Gap between appointments — padding reserved around each
+                    booking so the AI never offers back-to-back slots. Saved
+                    with the booking mode. */}
+                <div className="rounded-md border border-slate-200 p-4">
+                  <label className="flex flex-col gap-1.5 text-sm">
+                    <span className="font-medium text-slate-800">
+                      Gap between appointments
+                    </span>
+                    <span className="text-slate-500">
+                      Padding reserved around every booking so back-to-back slots
+                      aren&apos;t offered. Set to 0 for in-office appointments.
+                    </span>
+                    <div className="mt-1 flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        step={5}
+                        value={appointmentGap}
+                        onChange={(e) => {
+                          setModeError("");
+                          setAppointmentGap(e.target.value);
+                        }}
+                        disabled={!live}
+                        className="w-24 rounded-md border border-slate-200 px-3 py-2 disabled:bg-slate-50 disabled:text-slate-400"
+                      />
+                      <span className="text-slate-500">minutes</span>
+                    </div>
+                    {modeError && <span className="text-xs text-rose-600">{modeError}</span>}
+                  </label>
+                </div>
+
+                {/* Per-provider weekly schedules */}
+                {initialProviders.map((provider) => (
+                  <div key={provider.id} className="rounded-md border border-slate-200 p-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-semibold text-slate-900">{provider.name}</h3>
+                      {live && (
+                        <div className="flex items-center gap-3">
+                          {saved === provider.id && (
+                            <span className="text-xs text-emerald-600">Saved</span>
+                          )}
+                          <button
+                            onClick={() => saveProvider(provider.id)}
+                            disabled={saving === provider.id}
+                            className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+                          >
+                            {saving === provider.id ? "Saving…" : "Save schedule"}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="mt-3 space-y-2">
+                      {WEEKDAY_LABELS.map((label, dayIndex) => {
+                        const slot = schedules[provider.id]?.[dayIndex] ?? null;
+                        return (
+                          <div key={dayIndex} className="flex items-center gap-4 text-sm">
+                            <label className="flex w-28 items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={slot !== null}
+                                onChange={() => live && toggle(provider.id, dayIndex)}
+                                disabled={!live}
+                                className="rounded border-slate-300"
+                              />
+                              <span className={slot ? "font-medium text-slate-800" : "text-slate-400"}>
+                                {label}
+                              </span>
+                            </label>
+                            {slot ? (
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="time"
+                                  value={slot.start}
+                                  onChange={(e) =>
+                                    setTime(provider.id, dayIndex, "start", e.target.value)
+                                  }
+                                  disabled={!live}
+                                  className="rounded border border-slate-200 px-2 py-1 text-sm disabled:bg-slate-50 disabled:text-slate-400"
+                                />
+                                <span className="text-slate-400">–</span>
+                                <input
+                                  type="time"
+                                  value={slot.end}
+                                  onChange={(e) =>
+                                    setTime(provider.id, dayIndex, "end", e.target.value)
+                                  }
+                                  disabled={!live}
+                                  className="rounded border border-slate-200 px-2 py-1 text-sm disabled:bg-slate-50 disabled:text-slate-400"
+                                />
+                              </div>
+                            ) : (
+                              <span className="text-xs italic text-slate-400">Off</span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {live && (
@@ -762,94 +910,43 @@ function AvailabilityTab({
         </CardContent>
       </Card>
 
-      {bookingMode !== "calendar" && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-          Provider availability is locked unless booking mode is &ldquo;Book on a
-          calendar&rdquo; — in the other modes the AI isn&apos;t scheduling
-          appointments. Switch to &ldquo;Book on a calendar&rdquo; above to edit
-          these schedules.
+      {/* Disconnect confirmation dialog */}
+      {showDisconnectConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
+          <div className="mx-4 w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <h3 className="text-base font-semibold text-slate-900">Disconnect Google Calendar?</h3>
+            <div className="mt-3 space-y-2 text-sm text-slate-600">
+              <p>
+                Future bookings will no longer sync to Google Calendar and will be
+                managed by Avansa only.
+              </p>
+              <p>
+                Your existing Google Calendar events will remain in your calendar
+                but won&apos;t be updated if bookings change.
+              </p>
+              <p>
+                Upcoming bookings already synced to Google will continue to appear
+                in Avansa — they just won&apos;t stay in sync.
+              </p>
+            </div>
+            <div className="mt-5 flex justify-end gap-3">
+              <button
+                onClick={() => setShowDisconnectConfirm(false)}
+                className="rounded-md border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={disconnectGoogle}
+                disabled={googleBusy}
+                className="rounded-md bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {googleBusy ? "Disconnecting…" : "Disconnect"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
-
-      {/* Lock the controls below outside calendar mode so owners can't
-          accidentally edit schedules that aren't doing anything. Each input
-          combines the existing !live (read-only) guard with the mode check. */}
-      <fieldset disabled={bookingMode !== "calendar"} className="space-y-6 disabled:cursor-not-allowed disabled:opacity-60">
-        {initialProviders.map((provider) => {
-          const controlsDisabled = !live || bookingMode !== "calendar";
-          return (
-        <Card key={provider.id}>
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-slate-900">{provider.name}</h2>
-              {live && (
-                <div className="flex items-center gap-3">
-                  {saved === provider.id && (
-                    <span className="text-xs text-emerald-600">Saved</span>
-                  )}
-                  <button
-                    onClick={() => saveProvider(provider.id)}
-                    disabled={saving === provider.id || bookingMode !== "calendar"}
-                    className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
-                  >
-                    {saving === provider.id ? "Saving…" : "Save schedule"}
-                  </button>
-                </div>
-              )}
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
-              {WEEKDAY_LABELS.map((label, dayIndex) => {
-                const slot = schedules[provider.id]?.[dayIndex] ?? null;
-                return (
-                  <div key={dayIndex} className="flex items-center gap-4 text-sm">
-                    <label className="flex w-28 items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={slot !== null}
-                        onChange={() => !controlsDisabled && toggle(provider.id, dayIndex)}
-                        disabled={controlsDisabled}
-                        className="rounded border-slate-300"
-                      />
-                      <span className={slot ? "font-medium text-slate-800" : "text-slate-400"}>
-                        {label}
-                      </span>
-                    </label>
-                    {slot ? (
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="time"
-                          value={slot.start}
-                          onChange={(e) =>
-                            setTime(provider.id, dayIndex, "start", e.target.value)
-                          }
-                          disabled={controlsDisabled}
-                          className="rounded border border-slate-200 px-2 py-1 text-sm disabled:bg-slate-50 disabled:text-slate-400"
-                        />
-                        <span className="text-slate-400">–</span>
-                        <input
-                          type="time"
-                          value={slot.end}
-                          onChange={(e) =>
-                            setTime(provider.id, dayIndex, "end", e.target.value)
-                          }
-                          disabled={controlsDisabled}
-                          className="rounded border border-slate-200 px-2 py-1 text-sm disabled:bg-slate-50 disabled:text-slate-400"
-                        />
-                      </div>
-                    ) : (
-                      <span className="text-xs italic text-slate-400">Off</span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
-          );
-        })}
-      </fieldset>
     </div>
   );
 }

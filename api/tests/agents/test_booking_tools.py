@@ -649,7 +649,7 @@ async def test_get_availability_auto_excludes_lead_own_booking(
     local_tz = pytz.timezone("America/Los_Angeles")
 
     # Booking 1:00 PM - 2:30 PM on target_day. Without exclusion this would
-    # block any slot from 12:40 PM (with 20-min travel buffer) through 2:50 PM.
+    # block any slot from 12:40 PM (with 20-min appointment gap) through 2:50 PM.
     booking_start_utc = local_tz.localize(
         datetime.combine(target_day, time(13, 0))
     ).astimezone(timezone.utc)

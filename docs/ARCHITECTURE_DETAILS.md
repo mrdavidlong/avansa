@@ -472,7 +472,7 @@ No actual call transfer in V1 — the agent delivers the message and Vapi ends t
 **File:** `api/app/adapters/booking/native.py`
 
 **Constants** (lines 33, 38):
-- `TRAVEL_BUFFER_MIN = 20` — 20 min buffer added to both sides of every existing booking
+- `appointment_gap_min` (per-business, `settings_json`, default 0) — gap added to both sides of every existing booking, read via `business_appointment_gap_min()`
 - `SLOT_INCREMENT_MIN = 30` — candidate slots generated every 30 minutes within a provider's window
 
 **`get_availability` walkthrough** — `native.py:57`:
@@ -737,7 +737,7 @@ Business (22222222-...)
 | `NativeCalendarAdapter` class | `api/app/adapters/booking/native.py` | 48 |
 | `get_availability` algorithm | `api/app/adapters/booking/native.py` | 57 |
 | `create_booking` (adapter) | `api/app/adapters/booking/native.py` | 169 |
-| `TRAVEL_BUFFER_MIN = 20` | `api/app/adapters/booking/native.py` | 33 |
+| `business_appointment_gap_min()` | `api/app/models/__init__.py` | 104 |
 | `SLOT_INCREMENT_MIN = 30` | `api/app/adapters/booking/native.py` | 38 |
 | `_raise_if_overlap` | `api/app/adapters/booking/native.py` | 246 |
 | `BookingAdapter` ABC | `api/app/adapters/booking/base.py` | top |

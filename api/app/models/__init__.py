@@ -91,6 +91,30 @@ def business_booking_enabled(business: "Business | None") -> bool:
     return business_booking_mode(business) == "calendar"
 
 
+# Minutes of gap padded around every booking when generating slots and checking
+# overlaps. Owner-adjustable (Appointment Booking → "Book on a calendar").
+# Defaults to 0 — the vertical-flexible default, since in-office verticals (med
+# spa, salon, dental, legal) book back-to-back. Field-service owners
+# (HVAC/plumbing) set a gap explicitly; the seed business does so. The booking
+# adapters read it via business_appointment_gap_min() — one source of truth.
+DEFAULT_APPOINTMENT_GAP_MIN = 0
+
+
+def business_appointment_gap_min(business: "Business | None") -> int:
+    """Gap minutes enforced between a provider's consecutive bookings.
+
+    Stored at settings_json.appointment_gap_min. Falls back to
+    DEFAULT_APPOINTMENT_GAP_MIN for an absent/invalid value, and clamps negatives
+    away (a negative gap would let bookings overlap).
+    """
+    if business is None:
+        return DEFAULT_APPOINTMENT_GAP_MIN
+    raw = (business.settings_json or {}).get("appointment_gap_min")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return DEFAULT_APPOINTMENT_GAP_MIN
+    return int(raw) if raw >= 0 else DEFAULT_APPOINTMENT_GAP_MIN
+
+
 def business_booking_link_url(business: "Business | None") -> str | None:
     """The owner's booking link the AI may text, or None when not applicable.
 

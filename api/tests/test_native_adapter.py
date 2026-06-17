@@ -16,7 +16,6 @@ from app.adapters.booking import (
     OverlapError,
     ReschedulePayload,
 )
-from app.adapters.booking.native import TRAVEL_BUFFER_MIN
 from app.models import (
     Booking,
     Business,
@@ -26,6 +25,10 @@ from app.models import (
 )
 
 pytestmark = pytest.mark.asyncio
+
+# The product default buffer is now 0; these tests exercise buffering, so the
+# seeded business sets this explicitly via settings_json.appointment_gap_min.
+APPOINTMENT_GAP_MIN = 20
 
 
 PT = zoneinfo.ZoneInfo("America/Los_Angeles")
@@ -49,6 +52,7 @@ async def _seed(db) -> World:
         timezone="America/Los_Angeles",
         vertical="hvac",
         plan="standard",
+        settings_json={"appointment_gap_min": APPOINTMENT_GAP_MIN},
     )
     db.add(biz)
     svc = ServiceCatalogItem(
@@ -151,7 +155,7 @@ async def test_create_booking_overlap_rejected(db):
         )
 
 
-async def test_create_booking_travel_buffer_enforced(db):
+async def test_create_booking_appointment_gap_enforced(db):
     w = await _seed(db)
     adapter = NativeCalendarAdapter(db, w.business_id)
 
@@ -162,7 +166,7 @@ async def test_create_booking_travel_buffer_enforced(db):
         _payload(w, provider_id=w.provider_id, start=start, end=end)
     )
 
-    buffer = timedelta(minutes=TRAVEL_BUFFER_MIN)
+    buffer = timedelta(minutes=APPOINTMENT_GAP_MIN)
 
     # 15-min gap after the first booking is inside the buffer — rejected
     with pytest.raises(OverlapError):
@@ -189,7 +193,7 @@ async def test_create_booking_travel_buffer_enforced(db):
 
 
 async def test_create_booking_different_provider_ok(db):
-    """Travel buffer applies per provider — Carlos can book during Mike's slot."""
+    """Appointment gap applies per provider — Carlos can book during Mike's slot."""
     w = await _seed(db)
     adapter = NativeCalendarAdapter(db, w.business_id)
 
@@ -326,7 +330,7 @@ async def test_availability_respects_existing_bookings(db):
         ), f"slot {s.start_time}–{s.end_time} overlaps existing booking"
 
 
-async def test_availability_travel_buffer_enforced(db):
+async def test_availability_appointment_gap_enforced(db):
     """No slot may fall within ±20 min of an existing booking for the provider."""
     w = await _seed(db)
     adapter = NativeCalendarAdapter(db, w.business_id)
@@ -347,12 +351,12 @@ async def test_availability_travel_buffer_enforced(db):
             provider_id=w.provider_id,
         )
     )
-    buffer = timedelta(minutes=TRAVEL_BUFFER_MIN)
+    buffer = timedelta(minutes=APPOINTMENT_GAP_MIN)
     busy_start = booked_start - buffer  # 9:40
     busy_end = booked_end + buffer  # 11:20
     for s in slots:
         assert not (s.start_time < busy_end and s.end_time > busy_start), (
-            f"slot {s.start_time}–{s.end_time} sits inside travel buffer "
+            f"slot {s.start_time}–{s.end_time} sits inside appointment gap "
             f"[{busy_start}, {busy_end}]"
         )
 
@@ -414,3 +418,44 @@ async def test_availability_other_business_isolated(db):
     )
     # Service belongs to the wrong business — adapter must return empty
     assert slots == []
+
+
+async def test_appointment_gap_per_business_zero_allows_back_to_back(db):
+    """With the default 0 buffer, a provider can be booked with no gap."""
+    w = await _seed(db)
+    biz = await db.get(Business, w.business_id)
+    biz.settings_json = {**biz.settings_json, "appointment_gap_min": 0}
+    await db.flush()
+
+    adapter = NativeCalendarAdapter(db, w.business_id)
+    mon_8 = _next_monday_8am_pt()
+    start = mon_8 + timedelta(hours=2)  # 10am
+    end = start + timedelta(hours=1)  # 11am
+    await adapter.create_booking(
+        _payload(w, provider_id=w.provider_id, start=start, end=end)
+    )
+
+    # Immediately adjacent (11am) must succeed when there's no appointment gap.
+    res = await adapter.create_booking(
+        _payload(w, provider_id=w.provider_id, start=end, end=end + timedelta(hours=1))
+    )
+    assert res.booking_id is not None
+
+
+async def test_business_appointment_gap_min_reader():
+    """Reader returns the configured value, clamping invalid/negative to default."""
+    from app.models import DEFAULT_APPOINTMENT_GAP_MIN, business_appointment_gap_min
+
+    assert DEFAULT_APPOINTMENT_GAP_MIN == 0
+    assert business_appointment_gap_min(None) == DEFAULT_APPOINTMENT_GAP_MIN
+
+    b = Business(name="x", timezone="UTC", vertical="hvac", settings_json={})
+    assert business_appointment_gap_min(b) == DEFAULT_APPOINTMENT_GAP_MIN  # unset → default
+    b.settings_json = {"appointment_gap_min": 30}
+    assert business_appointment_gap_min(b) == 30
+    b.settings_json = {"appointment_gap_min": 0}
+    assert business_appointment_gap_min(b) == 0
+    b.settings_json = {"appointment_gap_min": -5}  # negative → default
+    assert business_appointment_gap_min(b) == DEFAULT_APPOINTMENT_GAP_MIN
+    b.settings_json = {"appointment_gap_min": True}  # bool is not a valid count
+    assert business_appointment_gap_min(b) == DEFAULT_APPOINTMENT_GAP_MIN

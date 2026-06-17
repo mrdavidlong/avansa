@@ -224,7 +224,7 @@ scheduled → no_show        (customer didn't show; triggers no-show follow-up i
 
 ### 8.7 Google Calendar integration — connect/disconnect behavior
 
-Google Calendar is opt-in per business via Settings → Integrations. The owner authenticates with OAuth; from that point, Avansa creates a Google Calendar event for every new booking and updates/deletes it on reschedule/cancel.
+Google Calendar is opt-in per business via Settings → Appointment Booking (the "Book on a calendar" option). The owner authenticates with OAuth; from that point, Avansa creates a Google Calendar event for every new booking and updates/deletes it on reschedule/cancel.
 
 **Turning ON Google Calendar:**
 - Only bookings created **after** the connection point sync to Google Calendar.

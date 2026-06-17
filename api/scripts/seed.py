@@ -270,6 +270,10 @@ async def seed(session: AsyncSession) -> None:
                 # to exercise get_availability / create_booking end to end.
                 # Real new businesses default to "none" (no booking).
                 "booking_mode": "calendar",
+                # HVAC techs drive between jobs — opt into a 20-min gap between
+                # appointments so back-to-back slots aren't offered. New
+                # businesses default to 0 (in-office verticals book back-to-back).
+                "appointment_gap_min": 20,
                 "address": "Bellevue, WA",
                 "service_area_radius_miles": 25,
                 "emergency_after_hours": True,

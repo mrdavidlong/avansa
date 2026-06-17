@@ -9,7 +9,6 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.booking.native import TRAVEL_BUFFER_MIN
 from app.agents.adapters import AvailabilityRequest, BookingPayload, NativeCalendarAdapter
 from app.models import (
     Booking,
@@ -18,6 +17,10 @@ from app.models import (
     ProviderAvailability,
     ServiceCatalogItem,
 )
+
+# The product default buffer is now 0; this fixture sets it explicitly so the
+# buffer assertions below remain meaningful.
+APPOINTMENT_GAP_MIN = 20
 
 BUSINESS_ID = uuid.uuid4()
 SERVICE_ID = uuid.uuid4()
@@ -33,6 +36,7 @@ async def seeded(db: AsyncSession):
         timezone="America/Los_Angeles",
         vertical="hvac",
         plan="starter",
+        settings_json={"appointment_gap_min": APPOINTMENT_GAP_MIN},
     )
     db.add(biz)
 
@@ -162,7 +166,7 @@ async def test_get_availability_respects_existing_booking(db: AsyncSession, seed
 
 
 @pytest.mark.asyncio
-async def test_get_availability_respects_travel_buffer(db: AsyncSession, seeded: Business) -> None:
+async def test_get_availability_respects_appointment_gap(db: AsyncSession, seeded: Business) -> None:
     """Availability should not offer slots that booking creation would reject."""
     import pytz
 
@@ -197,12 +201,12 @@ async def test_get_availability_respects_travel_buffer(db: AsyncSession, seeded:
         )
     )
 
-    buffer = timedelta(minutes=TRAVEL_BUFFER_MIN)
+    buffer = timedelta(minutes=APPOINTMENT_GAP_MIN)
     busy_start = booked_start - buffer
     busy_end = booked_end + buffer
     for slot in slots:
         assert not (slot.start < busy_end and slot.end > busy_start), (
-            f"Slot {slot.label()} overlaps travel buffer around existing booking"
+            f"Slot {slot.label()} overlaps appointment gap around existing booking"
         )
 
 

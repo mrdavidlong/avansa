@@ -25,12 +25,18 @@ from app.adapters.booking.base import (
     ReschedulePayload,
     Slot,
 )
-from app.models import Booking, Business, Provider, ProviderAvailability, ServiceCatalogItem
+from app.models import (
+    Booking,
+    Business,
+    Provider,
+    ProviderAvailability,
+    ServiceCatalogItem,
+    business_appointment_gap_min,
+)
 
-# 20-minute travel buffer between consecutive bookings for the same provider.
-# Spec: ARCHITECTURE §5 (V1 deterministic, fixed buffer); refined to 20m for
-# this adapter.
-TRAVEL_BUFFER_MIN = 20
+# Gap (minutes) between consecutive bookings for the same provider is
+# per-business: stored at settings_json.appointment_gap_min and read via
+# business_appointment_gap_min() (default 0). Spec: ARCHITECTURE §5.
 
 # Candidate slot starts are spaced this often within a provider's daily window.
 # 30 min is dense enough for 60- and 90-minute services without blowing up the
@@ -93,7 +99,7 @@ class NativeCalendarAdapter(BookingAdapter):
                 (r.start_time, r.end_time)
             )
 
-        buffer = timedelta(minutes=TRAVEL_BUFFER_MIN)
+        gap = timedelta(minutes=business_appointment_gap_min(business))
         date_from = _ensure_aware(request.date_from)
         date_to = _ensure_aware(request.date_to)
         now_utc = datetime.now(timezone.utc)
@@ -105,14 +111,14 @@ class NativeCalendarAdapter(BookingAdapter):
                     .where(Booking.business_id == self.business_id)
                     .where(Booking.provider_id.in_(provider_ids))
                     .where(Booking.status != "cancelled")
-                    .where(Booking.start_time < date_to + buffer)
-                    .where(Booking.end_time > date_from - buffer)
+                    .where(Booking.start_time < date_to + gap)
+                    .where(Booking.end_time > date_from - gap)
                 )
             )
             .scalars()
             .all()
         )
-        # Inflate each existing booking by the travel buffer on BOTH sides
+        # Inflate each existing booking by the appointment gap on BOTH sides
         # — keeps the overlap test below symmetric regardless of which side
         # a candidate slot falls on.
         busy: dict[UUID, list[tuple[datetime, datetime]]] = {}
@@ -121,7 +127,7 @@ class NativeCalendarAdapter(BookingAdapter):
                 continue
             b_start = _ensure_aware(b.start_time)
             b_end = _ensure_aware(b.end_time)
-            busy.setdefault(b.provider_id, []).append((b_start - buffer, b_end + buffer))
+            busy.setdefault(b.provider_id, []).append((b_start - gap, b_end + gap))
 
         increment = timedelta(minutes=SLOT_INCREMENT_MIN)
         slots: list[Slot] = []
@@ -249,7 +255,8 @@ class NativeCalendarAdapter(BookingAdapter):
         end: datetime,
         exclude_booking_id: UUID | None = None,
     ) -> None:
-        buffer = timedelta(minutes=TRAVEL_BUFFER_MIN)
+        business = await self.session.get(Business, self.business_id)
+        gap = timedelta(minutes=business_appointment_gap_min(business))
         start = _ensure_aware(start)
         end = _ensure_aware(end)
         stmt = (
@@ -257,8 +264,8 @@ class NativeCalendarAdapter(BookingAdapter):
             .where(Booking.business_id == self.business_id)
             .where(Booking.provider_id == provider_id)
             .where(Booking.status != "cancelled")
-            .where(Booking.start_time < end + buffer)
-            .where(Booking.end_time > start - buffer)
+            .where(Booking.start_time < end + gap)
+            .where(Booking.end_time > start - gap)
         )
         if exclude_booking_id is not None:
             stmt = stmt.where(Booking.id != exclude_booking_id)

@@ -12,8 +12,14 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.booking.native import TRAVEL_BUFFER_MIN
-from app.models import Booking, Business, Provider, ProviderAvailability, ServiceCatalogItem
+from app.models import (
+    Booking,
+    Business,
+    Provider,
+    ProviderAvailability,
+    ServiceCatalogItem,
+    business_appointment_gap_min,
+)
 
 from .base import AvailabilityRequest, BookingAdapter, BookingPayload, BookingResult, Slot
 
@@ -118,9 +124,9 @@ class NativeCalendarAdapter(BookingAdapter):
                 current_slot_keys.add((str(b.provider_id), start_utc))
         # Group by provider_id for fast lookup.
         # Treat naive datetimes as UTC (SQLite test DB doesn't persist tzinfo).
-        # Inflate each booking with the same travel buffer enforced at booking
+        # Inflate each booking with the same appointment gap enforced at booking
         # creation time so we never offer a slot that create_booking rejects.
-        travel_buffer = timedelta(minutes=TRAVEL_BUFFER_MIN)
+        appointment_gap = timedelta(minutes=business_appointment_gap_min(business))
         def _utc(dt: datetime) -> datetime:
             return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
@@ -128,7 +134,7 @@ class NativeCalendarAdapter(BookingAdapter):
         for b in existing_bookings:
             pid = str(b.provider_id)
             booked_windows.setdefault(pid, []).append(
-                (_utc(b.start_time) - travel_buffer, _utc(b.end_time) + travel_buffer)
+                (_utc(b.start_time) - appointment_gap, _utc(b.end_time) + appointment_gap)
             )
 
         if existing_bookings:

@@ -31,8 +31,8 @@ Here's the 5-minute setup:
 You'll land on your dashboard — leads and conversations show up here in
 real time.
 
-**2. Connect Google Calendar** (Settings → Integrations → *Connect Google
-Calendar*). Sign in with **{{calendar_account}}** — the calendar you want
+**2. Connect Google Calendar** (Settings → Appointment Booking → *Book on a
+calendar* → *Connect Google Calendar*). Sign in with **{{calendar_account}}** — the calendar you want
 jobs booked onto. This lets the agent read your availability before
 offering a time and write confirmed bookings onto your calendar. Your
 calendar data is handled per our Limited Use Disclosure:

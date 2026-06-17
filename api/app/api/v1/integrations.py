@@ -62,7 +62,7 @@ def _frontend_settings_url() -> str:
     Resolved at call time rather than import time so that overriding
     `frontend_base_url` in tests via Settings() takes effect without a reload.
     """
-    return f"{settings.frontend_base_url.rstrip('/')}/settings?tab=integrations"
+    return f"{settings.frontend_base_url.rstrip('/')}/settings?tab=availability"
 
 # GCal subscriptions expire after at most 7 days. We renew when < 2 days remain
 # so there's always a comfortable overlap window with no missed notifications.

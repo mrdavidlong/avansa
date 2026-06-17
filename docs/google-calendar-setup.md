@@ -128,7 +128,7 @@ WEBHOOK_URL=https://abc123.ngrok-free.app
 
 ## Connect in the dashboard
 
-1. Go to **Settings → Integrations**
+1. Go to **Settings → Appointment Booking** and select **Book on a calendar**
 2. Click **Connect Google Calendar**
 3. Complete the Google OAuth consent flow (sign in, grant calendar access)
 4. You are redirected back to the dashboard

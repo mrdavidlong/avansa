@@ -69,8 +69,9 @@ Building toward an a16z application on May 17.
        Requires A2P 10DLC registration — see docs/SMS_AND_FOLLOWUPS_SETUP.md.
      - **`calendar`** — the agent offers real slots and books them via the
        native scheduler, optionally synced to Google Calendar (the GCal
-       `Integration` row, managed in Settings → Integrations, is the source of
-       truth for native-vs-Google; the adapter factory auto-selects).
+       `Integration` row, managed in Settings → Appointment Booking (under the
+       "Book on a calendar" option), is the source of truth for native-vs-Google;
+       the adapter factory auto-selects).
      The mode gates the chat toolset (`get_tools(mode)`), the Vapi schema, and
      the `concierge.j2` branches. `run_vapi_tool_call()` also refuses booking
      tools server-side as defense in depth against a stale Vapi config. The

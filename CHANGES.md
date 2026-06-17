@@ -21,9 +21,10 @@ Decisions made under ambiguity during implementation of the
 - **Slot granularity: 30 minutes.** Seeded service durations are 60 or 90
   minutes; 30-minute starts give reasonable density without exploding
   the response.
-- **Travel buffer: 20 minutes on both sides of each existing booking.**
-  Implemented by treating each existing non-cancelled booking as
-  occupying `[start-20m, end+20m]` when reasoning about overlap. The
+- **Gap between appointments: per-business minutes on both sides of each
+  existing booking (`settings_json.appointment_gap_min`, default 0; seed
+  business sets 20).** Implemented by treating each existing non-cancelled
+  booking as occupying `[start-gap, end+gap]` when reasoning about overlap. The
   spec's "between consecutive bookings" reads as symmetric — applied
   to both sides keeps the logic simple and correct regardless of which
   side a candidate sits on.

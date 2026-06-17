@@ -71,7 +71,7 @@ One Python ABC interface, multiple implementations.
 
 **NativeCalendarAdapter (default):** availability and overlap-prevention enforced against `provider_availability` + `bookings` tables. No external dependency. Right for owner-operators who don't use a separate calendar app.
 
-**GoogleCalendarAdapter (V1, opt-in):** creates a Google Calendar event when a booking is created; updates/deletes on reschedule/cancel. Opt-in via Settings → Integrations.
+**GoogleCalendarAdapter (V1, opt-in):** creates a Google Calendar event when a booking is created; updates/deletes on reschedule/cancel. Opt-in via Settings → Appointment Booking (the "Book on a calendar" option).
 
 **Adapter selection:** The factory (`api/app/adapters/booking/factory.py`) checks whether the business has an active `Integration` row with `provider = "google_calendar"`. If yes → `GoogleCalendarAdapter`. Otherwise → `NativeCalendarAdapter`. No per-business config in `settings_json` needed — the `Integration` table is the source of truth.
 
@@ -149,12 +149,12 @@ Deterministic, no optimization. Inputs:
 - Service duration
 - Desired date range
 - Provider's Google Calendar busy blocks (via Calendar API freebusy query)
-- Service area (for home services: fixed 30-min travel buffer added to each booking)
+- Gap padded around each booking — per-business, owner-set in Settings → Appointment Booking (`settings_json.appointment_gap_min`, default 0; field-service businesses set e.g. 20–30 min)
 - Business hours from `businesses.settings_json`
 
-A slot is bookable if: no calendar overlap, fits within business hours, respects travel buffer from prior booking.
+A slot is bookable if: no calendar overlap, fits within business hours, respects the appointment gap from prior booking.
 
-V1.5: real travel time via Google Maps Distance Matrix API.
+V1.5: real drive-time gaps via Google Maps Distance Matrix API.
 
 ## 6. Agent runtime (implemented 2026-05-12)
 

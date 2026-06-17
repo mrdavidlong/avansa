@@ -243,7 +243,7 @@ Booking ops route through a per-business adapter selected by
 
 | Adapter | Status | Notes |
 | ------- | ------ | ----- |
-| `native` (default) | Live | Availability + bookings backed by `provider_availability` and `bookings`. 20-min travel buffer between consecutive same-provider bookings. |
+| `native` (default) | Live | Availability + bookings backed by `provider_availability` and `bookings`. Per-business gap between consecutive same-provider bookings (`settings_json.appointment_gap_min`, default 0). |
 | `google_calendar` | Stub | Selector raises `NotImplementedError`; integration is the next backend work. |
 | `housecallpro`, `boulevard`, `mindbody` | V1.5 / V2 | Not started. |
 
