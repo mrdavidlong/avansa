@@ -317,7 +317,9 @@ class AgentConfigService:
                         "again whenever the customer asks about today, tomorrow, a specific "
                         "date, asks about an exact time not already offered, asks for the "
                         "earliest or latest slot on a day, asks for times close to a clock time, "
-                        "or challenges the availability you already offered."
+                        "or challenges the availability you already offered. For around/close-to "
+                        "requests, offer every returned near-time option up to three: the exact "
+                        "time when available, plus the nearest earlier and nearest later options."
                     ),
                     "parameters": {
                         "type": "object",
@@ -328,7 +330,7 @@ class AgentConfigService:
                                 "description": (
                                     "Pass the customer's exact phrasing — e.g. 'today', 'next Friday', "
                                     "'tomorrow', 'this week', 'Monday at 4pm', 'earliest next Tuesday', "
-                                    "'latest next Tuesday', 'a little earlier than 5pm'. Do NOT resolve "
+                                    "'latest next Tuesday', 'around 2pm', 'a little earlier than 5pm'. Do NOT resolve "
                                     "or compute the date yourself; the booking system always knows the current date."
                                 ),
                             },

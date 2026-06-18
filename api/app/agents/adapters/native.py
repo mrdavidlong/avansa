@@ -97,8 +97,12 @@ class NativeCalendarAdapter(BookingAdapter):
         )
 
         # Load existing bookings in the date range (to subtract).
-        range_start = datetime.combine(request.date_range_start, datetime.min.time()).replace(tzinfo=timezone.utc)
-        range_end = datetime.combine(request.date_range_end, datetime.max.time()).replace(tzinfo=timezone.utc)
+        range_start = tz.localize(
+            datetime.combine(request.date_range_start, datetime.min.time())
+        ).astimezone(timezone.utc)
+        range_end = tz.localize(
+            datetime.combine(request.date_range_end, datetime.max.time())
+        ).astimezone(timezone.utc)
         bookings_result = await db.execute(
             select(Booking)
             .where(

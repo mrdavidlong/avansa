@@ -77,9 +77,16 @@ def _availability_refinement_from_message(
     if any(phrase in lower for phrase in accepting_phrases):
         return None
 
-    # A time that exactly matches an offered slot is an acceptance, not a
+    # Around/close-to requests are refinements even when the anchor clock time
+    # happens to match one of the previously offered slots. "Around 2pm" means
+    # exact/before/after, not "book the old 2pm slot".
+    from app.agents.tools.booking_tools import _exact_time_preference, _relative_time_direction
+
+    if _relative_time_direction(text) == "near":
+        return service_type, text
+
+    # A bare time that exactly matches an offered slot is an acceptance, not a
     # refinement. A time not offered is a refinement, e.g. "4pm?".
-    from app.agents.tools.booking_tools import _exact_time_preference
 
     requested_time = _exact_time_preference(text)
     if requested_time is not None:
@@ -130,6 +137,74 @@ def _availability_refinement_from_message(
         return service_type, text
 
     return None
+
+
+def _format_near_time_availability_reply(user_message: str, availability_result: str) -> str | None:
+    """Build a deterministic reply for around/close-to availability results."""
+    if "Around/close-to request:" not in availability_result:
+        return None
+
+    from app.agents.tools.booking_tools import _exact_time_preference
+
+    requested_time = _exact_time_preference(user_message)
+    if requested_time is None:
+        return None
+
+    slot_matches = re.findall(
+        r"^\s*\d+\.\s+([^,\n]+),\s+(.+?)\s+with\s+.+?(?:\s+\|\s+|$)",
+        availability_result,
+        flags=re.MULTILINE,
+    )
+    if not slot_matches:
+        return None
+
+    day_label = slot_matches[0][0]
+    slot_labels = [time_label.strip() for _, time_label in slot_matches[:3]]
+    requested_label = requested_time.strftime("%-I:%M %p")
+    lines = [f"Here are the available slots around {requested_label} on {day_label}:"]
+    lines.extend(f"- {label}" for label in slot_labels)
+    lines.append("Would you like to book one of these times?")
+    return "\n".join(lines)
+
+
+def _format_near_time_reply_from_state(user_message: str, conversation: Conversation | None) -> str | None:
+    """Build a near-time reply from slots saved by a get_availability tool call."""
+    if conversation is None:
+        return None
+
+    from app.agents.tools.booking_tools import _exact_time_preference
+
+    requested_time = _exact_time_preference(user_message)
+    if requested_time is None:
+        return None
+
+    state = conversation.state_json or {}
+    intent = state.get("last_availability_intent") or {}
+    if intent.get("relative_direction") != "near":
+        return None
+
+    slots = (state.get("last_offered_slots") or [])[:3]
+    if not slots:
+        return None
+
+    day_label = None
+    slot_labels = []
+    for slot in slots:
+        label = slot.get("label")
+        if not isinstance(label, str) or ", " not in label:
+            continue
+        day, time_label = label.split(", ", 1)
+        day_label = day_label or day
+        slot_labels.append(time_label)
+
+    if day_label is None or not slot_labels:
+        return None
+
+    requested_label = requested_time.strftime("%-I:%M %p")
+    lines = [f"Here are the available slots around {requested_label} on {day_label}:"]
+    lines.extend(f"- {label}" for label in slot_labels)
+    lines.append("Would you like to book one of these times?")
+    return "\n".join(lines)
 
 
 def _build_llm() -> BaseChatModel:
@@ -336,12 +411,23 @@ async def run_chat_turn(
                     "date_preference": date_preference,
                 }
             )
+            deterministic_reply = _format_near_time_availability_reply(user_message, availability_result)
+            if deterministic_reply is not None:
+                log.info(
+                    "agent.chat_turn_near_time_deterministic_reply",
+                    business_id=business_id,
+                    conversation_id=conversation_id,
+                )
+                return deterministic_reply
             lc_messages.append(
                 SystemMessage(
                     content=(
                         "Fresh availability was fetched because the customer added booking "
                         "availability details. Answer using this result only; do not answer from "
-                        f"older offered slots.\n{availability_result}"
+                        "older offered slots. If the customer asked for times around or close to "
+                        "a clock time, you MUST mention every numbered slot returned in this "
+                        "fresh result, up to three options.\n"
+                        f"{availability_result}"
                     )
                 )
             )
@@ -352,6 +438,20 @@ async def run_chat_turn(
         # The final message is always the last AIMessage in the result.
         final_message = result["messages"][-1]
         reply = _extract_text(final_message.content)
+
+        if conversation is not None:
+            deterministic_reply = _format_near_time_reply_from_state(user_message, conversation)
+            if deterministic_reply is None:
+                await db.flush()
+                await db.refresh(conversation)
+                deterministic_reply = _format_near_time_reply_from_state(user_message, conversation)
+            if deterministic_reply is not None:
+                log.info(
+                    "agent.chat_turn_near_time_postprocessed_reply",
+                    business_id=business_id,
+                    conversation_id=conversation_id,
+                )
+                reply = deterministic_reply
 
         log.info(
             "agent.chat_turn_complete",

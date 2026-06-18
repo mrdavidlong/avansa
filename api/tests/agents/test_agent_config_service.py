@@ -128,6 +128,9 @@ async def test_render_system_prompt_rechecks_unlisted_exact_times(
     assert "do not answer from the old list" in prompt
     assert "A little earlier" in prompt
     assert "not earliest in the day" in prompt
+    assert "surface ALL returned near-time options up to THREE" in prompt
+    assert "exact, nearest earlier, and nearest later" in prompt
+    assert "Little earlier/later requests should present the two nearest returned options" in prompt
     assert "asks for the earliest/first or latest/last available slot on a day" in prompt
     assert 'same date plus "earliest"' in prompt
     assert 'same date plus "latest"' in prompt
