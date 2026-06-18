@@ -119,6 +119,59 @@ def _is_earliest_time_intent(preference: str) -> bool:
     return any(phrase in preference_lower for phrase in earliest_phrases)
 
 
+def _relative_time_direction(preference: str) -> str | None:
+    """Return before/after/near for phrases relative to a clock time."""
+    preference_lower = preference.lower()
+    if any(phrase in preference_lower for phrase in ("earlier", "before", "a little earlier", "little bit earlier")):
+        return "before"
+    if any(phrase in preference_lower for phrase in ("later", "after", "a little later", "little bit later")):
+        return "after"
+    if any(phrase in preference_lower for phrase in ("around", "close to", "near", "nearby")):
+        return "near"
+    return None
+
+
+async def _save_last_availability_intent(
+    *,
+    conversation_id: str | None,
+    service_name: str,
+    date_preference: str,
+    date_start=None,
+    date_end=None,
+    wants_latest_time: bool = False,
+    wants_earliest_time: bool = False,
+    local_start_time=None,
+    relative_direction: str | None = None,
+) -> None:
+    if not conversation_id:
+        return
+
+    from uuid import UUID
+
+    try:
+        conv_uuid = UUID(conversation_id)
+    except ValueError:
+        return
+
+    db = db_session.get()
+    conversation = await db.get(Conversation, conv_uuid)
+    if conversation is None:
+        return
+
+    state = dict(conversation.state_json or {})
+    state["last_availability_intent"] = {
+        "service_name": service_name,
+        "date_preference": date_preference,
+        "date_start": date_start.isoformat() if date_start else None,
+        "date_end": date_end.isoformat() if date_end else None,
+        "wants_latest_time": wants_latest_time,
+        "wants_earliest_time": wants_earliest_time,
+        "local_start_time": local_start_time.isoformat() if local_start_time else None,
+        "relative_direction": relative_direction,
+    }
+    conversation.state_json = state
+
+
 async def _save_last_offered_slots(
     *,
     conversation_id: str | None,
@@ -129,6 +182,7 @@ async def _save_last_offered_slots(
     wants_latest_time: bool = False,
     wants_earliest_time: bool = False,
     local_start_time=None,
+    relative_direction: str | None = None,
 ) -> None:
     """Store raw slot metadata on the conversation for the next turn."""
     if not conversation_id:
@@ -165,9 +219,12 @@ async def _save_last_offered_slots(
     state["last_availability_intent"] = {
         "service_name": service_name,
         "date_preference": date_preference,
+        "date_start": slots[0].start.astimezone(local_tz).date().isoformat() if slots else None,
+        "date_end": slots[-1].start.astimezone(local_tz).date().isoformat() if slots else None,
         "wants_latest_time": wants_latest_time,
         "wants_earliest_time": wants_earliest_time,
         "local_start_time": local_start_time.isoformat() if local_start_time else None,
+        "relative_direction": relative_direction,
     }
     # No explicit flush — SQLAlchemy tracks the dirty object and commits it with
     # the session at end of request. Flushing here races with concurrent tool calls
@@ -271,7 +328,14 @@ async def _last_offered_date_range(
         except (KeyError, TypeError, ValueError):
             continue
     if not dates:
-        return None
+        intent = (conversation.state_json or {}).get("last_availability_intent") or {}
+        if intent.get("service_name") == service_name and intent.get("date_start"):
+            try:
+                start = date.fromisoformat(intent["date_start"])
+                end = date.fromisoformat(intent.get("date_end") or intent["date_start"])
+                return start, end
+            except (TypeError, ValueError):
+                return None
 
     last_date = max(dates)
     return last_date, last_date
@@ -431,6 +495,7 @@ async def get_availability(
                 or "same day" in date_preference.lower()
                 or "that date" in date_preference.lower()
                 or _exact_time_preference(date_preference) is not None
+                or _relative_time_direction(date_preference) is not None
                 or _is_latest_time_intent(date_preference)
                 or _is_earliest_time_intent(date_preference)
             ):
@@ -486,11 +551,23 @@ async def get_availability(
                 )
                 exclude_booking_ids = tuple(str(bid) for bid in booking_rows.scalars().all())
 
+        previous_intent = await _last_availability_intent(
+            conversation_id=conv_id,
+            service_name=service.name,
+        )
         local_start_hour, local_end_hour = _time_preference_bounds(date_preference)
         wants_earliest_time = _is_earliest_time_intent(date_preference)
         wants_latest_time = _is_latest_time_intent(date_preference)
         wants_more_times = _is_more_times_intent(date_preference) and not wants_earliest_time
         local_start_time = _exact_time_preference(date_preference)
+        relative_direction = _relative_time_direction(date_preference)
+        if relative_direction and local_start_time is None and previous_intent.get("local_start_time"):
+            from datetime import time
+
+            try:
+                local_start_time = time.fromisoformat(previous_intent["local_start_time"])
+            except (TypeError, ValueError):
+                local_start_time = None
         if (
             not wants_earliest_time
             and not wants_latest_time
@@ -499,10 +576,6 @@ async def get_availability(
             and local_start_hour is None
             and local_end_hour is None
         ):
-            previous_intent = await _last_availability_intent(
-                conversation_id=conv_id,
-                service_name=service.name,
-            )
             wants_latest_time = bool(previous_intent.get("wants_latest_time"))
             wants_earliest_time = bool(previous_intent.get("wants_earliest_time"))
         if wants_earliest_time:
@@ -516,7 +589,13 @@ async def get_availability(
                 date_end=date_end,
                 local_tz=local_tz,
             )
-        lookup_limit = None if wants_latest_time else MAX_AVAILABILITY_SLOTS
+        relative_anchor_time = local_start_time if relative_direction else None
+        exact_local_start_time = None if relative_anchor_time else local_start_time
+        lookup_limit = (
+            None
+            if wants_earliest_time or wants_latest_time or relative_anchor_time
+            else MAX_AVAILABILITY_SLOTS
+        )
         raw_slots = await adapter.get_availability(
             AvailabilityRequest(
                 business_id=business_id,
@@ -526,16 +605,40 @@ async def get_availability(
                 limit=lookup_limit,
                 local_start_hour=local_start_hour,
                 local_end_hour=local_end_hour,
-                local_start_time=local_start_time,
+                local_start_time=exact_local_start_time,
                 after_start_time=after_start_time,
                 exclude_booking_ids=exclude_booking_ids,
             )
         )
-        raw_slots = sorted(
-            raw_slots,
-            key=lambda slot: (slot.start, slot.provider_name),
-            reverse=wants_latest_time,
-        )
+        if relative_anchor_time:
+            raw_slots = [
+                slot
+                for slot in raw_slots
+                if (
+                    relative_direction != "before"
+                    or slot.start.astimezone(local_tz).time() < relative_anchor_time
+                )
+                and (
+                    relative_direction != "after"
+                    or slot.start.astimezone(local_tz).time() > relative_anchor_time
+                )
+            ]
+            raw_slots = sorted(
+                raw_slots,
+                key=lambda slot: abs(
+                    (
+                        slot.start.astimezone(local_tz).hour * 60
+                        + slot.start.astimezone(local_tz).minute
+                    )
+                    - (relative_anchor_time.hour * 60 + relative_anchor_time.minute)
+                ),
+            )
+        else:
+            raw_slots = sorted(
+                raw_slots,
+                key=lambda slot: (slot.start, slot.provider_name),
+                reverse=wants_latest_time,
+            )
         slots = _dedupe_slots_by_time(raw_slots)
 
         fallback_date_start = None
@@ -563,16 +666,40 @@ async def get_availability(
                     date_range_start=fallback_date_start,
                     date_range_end=fallback_date_end,
                     limit=lookup_limit,
-                    local_start_time=local_start_time,
+                    local_start_time=exact_local_start_time,
                     after_start_time=fallback_after_start_time,
                     exclude_booking_ids=exclude_booking_ids,
                 )
             )
-            fallback_raw_slots = sorted(
-                fallback_raw_slots,
-                key=lambda slot: (slot.start, slot.provider_name),
-                reverse=wants_latest_time,
-            )
+            if relative_anchor_time:
+                fallback_raw_slots = [
+                    slot
+                    for slot in fallback_raw_slots
+                    if (
+                        relative_direction != "before"
+                        or slot.start.astimezone(local_tz).time() < relative_anchor_time
+                    )
+                    and (
+                        relative_direction != "after"
+                        or slot.start.astimezone(local_tz).time() > relative_anchor_time
+                    )
+                ]
+                fallback_raw_slots = sorted(
+                    fallback_raw_slots,
+                    key=lambda slot: abs(
+                        (
+                            slot.start.astimezone(local_tz).hour * 60
+                            + slot.start.astimezone(local_tz).minute
+                        )
+                        - (relative_anchor_time.hour * 60 + relative_anchor_time.minute)
+                    ),
+                )
+            else:
+                fallback_raw_slots = sorted(
+                    fallback_raw_slots,
+                    key=lambda slot: (slot.start, slot.provider_name),
+                    reverse=wants_latest_time,
+                )
             fallback_slots = _dedupe_slots_by_time(fallback_raw_slots)
 
         offered_slots = slots or fallback_slots
@@ -587,6 +714,7 @@ async def get_availability(
                 "duplicate_provider_options_hidden": len(raw_slots) - len(slots),
                 "after_start_time": after_start_time.isoformat() if after_start_time else None,
                 "local_start_time": local_start_time.isoformat() if local_start_time else None,
+                "relative_direction": relative_direction,
                 "wants_latest_time": wants_latest_time,
                 "wants_earliest_time": wants_earliest_time,
                 "fallback_date_start": str(fallback_date_start) if fallback_date_start else None,
@@ -607,6 +735,17 @@ async def get_availability(
         )
 
         if not offered_slots:
+            await _save_last_availability_intent(
+                conversation_id=conv_id,
+                service_name=service.name,
+                date_preference=date_preference,
+                date_start=date_start,
+                date_end=date_end,
+                wants_latest_time=wants_latest_time,
+                wants_earliest_time=wants_earliest_time,
+                local_start_time=local_start_time,
+                relative_direction=relative_direction,
+            )
             return f"No open slots found for {service.name} {date_preference}. Try a different time range or let the customer know you'll call back to schedule."
 
         visible_slots = offered_slots[:MAX_AVAILABILITY_SLOTS]
@@ -619,6 +758,7 @@ async def get_availability(
             wants_latest_time=wants_latest_time,
             wants_earliest_time=wants_earliest_time,
             local_start_time=local_start_time,
+            relative_direction=relative_direction,
         )
 
         # Include provider_id and ISO start_time so the agent can pass them

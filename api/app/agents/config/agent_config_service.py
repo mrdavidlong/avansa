@@ -316,7 +316,8 @@ class AgentConfigService:
                         "Get open appointment slots for a service on a given date. Call this "
                         "again whenever the customer asks about today, tomorrow, a specific "
                         "date, asks about an exact time not already offered, asks for the "
-                        "earliest or latest slot on a day, or challenges the availability you already offered."
+                        "earliest or latest slot on a day, asks for times close to a clock time, "
+                        "or challenges the availability you already offered."
                     ),
                     "parameters": {
                         "type": "object",
@@ -327,8 +328,8 @@ class AgentConfigService:
                                 "description": (
                                     "Pass the customer's exact phrasing — e.g. 'today', 'next Friday', "
                                     "'tomorrow', 'this week', 'Monday at 4pm', 'earliest next Tuesday', "
-                                    "'latest next Tuesday'. Do NOT resolve or compute the date yourself; "
-                                    "the booking system always knows the current date."
+                                    "'latest next Tuesday', 'a little earlier than 5pm'. Do NOT resolve "
+                                    "or compute the date yourself; the booking system always knows the current date."
                                 ),
                             },
                         },

@@ -15,6 +15,7 @@ from app.agents.tools.booking_tools import (
     _is_earliest_time_intent,
     _is_latest_time_intent,
     _parse_date_preference,
+    _relative_time_direction,
     cancel_booking,
     create_booking,
     get_availability,
@@ -93,6 +94,12 @@ async def test_detect_earliest_time_intent() -> None:
     assert _is_earliest_time_intent("what's the earliest time?")
     assert _is_earliest_time_intent("first available next Tuesday")
     assert not _is_earliest_time_intent("do you have 4pm?")
+
+
+async def test_detect_relative_time_direction() -> None:
+    assert _relative_time_direction("what other times close to 5pm?") == "near"
+    assert _relative_time_direction("how about a little earlier?") == "before"
+    assert _relative_time_direction("anything a little later?") == "after"
 
 
 async def test_get_availability_lists_unavailable_weekend_day(
@@ -1209,6 +1216,73 @@ async def test_get_availability_bare_earliest_uses_last_discussed_day(
     assert "4:30 PM to 6:00 PM" not in earliest_result
 
 
+async def test_get_availability_earliest_sorts_across_providers_before_limiting(
+    db: AsyncSession,
+) -> None:
+    business_id = uuid.uuid4()
+    mike_id = uuid.uuid4()
+    carlos_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    target_day = date.today() + timedelta(days=7)
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="Furnace Repair",
+            duration_min=90,
+        )
+    )
+    # Add Mike first to exercise provider-order bias: his first slot is later
+    # than Carlos's, but earliest must still return Carlos at 9:00.
+    db.add(Provider(id=mike_id, business_id=business_id, name="Mike Patterson", skills_json=[]))
+    db.add(Provider(id=carlos_id, business_id=business_id, name="Carlos Reyes", skills_json=[]))
+    db.add(
+        ProviderAvailability(
+            provider_id=mike_id,
+            weekday=target_day.weekday(),
+            start_time=time(9, 30),
+            end_time=time(18, 0),
+        )
+    )
+    db.add(
+        ProviderAvailability(
+            provider_id=carlos_id,
+            weekday=target_day.weekday(),
+            start_time=time(9, 0),
+            end_time=time(18, 0),
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": "Furnace Repair",
+                "date_preference": f"earliest on {target_day.isoformat()}",
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    first_slot_line = next(
+        line for line in result.splitlines() if line.strip().startswith("1.")
+    )
+    assert "9:00 AM to 10:30 AM with Carlos Reyes" in first_slot_line
+
+
 async def test_get_availability_bare_exact_time_uses_last_discussed_day(
     db: AsyncSession,
 ) -> None:
@@ -1288,6 +1362,145 @@ async def test_get_availability_bare_exact_time_uses_last_discussed_day(
     assert "8:00 AM to 9:30 AM" in first_result
     assert "5:00 PM to 6:30 PM" in second_result
     assert "couldn't tell which date" not in second_result.lower()
+
+
+async def test_get_availability_around_time_returns_nearest_slot(
+    db: AsyncSession,
+) -> None:
+    business_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    target_day = date.today() + timedelta(days=7)
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="Furnace Repair",
+            duration_min=90,
+        )
+    )
+    db.add(
+        Provider(
+            id=provider_id,
+            business_id=business_id,
+            name="Mike Patterson",
+            skills_json=[],
+        )
+    )
+    db.add(
+        ProviderAvailability(
+            provider_id=provider_id,
+            weekday=target_day.weekday(),
+            start_time=time(8, 0),
+            end_time=time(18, 0),
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": "Furnace Repair",
+                "date_preference": f"{target_day.isoformat()} around 5pm",
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    assert "4:30 PM to 6:00 PM" in result
+    assert "8:00 AM to 9:30 AM" not in result
+
+
+async def test_get_availability_little_earlier_uses_previous_time_anchor(
+    db: AsyncSession,
+) -> None:
+    business_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+    target_day = date.today() + timedelta(days=7)
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="Furnace Repair",
+            duration_min=90,
+        )
+    )
+    db.add(
+        Provider(
+            id=provider_id,
+            business_id=business_id,
+            name="Mike Patterson",
+            skills_json=[],
+        )
+    )
+    db.add(
+        ProviderAvailability(
+            provider_id=provider_id,
+            weekday=target_day.weekday(),
+            start_time=time(8, 0),
+            end_time=time(18, 0),
+        )
+    )
+    db.add(
+        Conversation(
+            id=conversation_id,
+            business_id=business_id,
+            channel="web",
+            status="open",
+            external_thread_id="little_earlier_anchor",
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation_id))
+    try:
+        unavailable_exact = await get_availability.ainvoke(
+            {
+                "service_type": "Furnace Repair",
+                "date_preference": f"{target_day.isoformat()} 5pm",
+            }
+        )
+        earlier_result = await get_availability.ainvoke(
+            {
+                "service_type": "Furnace Repair",
+                "date_preference": "how about a little earlier?",
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    assert "No open slots found" in unavailable_exact
+    assert "4:30 PM to 6:00 PM" in earlier_result
+    assert "9:30 AM to 11:00 AM" not in earlier_result
 
 
 async def test_create_booking_uses_conversation_lead_when_argument_is_stale(

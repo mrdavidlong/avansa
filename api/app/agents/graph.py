@@ -239,6 +239,7 @@ async def _build_conversation_state_prompt(
             "- Last offered availability slots. These are not a complete list for the whole day. "
             "If the customer accepts one, call create_booking using the exact provider_id and start_time below. "
             "If they ask about a specific time not listed here, call get_availability again with the same date plus that exact time. "
+            "If they ask for times close to a clock time or a little earlier/later, call get_availability again with the same date plus that relative request. "
             "If they ask for the earliest or first available slot on that day, call get_availability again with the same date plus earliest. "
             "If they ask for the latest or last available slot on that day, call get_availability again with the same date plus latest. "
             "If the previous request was latest/last and they ask about another day, carry that latest/last preference to the new day."

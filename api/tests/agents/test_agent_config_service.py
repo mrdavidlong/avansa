@@ -126,6 +126,8 @@ async def test_render_system_prompt_rechecks_unlisted_exact_times(
     assert "asks about a specific time that was NOT in the slots you just offered" in prompt
     assert "Call get_availability again with the same date plus that exact time" in prompt
     assert "do not answer from the old list" in prompt
+    assert "A little earlier" in prompt
+    assert "not earliest in the day" in prompt
     assert "asks for the earliest/first or latest/last available slot on a day" in prompt
     assert 'same date plus "earliest"' in prompt
     assert 'same date plus "latest"' in prompt
@@ -169,6 +171,7 @@ async def test_conversation_state_prompt_warns_last_slots_are_not_complete(
     assert "not a complete list for the whole day" in prompt
     assert "specific time not listed here" in prompt
     assert "call get_availability again" in prompt
+    assert "a little earlier/later" in prompt
     assert "earliest or first available slot on that day" in prompt
     assert "latest or last available slot on that day" in prompt
     assert "carry that latest/last preference to the new day" in prompt
