@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 
 @dataclass
@@ -45,6 +45,7 @@ class AvailabilityRequest:
     limit: int | None = None
     local_start_hour: int | None = None
     local_end_hour: int | None = None
+    local_start_time: time | None = None
     after_start_time: datetime | None = None
     # Bookings to treat as if they didn't exist when computing overlaps.
     # Used during reschedule so the customer's own existing booking doesn't

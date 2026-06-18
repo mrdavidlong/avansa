@@ -226,6 +226,13 @@ class NativeCalendarAdapter(BookingAdapter):
                             slot_start_local += timedelta(minutes=30)
                             continue
 
+                        if (
+                            request.local_start_time is not None
+                            and slot_start_local.time() != request.local_start_time
+                        ):
+                            slot_start_local += timedelta(minutes=30)
+                            continue
+
                         pid_str = str(provider.id)
                         # Hide the customer's exact current slot during reschedule —
                         # they wouldn't pick the time they're trying to leave.

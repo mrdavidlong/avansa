@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.config import AgentConfigService
-from app.models import Agent, Business, ServiceCatalogItem
+from app.models import Agent, Business, Conversation, ServiceCatalogItem
 
 BUSINESS_ID = uuid.uuid4()
 _svc = AgentConfigService()
@@ -115,6 +115,63 @@ async def test_render_system_prompt_includes_current_time(db: AsyncSession, seed
     assert "Today is" in prompt
     # The time portion ("at H:MM AM/PM") distinguishes this from the date-only form.
     assert re.search(r"Today is .+ at \d{1,2}:\d{2} (?:AM|PM)", prompt)
+
+
+@pytest.mark.asyncio
+async def test_render_system_prompt_rechecks_unlisted_exact_times(
+    db: AsyncSession, seeded: Business
+) -> None:
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
+
+    assert "asks about a specific time that was NOT in the slots you just offered" in prompt
+    assert "Call get_availability again with the same date plus that exact time" in prompt
+    assert "do not answer from the old list" in prompt
+    assert "asks for the earliest/first or latest/last available slot on a day" in prompt
+    assert 'same date plus "earliest"' in prompt
+    assert 'same date plus "latest"' in prompt
+    assert "carry the latest/last preference to that new day" in prompt
+
+
+@pytest.mark.asyncio
+async def test_conversation_state_prompt_warns_last_slots_are_not_complete(
+    db: AsyncSession, seeded: Business
+) -> None:
+    from app.agents.graph import _build_conversation_state_prompt
+
+    conversation_id = uuid.uuid4()
+    db.add(
+        Conversation(
+            id=conversation_id,
+            business_id=BUSINESS_ID,
+            channel="web",
+            external_thread_id="thread_state_prompt",
+            state_json={
+                "last_offered_slots": [
+                    {
+                        "label": "Monday June 22, 8:00 AM to 9:30 AM",
+                        "service_name": "Botox Consultation",
+                        "provider_id": str(uuid.uuid4()),
+                        "start_time": "2026-06-22T15:00:00+00:00",
+                    }
+                ]
+            },
+        )
+    )
+    await db.flush()
+
+    prompt = await _build_conversation_state_prompt(
+        business_id=str(BUSINESS_ID),
+        conversation_id=str(conversation_id),
+        db=db,
+    )
+
+    assert prompt is not None
+    assert "not a complete list for the whole day" in prompt
+    assert "specific time not listed here" in prompt
+    assert "call get_availability again" in prompt
+    assert "earliest or first available slot on that day" in prompt
+    assert "latest or last available slot on that day" in prompt
+    assert "carry that latest/last preference to the new day" in prompt
 
 
 @pytest.mark.asyncio

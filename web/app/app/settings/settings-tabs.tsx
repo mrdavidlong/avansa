@@ -483,18 +483,22 @@ function ServicesTab({
 
 // ── Availability tab ───────────────────────────────────────────────────────
 
-type DaySlot = { start: string; end: string } | null;
-type Schedule = Record<number, DaySlot>;
+type TimeRange = { start: string; end: string };
+// Each weekday maps to a list of time ranges; an empty list means "day off".
+// Multiple ranges model split schedules (e.g. 9–12 + 1–5 with a lunch gap).
+type Schedule = Record<number, TimeRange[]>;
 
 function buildSchedule(provider: Provider): Schedule {
   const sched: Schedule = {};
-  for (let d = 0; d < 7; d++) sched[d] = null;
+  for (let d = 0; d < 7; d++) sched[d] = [];
   for (const slot of provider.availability) {
-    sched[slot.weekday] = {
+    sched[slot.weekday].push({
       start: slot.start_time.slice(0, 5),
       end: slot.end_time.slice(0, 5),
-    };
+    });
   }
+  // Stable display order: sort each day's ranges by start time.
+  for (let d = 0; d < 7; d++) sched[d].sort((a, b) => a.start.localeCompare(b.start));
   return sched;
 }
 
@@ -645,8 +649,10 @@ function AvailabilityTab({
     const sched = schedules[providerId];
     const slots: AvailabilitySlotInput[] = [];
     for (let d = 0; d < 7; d++) {
-      const slot = sched[d];
-      if (slot) slots.push({ weekday: d, start_time: slot.start, end_time: slot.end });
+      for (const r of sched[d]) {
+        // Guard against inverted ranges; the backend tolerates overlaps.
+        if (r.start < r.end) slots.push({ weekday: d, start_time: r.start, end_time: r.end });
+      }
     }
     try {
       const availability = await api.replaceProviderAvailability(providerId, slots);
@@ -667,7 +673,8 @@ function AvailabilityTab({
       ...prev,
       [providerId]: {
         ...prev[providerId],
-        [day]: prev[providerId][day] ? null : { start: "08:00", end: "17:00" },
+        // Off → on seeds one default range; on → off clears all ranges.
+        [day]: prev[providerId][day].length ? [] : [{ start: "08:00", end: "17:00" }],
       },
     }));
   }
@@ -675,6 +682,7 @@ function AvailabilityTab({
   function setTime(
     providerId: string,
     day: number,
+    index: number,
     field: "start" | "end",
     value: string
   ) {
@@ -682,7 +690,29 @@ function AvailabilityTab({
       ...prev,
       [providerId]: {
         ...prev[providerId],
-        [day]: { ...prev[providerId][day]!, [field]: value },
+        [day]: prev[providerId][day].map((r, i) =>
+          i === index ? { ...r, [field]: value } : r
+        ),
+      },
+    }));
+  }
+
+  function addRange(providerId: string, day: number) {
+    setSchedules((prev) => ({
+      ...prev,
+      [providerId]: {
+        ...prev[providerId],
+        [day]: [...prev[providerId][day], { start: "18:00", end: "19:00" }],
+      },
+    }));
+  }
+
+  function removeRange(providerId: string, day: number, index: number) {
+    setSchedules((prev) => ({
+      ...prev,
+      [providerId]: {
+        ...prev[providerId],
+        [day]: prev[providerId][day].filter((_, i) => i !== index),
       },
     }));
   }
@@ -844,47 +874,72 @@ function AvailabilityTab({
                         </div>
                       )}
                     </div>
-                    <div className="mt-3 space-y-2">
+                    <div className="mt-3 space-y-3">
                       {WEEKDAY_LABELS.map((label, dayIndex) => {
-                        const slot = schedules[provider.id]?.[dayIndex] ?? null;
+                        const ranges = schedules[provider.id]?.[dayIndex] ?? [];
+                        const on = ranges.length > 0;
                         return (
-                          <div key={dayIndex} className="flex items-center gap-4 text-sm">
-                            <label className="flex w-28 items-center gap-2">
+                          <div key={dayIndex} className="flex gap-4 text-sm">
+                            <label className="mt-1 flex w-28 shrink-0 items-center gap-2">
                               <input
                                 type="checkbox"
-                                checked={slot !== null}
+                                checked={on}
                                 onChange={() => live && toggle(provider.id, dayIndex)}
                                 disabled={!live}
                                 className="rounded border-slate-300"
                               />
-                              <span className={slot ? "font-medium text-slate-800" : "text-slate-400"}>
+                              <span className={on ? "font-medium text-slate-800" : "text-slate-400"}>
                                 {label}
                               </span>
                             </label>
-                            {slot ? (
-                              <div className="flex items-center gap-2">
-                                <input
-                                  type="time"
-                                  value={slot.start}
-                                  onChange={(e) =>
-                                    setTime(provider.id, dayIndex, "start", e.target.value)
-                                  }
-                                  disabled={!live}
-                                  className="rounded border border-slate-200 px-2 py-1 text-sm disabled:bg-slate-50 disabled:text-slate-400"
-                                />
-                                <span className="text-slate-400">–</span>
-                                <input
-                                  type="time"
-                                  value={slot.end}
-                                  onChange={(e) =>
-                                    setTime(provider.id, dayIndex, "end", e.target.value)
-                                  }
-                                  disabled={!live}
-                                  className="rounded border border-slate-200 px-2 py-1 text-sm disabled:bg-slate-50 disabled:text-slate-400"
-                                />
+                            {on ? (
+                              <div className="flex flex-col gap-2">
+                                {ranges.map((r, rangeIndex) => (
+                                  <div key={rangeIndex} className="flex items-center gap-2">
+                                    <input
+                                      type="time"
+                                      value={r.start}
+                                      onChange={(e) =>
+                                        setTime(provider.id, dayIndex, rangeIndex, "start", e.target.value)
+                                      }
+                                      disabled={!live}
+                                      className="rounded border border-slate-200 px-2 py-1 text-sm disabled:bg-slate-50 disabled:text-slate-400"
+                                    />
+                                    <span className="text-slate-400">–</span>
+                                    <input
+                                      type="time"
+                                      value={r.end}
+                                      onChange={(e) =>
+                                        setTime(provider.id, dayIndex, rangeIndex, "end", e.target.value)
+                                      }
+                                      disabled={!live}
+                                      className="rounded border border-slate-200 px-2 py-1 text-sm disabled:bg-slate-50 disabled:text-slate-400"
+                                    />
+                                    {live && (
+                                      <button
+                                        type="button"
+                                        onClick={() => removeRange(provider.id, dayIndex, rangeIndex)}
+                                        aria-label="Remove time period"
+                                        className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                                      >
+                                        ✕
+                                      </button>
+                                    )}
+                                    {/* "Add another period to this day" on the last range row */}
+                                    {live && rangeIndex === ranges.length - 1 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => addRange(provider.id, dayIndex)}
+                                        className="rounded px-2 py-1 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                                      >
+                                        + Add hours
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
                               </div>
                             ) : (
-                              <span className="text-xs italic text-slate-400">Off</span>
+                              <span className="mt-1.5 text-xs italic text-slate-400">Off</span>
                             )}
                           </div>
                         );

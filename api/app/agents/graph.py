@@ -6,6 +6,7 @@ The difference is how messages arrive and how results are persisted.
 
 from __future__ import annotations
 
+import re
 import structlog
 from uuid import UUID
 from langchain_core.language_models import BaseChatModel
@@ -31,6 +32,104 @@ from app.models import (
 log = structlog.get_logger()
 
 _config_svc = AgentConfigService()
+
+
+def _availability_refinement_from_message(
+    user_message: str,
+    conversation: Conversation | None,
+) -> tuple[str, str] | None:
+    """Return (service_type, date_preference) for booking availability refinements.
+
+    This is a deterministic safety net for web chat. The model is still allowed
+    to call get_availability itself, but when the customer adds a scheduling
+    constraint after slots were already offered, we pre-fetch so the model cannot
+    answer from a stale partial slot list.
+    """
+    if conversation is None:
+        return None
+
+    state = conversation.state_json or {}
+    last_slots = state.get("last_offered_slots") or []
+    if not last_slots:
+        return None
+
+    service_type = last_slots[0].get("service_name")
+    if not service_type:
+        return None
+
+    text = user_message.strip()
+    lower = text.lower()
+
+    # If the user is clearly accepting one of the displayed slots, let the
+    # normal create_booking instruction handle it rather than fetching again.
+    accepting_phrases = (
+        "first one",
+        "second one",
+        "third one",
+        "that one",
+        "this one",
+        "that works",
+        "works for me",
+        "book it",
+        "let's do",
+        "lets do",
+    )
+    if any(phrase in lower for phrase in accepting_phrases):
+        return None
+
+    # A time that exactly matches an offered slot is an acceptance, not a
+    # refinement. A time not offered is a refinement, e.g. "4pm?".
+    from app.agents.tools.booking_tools import _exact_time_preference
+
+    requested_time = _exact_time_preference(text)
+    if requested_time is not None:
+        offered_times = set()
+        for slot in last_slots:
+            offered_time = _exact_time_preference(str(slot.get("local_start_time", "")))
+            if offered_time is not None:
+                offered_times.add(offered_time)
+        if requested_time in offered_times:
+            return None
+        return service_type, text
+
+    refinement_phrases = (
+        "latest",
+        "last available",
+        "last slot",
+        "earliest",
+        "first available",
+        "first slot",
+        "morning",
+        "afternoon",
+        "evening",
+        "later",
+        "earlier",
+        "anything else",
+        "any other",
+        "what else",
+        "more",
+        "another",
+        "different",
+        "how about",
+        "what about",
+    )
+    has_refinement = any(phrase in lower for phrase in refinement_phrases)
+
+    # Day/date-only follow-ups after an availability offer should re-check too:
+    # "Tuesday", "next Monday", "tomorrow", "June 23".
+    has_date_hint = bool(
+        re.search(
+            r"\b(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next\s+\w+|"
+            r"january|february|march|april|may|june|july|august|september|october|november|december|"
+            r"\d{4}-\d{2}-\d{2})\b",
+            lower,
+        )
+    )
+
+    if has_refinement or has_date_hint:
+        return service_type, text
+
+    return None
 
 
 def _build_llm() -> BaseChatModel:
@@ -136,7 +235,14 @@ async def _build_conversation_state_prompt(
 
     last_offered_slots = (conversation.state_json or {}).get("last_offered_slots") or []
     if last_offered_slots:
-        prompt_lines.append("- Last offered availability slots. If the customer accepts one, call create_booking using the exact provider_id and start_time below:")
+        prompt_lines.append(
+            "- Last offered availability slots. These are not a complete list for the whole day. "
+            "If the customer accepts one, call create_booking using the exact provider_id and start_time below. "
+            "If they ask about a specific time not listed here, call get_availability again with the same date plus that exact time. "
+            "If they ask for the earliest or first available slot on that day, call get_availability again with the same date plus earliest. "
+            "If they ask for the latest or last available slot on that day, call get_availability again with the same date plus latest. "
+            "If the previous request was latest/last and they ask about another day, carry that latest/last preference to the new day."
+        )
         for idx, slot in enumerate(last_offered_slots[:6], 1):
             prompt_lines.append(
                 f"  {idx}. {slot.get('label')} | service_type={slot.get('service_name')} | "
@@ -216,6 +322,28 @@ async def run_chat_turn(
 
         # Reconstruct conversation history from DB messages, then append user turn.
         lc_messages = _db_messages_to_langchain(prior_messages)
+        availability_refinement = None
+        if mode == "calendar":
+            availability_refinement = _availability_refinement_from_message(user_message, conversation)
+        if availability_refinement is not None:
+            from app.agents.tools import get_availability
+
+            service_type, date_preference = availability_refinement
+            availability_result = await get_availability.ainvoke(
+                {
+                    "service_type": service_type,
+                    "date_preference": date_preference,
+                }
+            )
+            lc_messages.append(
+                SystemMessage(
+                    content=(
+                        "Fresh availability was fetched because the customer added booking "
+                        "availability details. Answer using this result only; do not answer from "
+                        f"older offered slots.\n{availability_result}"
+                    )
+                )
+            )
         lc_messages.append(HumanMessage(content=user_message))
 
         result = await agent.ainvoke({"messages": lc_messages})
