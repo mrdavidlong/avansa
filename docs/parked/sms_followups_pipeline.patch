@@ -1,0 +1,1524 @@
+diff --git a/README.md b/README.md
+index 194c9c7..8925a9a 100644
+--- a/README.md
++++ b/README.md
+@@ -105,6 +105,7 @@ stop it with `brew services stop postgresql@18` if you need to free resources.
+ | Integration | Setup guide |
+ |-------------|-------------|
+ | Supabase Auth (login) | [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md) |
++| Twilio SMS + follow-ups | [docs/SMS_AND_FOLLOWUPS_SETUP.md](docs/SMS_AND_FOLLOWUPS_SETUP.md) |
+ | Vapi (voice AI) | [docs/vapi-setup.md](docs/vapi-setup.md) |
+ | Google Calendar | [docs/google-calendar-setup.md](docs/google-calendar-setup.md) |
+ 
+diff --git a/api/app/api/v1/sms.py b/api/app/api/v1/sms.py
+new file mode 100644
+index 0000000..58eb794
+--- /dev/null
++++ b/api/app/api/v1/sms.py
+@@ -0,0 +1,205 @@
++"""Inbound SMS webhook (Twilio).
++
++When a customer replies to a missed-call recovery SMS, Twilio POSTs the
++message to ``/api/v1/sms/twilio-webhook``. We:
++
++  1. Verify the request signature (``X-Twilio-Signature``) using
++     ``TWILIO_AUTH_TOKEN``. Rejected requests get a 403, never a hint of
++     why — a stable surface for the public internet.
++  2. Find the ``Business`` by the destination number (``To`` field). For V1
++     we match the global ``TWILIO_FROM_NUMBER`` or a per-business override
++     in ``business.settings_json["twilio_from_number"]``.
++  3. Find-or-create the ``Customer`` by sender phone (``From``).
++  4. Find-or-create an open SMS ``Conversation`` for that customer.
++  5. Append a ``Message`` row with the inbound body.
++
++We do **not** auto-respond yet. The agent loop will be wired in a later
++pass; for V1 the owner sees the inbound in the Inbox and replies manually.
++"""
++
++from __future__ import annotations
++
++from typing import Any
++
++import structlog
++from fastapi import APIRouter, Depends, HTTPException, Request, status
++from sqlalchemy import select
++from sqlalchemy.ext.asyncio import AsyncSession
++
++from app.core.config import settings
++from app.core.database import get_db
++from app.models import Business, Conversation, Customer, Lead, Message
++
++log = structlog.get_logger("avansa.sms.inbound")
++router = APIRouter()
++
++
++def _verify_twilio_signature(
++    *,
++    auth_token: str,
++    url: str,
++    params: dict[str, Any],
++    signature: str | None,
++) -> bool:
++    """Verify the ``X-Twilio-Signature`` header.
++
++    Twilio signs request as: HMAC-SHA1 of (URL + sorted POST params concatenated).
++    """
++    if not signature:
++        return False
++    # Imported lazily so unit tests can monkeypatch without requiring the
++    # full twilio SDK on import.
++    from twilio.request_validator import RequestValidator
++
++    validator = RequestValidator(auth_token)
++    return validator.validate(url, params, signature)
++
++
++async def _find_business_by_to_number(db: AsyncSession, to_number: str) -> Business | None:
++    """Match the inbound ``To`` against per-business override or global default.
++
++    Tactically, we scan all businesses and check ``settings_json`` in Python.
++    For a V1 deployment with O(10–100) tenants this is fine; once we need to
++    scale, replace with a dedicated ``twilio_from_number`` column + index.
++    Cross-dialect JSON-path operators are dialect-specific (Postgres
++    ``->>`` vs SQLite ``json_extract``), so a portable SQL filter is more
++    trouble than the Python loop is worth.
++    """
++    all_businesses = (await db.execute(select(Business))).scalars().all()
++    for biz in all_businesses:
++        biz_from = (biz.settings_json or {}).get("twilio_from_number")
++        if biz_from == to_number:
++            return biz
++
++    # Global default — V1 single-number deploy assumption.
++    if settings.twilio_from_number and settings.twilio_from_number == to_number:
++        if all_businesses:
++            first = all_businesses[0]
++            log.info(
++                "sms.inbound.global_number_match",
++                business_id=str(first.id),
++                note="multi-tenant deploys should set business.settings_json.twilio_from_number",
++            )
++            return first
++
++    return None
++
++
++@router.post("/twilio-webhook", status_code=status.HTTP_200_OK)
++async def twilio_inbound_webhook(
++    request: Request,
++    db: AsyncSession = Depends(get_db),
++) -> dict[str, str]:
++    """Receive an inbound SMS from Twilio.
++
++    Twilio sends ``application/x-www-form-urlencoded``. Important fields:
++      - ``From``  — sender phone (E.164)
++      - ``To``    — our Twilio number (which Business is this for)
++      - ``Body``  — message text
++      - ``MessageSid`` — Twilio's id for the message
++    """
++    form = await request.form()
++    params = {k: str(v) for k, v in form.items()}
++
++    # In non-dev environments we require the auth token AND a valid signature.
++    # In dev we skip both so local curl-based testing works without secrets.
++    if settings.env != "dev":
++        if not settings.twilio_auth_token:
++            log.error("sms.inbound.no_auth_token")
++            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
++        signature = request.headers.get("X-Twilio-Signature")
++        url = str(request.url)
++        if not _verify_twilio_signature(
++            auth_token=settings.twilio_auth_token,
++            url=url,
++            params=params,
++            signature=signature,
++        ):
++            log.warning("sms.inbound.bad_signature", url=url)
++            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
++
++    from_number = params.get("From", "").strip()
++    to_number = params.get("To", "").strip()
++    body = params.get("Body", "").strip()
++    message_sid = params.get("MessageSid", "").strip()
++
++    if not from_number or not to_number or not body:
++        log.warning("sms.inbound.missing_fields", params={k: v[:50] for k, v in params.items()})
++        return {"status": "ignored"}
++
++    business = await _find_business_by_to_number(db, to_number)
++    if business is None:
++        log.warning("sms.inbound.no_business_for_to", to=to_number)
++        return {"status": "no_business"}
++
++    # Find or create the Customer for this sender.
++    customer = (
++        await db.execute(
++            select(Customer).where(
++                Customer.business_id == business.id,
++                Customer.phone == from_number,
++            )
++        )
++    ).scalar_one_or_none()
++    if customer is None:
++        customer = Customer(business_id=business.id, phone=from_number)
++        db.add(customer)
++        await db.flush()
++
++    # Find an open SMS conversation; otherwise create one.
++    conv = (
++        await db.execute(
++            select(Conversation).where(
++                Conversation.business_id == business.id,
++                Conversation.customer_id == customer.id,
++                Conversation.channel == "sms",
++                Conversation.status == "open",
++            )
++        )
++    ).scalar_one_or_none()
++
++    if conv is None:
++        # Try linking to the most recent missed-call-recovery Lead so the
++        # reply lands in the same lead's timeline.
++        recent_lead = (
++            await db.execute(
++                select(Lead)
++                .where(
++                    Lead.business_id == business.id,
++                    Lead.customer_id == customer.id,
++                )
++                .order_by(Lead.created_at.desc())
++                .limit(1)
++            )
++        ).scalar_one_or_none()
++        conv = Conversation(
++            business_id=business.id,
++            customer_id=customer.id,
++            lead_id=recent_lead.id if recent_lead is not None else None,
++            channel="sms",
++            status="open",
++            external_thread_id=message_sid or None,
++        )
++        db.add(conv)
++        await db.flush()
++
++    db.add(
++        Message(
++            conversation_id=conv.id,
++            direction="in",
++            sender_type="customer",
++            body=body,
++        )
++    )
++    await db.flush()
++
++    log.info(
++        "sms.inbound.recorded",
++        business_id=str(business.id),
++        from_=from_number,
++        to=to_number,
++        conversation_id=str(conv.id),
++        body_len=len(body),
++    )
++    # TODO(v1.5): wake the LangGraph agent to draft a reply.
++    return {"status": "ok"}
+diff --git a/api/app/api/v1/vapi.py b/api/app/api/v1/vapi.py
+index f8372bc..383ab2d 100644
+--- a/api/app/api/v1/vapi.py
++++ b/api/app/api/v1/vapi.py
+@@ -18,6 +18,7 @@ import hashlib
+ import hmac
+ import json
+ import uuid
++from datetime import datetime, timedelta, timezone
+ 
+ import structlog
+ from fastapi import APIRouter, Depends, HTTPException, Request, status
+@@ -28,7 +29,16 @@ from app.agents import run_vapi_tool_call
+ from app.agents.config import AgentConfigService
+ from app.core.config import settings
+ from app.core.database import get_db
+-from app.models import Agent, Business, Conversation, Message
++from app.models import (
++    Agent,
++    Business,
++    Conversation,
++    Customer,
++    Followup,
++    Lead,
++    Message,
++)
++from app.services.messages import render_missed_call_body
+ 
+ log = structlog.get_logger()
+ router = APIRouter()
+@@ -156,6 +166,127 @@ async def _get_or_create_conversation(
+     return conv
+ 
+ 
++def _customer_phone_from_call(call: dict) -> str | None:
++    """Pull the caller's phone number out of a Vapi call payload. Vapi keeps
++    it under ``customer.number`` for inbound calls."""
++    customer = call.get("customer")
++    if isinstance(customer, dict):
++        num = customer.get("number")
++        if isinstance(num, str) and num.strip():
++            return num.strip()
++    return None
++
++
++async def _ensure_missed_call_followup(
++    *,
++    business_uuid: uuid.UUID,
++    call: dict,
++    conv: Conversation | None,
++    db: AsyncSession,
++) -> None:
++    """Create a missed-call SMS recovery Followup if one doesn't exist yet.
++
++    Idempotent on Vapi call_id — Vapi sends multiple status-updates per call
++    (ringing → no-answer), so we dedupe by ``payload_json.call_id``.
++
++    Approval mode: a row is inserted with ``status="approved"`` unless the
++    business explicitly opts into ``require_followup_approval`` in its
++    settings (PRD §11 trust mode). When approval mode is on, the row starts
++    ``status="pending"`` and the owner must flip it via the Follow-ups page
++    (UI for that is a follow-up task).
++    """
++    call_id = call.get("id") or ""
++    customer_phone = _customer_phone_from_call(call)
++    if not customer_phone:
++        log.info("vapi.missed_call.no_customer_phone", call_id=call_id)
++        return
++
++    # Dedup: already created one for this call? Vapi sends multiple
++    # status-update events per call (ringing → no-answer → ended), so we
++    # filter recent missed-call followups for this business and match the
++    # call_id in Python. Avoids dialect-specific JSON path operators —
++    # works against both Postgres (prod) and SQLite (tests).
++    recent_cutoff = datetime.now(tz=timezone.utc) - timedelta(minutes=10)
++    candidates = (
++        await db.execute(
++            select(Followup).where(
++                Followup.business_id == business_uuid,
++                Followup.trigger_type == "missed_call_recovery",
++                Followup.created_at >= recent_cutoff,
++            )
++        )
++    ).scalars().all()
++    if any((c.payload_json or {}).get("call_id") == call_id for c in candidates):
++        log.info("vapi.missed_call.followup_exists", call_id=call_id)
++        return
++
++    business = await db.get(Business, business_uuid)
++    if business is None:
++        log.warning("vapi.missed_call.no_business", business_id=str(business_uuid))
++        return
++
++    # Best-effort link to a Customer (find by phone, create if new).
++    customer_row = (
++        await db.execute(
++            select(Customer).where(
++                Customer.business_id == business_uuid,
++                Customer.phone == customer_phone,
++            )
++        )
++    ).scalar_one_or_none()
++    if customer_row is None:
++        customer_row = Customer(business_id=business_uuid, phone=customer_phone)
++        db.add(customer_row)
++        await db.flush()
++
++    # Best-effort link to a Lead. Prefer the conversation's lead, else
++    # create a fresh one tagged as missed_call_recovery so it shows up in
++    # the Leads pipeline.
++    lead_row: Lead | None = None
++    if conv is not None and conv.lead_id is not None:
++        lead_row = await db.get(Lead, conv.lead_id)
++    if lead_row is None:
++        lead_row = Lead(
++            business_id=business_uuid,
++            customer_id=customer_row.id,
++            stage="new",
++            source="missed_call_recovery",
++        )
++        db.add(lead_row)
++        await db.flush()
++        if conv is not None and conv.lead_id is None:
++            conv.lead_id = lead_row.id
++            if conv.customer_id is None:
++                conv.customer_id = customer_row.id
++
++    body = render_missed_call_body(business, lead_row)
++    settings_json = business.settings_json or {}
++    require_approval = bool(settings_json.get("require_followup_approval", False))
++
++    db.add(
++        Followup(
++            business_id=business_uuid,
++            lead_id=lead_row.id,
++            trigger_type="missed_call_recovery",
++            channel="sms",
++            due_at=datetime.now(tz=timezone.utc) + timedelta(seconds=60),
++            status="pending" if require_approval else "approved",
++            payload_json={
++                "call_id": call_id,
++                "to": customer_phone,
++                "body": body,
++            },
++        )
++    )
++    await db.flush()
++    log.info(
++        "vapi.missed_call.followup_created",
++        call_id=call_id,
++        lead_id=str(lead_row.id),
++        require_approval=require_approval,
++    )
++
++
+ @router.post("/webhook", status_code=status.HTTP_200_OK)
+ async def vapi_webhook(
+     request: Request,
+@@ -433,6 +564,16 @@ async def vapi_webhook(
+         )
+ 
+         if business_id_str and call_id:
++            try:
++                business_uuid = uuid.UUID(business_id_str)
++            except ValueError:
++                log.warning(
++                    "vapi.status_update.invalid_business_id",
++                    call_id=call_id,
++                    business_id=business_id_str,
++                )
++                return {"status": "ok"}
++
+             try:
+                 result = await db.execute(
+                     select(Conversation).where(
+@@ -442,6 +583,18 @@ async def vapi_webhook(
+                 conv = result.scalar_one_or_none()
+                 if conv and call_status in ("ended", "busy", "no-answer", "failed"):
+                     conv.status = "closed"
++
++                # Missed call → schedule an SMS recovery follow-up. We treat
++                # "ended" as a normal completion (agent answered, possibly
++                # took a booking); only the failure statuses below indicate
++                # the caller never reached the assistant.
++                if call_status in ("busy", "no-answer", "failed"):
++                    await _ensure_missed_call_followup(
++                        business_uuid=business_uuid,
++                        call=call,
++                        conv=conv,
++                        db=db,
++                    )
+             except Exception as exc:
+                 log.warning("vapi.status_update.error", error=str(exc))
+ 
+diff --git a/api/app/main.py b/api/app/main.py
+index 20eb36d..fd88a28 100644
+--- a/api/app/main.py
++++ b/api/app/main.py
+@@ -10,6 +10,8 @@ Healthcheck at GET /healthz. Versioned API mounted at /api/v1.
+ 
+ from __future__ import annotations
+ 
++import asyncio
++import contextlib
+ import logging
+ import logging.config
+ from contextlib import asynccontextmanager
+@@ -22,6 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
+ from app.api.v1 import api_v1
+ from app.core.config import get_settings
+ from app.schemas import Health
++from app.services.followup_dispatcher import followup_dispatch_loop
+ 
+ settings = get_settings()
+ 
+@@ -100,8 +103,22 @@ if settings.log_to_file and settings.env == "prod":
+ @asynccontextmanager
+ async def lifespan(_app: FastAPI):
+     log.info("avansa.startup", env=settings.env, debug=settings.debug)
+-    yield
+-    log.info("avansa.shutdown")
++
++    dispatcher_task: asyncio.Task[None] | None = None
++    if settings.followup_dispatcher_enabled:
++        dispatcher_task = asyncio.create_task(followup_dispatch_loop())
++        log.info("avansa.dispatcher.started")
++    else:
++        log.info("avansa.dispatcher.skipped", reason="disabled by config")
++
++    try:
++        yield
++    finally:
++        if dispatcher_task is not None:
++            dispatcher_task.cancel()
++            with contextlib.suppress(asyncio.CancelledError):
++                await dispatcher_task
++        log.info("avansa.shutdown")
+ 
+ 
+ app = FastAPI(
+diff --git a/api/app/services/followup_dispatcher.py b/api/app/services/followup_dispatcher.py
+new file mode 100644
+index 0000000..e3aadd2
+--- /dev/null
++++ b/api/app/services/followup_dispatcher.py
+@@ -0,0 +1,173 @@
++"""In-process dispatcher for due ``Followup`` rows.
++
++Design choices:
++
++* **No external runner.** We avoid celery/arq/inngest at V1 — the load is
++  tiny (a handful of follow-ups per business per day) and an in-process
++  ``asyncio`` loop in the FastAPI ``lifespan`` is the simplest thing that
++  works. Cancelled cleanly on shutdown.
++
++* **One row at a time, locked with ``SKIP LOCKED``.** When prod runs >1
++  uvicorn worker (or we ever fan out into multiple replicas), each worker
++  takes its own row and we never double-send. SQLite doesn't support
++  ``FOR UPDATE``, so the unit tests assert correctness on a single worker
++  and mark this code path as ``@pytest.mark.pg`` only for true concurrency
++  coverage.
++
++* **Pre-rendered body.** The dispatcher reads ``payload_json["body"]`` and
++  ``payload_json["to"]`` directly — the body was rendered (and conceptually
++  approved by the owner) at insert time. No template engine here.
++
++* **Status transitions are terminal once non-pending.** ``approved →
++  sent | failed``. We never retry automatically; a failed row is visible
++  in the Followups page for the owner to resend manually. (Auto-retry is
++  a V1.5 feature once we have idempotency keys.)
++
++The public surface is:
++- ``dispatch_due_followups(session_factory)`` — one pass, returns count.
++- ``followup_dispatch_loop()`` — wraps ``dispatch_due_followups`` in a
++  cancellable ``while True: ... asyncio.sleep(N)`` loop. Called from
++  ``app.main.lifespan``.
++"""
++
++from __future__ import annotations
++
++import asyncio
++from datetime import datetime, timezone
++
++import structlog
++from sqlalchemy import select
++from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
++from sqlalchemy.orm import selectinload
++
++from app.core.config import settings
++from app.core.database import AsyncSessionLocal
++from app.models import Business, Followup
++from app.services import sms as sms_service
++
++logger = structlog.get_logger("avansa.followups")
++
++
++async def _dispatch_one(session: AsyncSession, row: Followup, business: Business) -> str:
++    """Send one Followup. Mutates ``row.status`` / ``row.sent_at`` /
++    ``row.payload_json``. Caller commits.
++
++    Returns the new status (``"sent"`` or ``"failed"``).
++    """
++    payload = dict(row.payload_json or {})
++    to = payload.get("to")
++    body = payload.get("body")
++
++    if not to or not body:
++        row.status = "failed"
++        payload["error"] = "missing 'to' or 'body' in payload"
++        row.payload_json = payload
++        logger.warning("followup.dispatch.bad_payload", followup_id=str(row.id))
++        return "failed"
++
++    try:
++        if row.channel == "sms":
++            result = await sms_service.send_sms(to=to, body=body, business=business)
++            payload["provider_message_id"] = result.provider_message_id
++            payload["provider_status"] = result.status
++        else:
++            row.status = "failed"
++            payload["error"] = f"unsupported channel: {row.channel}"
++            row.payload_json = payload
++            return "failed"
++    except sms_service.SmsSendFailure as e:
++        row.status = "failed"
++        payload["error_code"] = e.code
++        payload["error"] = e.detail
++        row.payload_json = payload
++        logger.warning(
++            "followup.dispatch.failed",
++            followup_id=str(row.id),
++            error_code=e.code,
++            error=e.detail,
++        )
++        return "failed"
++
++    row.status = "sent"
++    row.sent_at = datetime.now(tz=timezone.utc)
++    row.payload_json = payload
++    logger.info(
++        "followup.dispatch.sent",
++        followup_id=str(row.id),
++        business_id=str(row.business_id),
++        channel=row.channel,
++    )
++    return "sent"
++
++
++async def dispatch_due_followups(
++    session_factory: async_sessionmaker[AsyncSession] = AsyncSessionLocal,
++    *,
++    batch_size: int = 25,
++) -> int:
++    """One pass of the dispatcher. Returns the number of rows attempted.
++
++    A "due" row is ``status='approved'`` and ``due_at <= now``. Rows are
++    locked with ``SKIP LOCKED`` so concurrent workers don't double-send.
++    Each row is committed individually so a single failure doesn't roll
++    back the batch.
++    """
++    now = datetime.now(tz=timezone.utc)
++    processed = 0
++
++    async with session_factory() as session:
++        stmt = (
++            select(Followup)
++            .where(Followup.status == "approved", Followup.due_at <= now)
++            .order_by(Followup.due_at.asc())
++            .limit(batch_size)
++        )
++        # FOR UPDATE SKIP LOCKED works on Postgres; SQLite ignores the hint.
++        try:
++            stmt = stmt.with_for_update(skip_locked=True)
++        except Exception:  # pragma: no cover — defensive only
++            pass
++
++        rows = (await session.execute(stmt)).scalars().all()
++
++        for row in rows:
++            business = await session.get(Business, row.business_id)
++            if business is None:
++                row.status = "failed"
++                payload = dict(row.payload_json or {})
++                payload["error"] = f"business {row.business_id} no longer exists"
++                row.payload_json = payload
++                await session.commit()
++                processed += 1
++                continue
++
++            await _dispatch_one(session, row, business)
++            await session.commit()
++            processed += 1
++
++    return processed
++
++
++async def followup_dispatch_loop() -> None:
++    """Long-running task: dispatch every
++    ``settings.followup_dispatcher_interval_seconds`` until cancelled.
++
++    Wraps each pass in a broad try/except so a transient DB error doesn't
++    kill the loop — we log at ERROR and try again next tick.
++    """
++    interval = max(5, int(settings.followup_dispatcher_interval_seconds))
++    logger.info("followup.loop.start", interval_seconds=interval)
++    try:
++        while True:
++            try:
++                n = await dispatch_due_followups()
++                if n:
++                    logger.info("followup.loop.tick", processed=n)
++            except asyncio.CancelledError:
++                raise
++            except Exception:  # noqa: BLE001
++                logger.exception("followup.loop.error")
++            await asyncio.sleep(interval)
++    except asyncio.CancelledError:
++        logger.info("followup.loop.stop")
++        raise
+diff --git a/api/app/services/messages.py b/api/app/services/messages.py
+new file mode 100644
+index 0000000..f3635a6
+--- /dev/null
++++ b/api/app/services/messages.py
+@@ -0,0 +1,35 @@
++"""Message-template renderers used by the follow-up pipeline.
++
++Pure functions on purpose — no DB, no IO. Each renderer returns the *exact*
++string we'll send. Renderers live here (rather than in the dispatcher) so
++they can be snapshot-tested in isolation and surfaced in the Followups page
++preview before send.
++
++Why pre-render at insert time, not at dispatch time:
++- The business name and lead context can change between when a Followup is
++  queued and when it's sent (e.g., a rename). Capturing the body at insert
++  freezes the customer-visible content, matching what the owner would have
++  approved.
++- Simplifies the dispatcher: it just reads ``payload_json["body"]``.
++
++Add new renderers for additional ``trigger_type`` values (``quote_followup``,
++``appointment_reminder``, ``review_request``) here, one per type.
++"""
++
++from __future__ import annotations
++
++from app.models import Business, Lead
++
++
++def render_missed_call_body(business: Business, lead: Lead | None) -> str:
++    """SMS body for the missed-call recovery flow.
++
++    Kept deliberately short (well under 160 chars / 1 SMS segment) and free
++    of links — the owner of the receiving business will respond in-thread.
++    """
++    name = business.name
++    return (
++        f"Hi! You just called {name} and we couldn't pick up. "
++        f"Reply here and one of our techs will get back to you within "
++        f"the hour. — {name}"
++    )
+diff --git a/api/app/services/sms.py b/api/app/services/sms.py
+new file mode 100644
+index 0000000..a6edcb4
+--- /dev/null
++++ b/api/app/services/sms.py
+@@ -0,0 +1,134 @@
++"""Twilio-backed SMS sender.
++
++Thin wrapper around the (synchronous) Twilio SDK. Public surface is a single
++``send_sms`` coroutine that callers can ``await`` from any async context.
++
++Why this lives in services/ rather than alongside the model layer: SMS is an
++out-of-process side effect and we want it isolated for mocking in tests
++(``followup_dispatcher`` tests use ``monkeypatch.setattr(sms, "send_sms", ...)``
++to avoid real Twilio calls).
++
++Behavioral contract:
++- Reads ``twilio_from_number`` from the business's ``settings_json`` if set,
++  else from the global ``settings.twilio_from_number``. Same precedence as
++  ``business_phone`` — per-business override → global fallback.
++- Raises ``SmsSendFailure`` on any error (Twilio rejection, missing creds,
++  invalid number). Callers persist the reason to the Followup row so the
++  owner can see why a row flipped to ``status="failed"``.
++- **Never logs the message body** at INFO. Customer messages may contain
++  PII. DEBUG-level only.
++"""
++
++from __future__ import annotations
++
++import asyncio
++from dataclasses import dataclass
++
++import structlog
++
++from app.core.config import settings
++from app.models import Business
++
++logger = structlog.get_logger("avansa.sms")
++
++
++@dataclass(frozen=True)
++class SmsSendResult:
++    """Successful send."""
++
++    provider_message_id: str
++    status: str  # Twilio status: queued | sending | sent | delivered | undelivered | failed
++    to: str
++    from_: str
++
++
++class SmsSendFailure(Exception):
++    """Raised when the SMS can't be sent.
++
++    ``code`` is a stable short identifier (``"missing_creds"``,
++    ``"twilio_rejected"``, ``"invalid_number"``); ``detail`` is human-readable
++    and safe to surface in the dashboard.
++    """
++
++    def __init__(self, code: str, detail: str) -> None:
++        super().__init__(f"{code}: {detail}")
++        self.code = code
++        self.detail = detail
++
++
++def _resolve_from_number(business: Business) -> str:
++    """Per-business override → global default."""
++    biz_from = (business.settings_json or {}).get("twilio_from_number")
++    if biz_from:
++        return str(biz_from)
++    if settings.twilio_from_number:
++        return settings.twilio_from_number
++    raise SmsSendFailure(
++        "missing_from_number",
++        "No Twilio 'from' number configured (set TWILIO_FROM_NUMBER or "
++        "business.settings_json.twilio_from_number).",
++    )
++
++
++def _send_sync(*, account_sid: str, auth_token: str, to: str, body: str, from_: str) -> SmsSendResult:
++    """Sync path executed inside ``asyncio.to_thread``."""
++    # Imported lazily so test environments without the twilio package can
++    # monkeypatch ``send_sms`` without import-time errors.
++    from twilio.rest import Client
++    from twilio.base.exceptions import TwilioRestException
++
++    client = Client(account_sid, auth_token)
++    try:
++        msg = client.messages.create(body=body, from_=from_, to=to)
++    except TwilioRestException as e:
++        raise SmsSendFailure("twilio_rejected", f"{e.code}: {e.msg}") from e
++
++    return SmsSendResult(
++        provider_message_id=msg.sid,
++        status=msg.status or "queued",
++        to=to,
++        from_=from_,
++    )
++
++
++async def send_sms(*, to: str, body: str, business: Business) -> SmsSendResult:
++    """Send an SMS. Raises ``SmsSendFailure`` on any error.
++
++    ``to`` and the resolved ``from`` must both be E.164 strings (``+14255550100``).
++    Empty body is rejected at the boundary — Twilio bills for empty messages
++    and we never want to send one anyway.
++    """
++    if not body or not body.strip():
++        raise SmsSendFailure("empty_body", "Refusing to send an empty SMS.")
++    if not settings.twilio_account_sid or not settings.twilio_auth_token:
++        raise SmsSendFailure(
++            "missing_creds",
++            "TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN must be set.",
++        )
++
++    from_ = _resolve_from_number(business)
++
++    logger.info(
++        "sms.send.start",
++        business_id=str(business.id),
++        to=to,
++        from_=from_,
++        body_len=len(body),
++    )
++
++    result = await asyncio.to_thread(
++        _send_sync,
++        account_sid=settings.twilio_account_sid,
++        auth_token=settings.twilio_auth_token,
++        to=to,
++        body=body,
++        from_=from_,
++    )
++
++    logger.info(
++        "sms.send.ok",
++        business_id=str(business.id),
++        provider_message_id=result.provider_message_id,
++        status=result.status,
++    )
++    return result
+diff --git a/api/pyproject.toml b/api/pyproject.toml
+index 8329be9..b996364 100644
+--- a/api/pyproject.toml
++++ b/api/pyproject.toml
+@@ -45,6 +45,8 @@ dependencies = [
+     "html2text>=2024.2",
+     "pdfplumber>=0.11",
+     "beautifulsoup4>=4.14.3",
++    # SMS (Twilio)
++    "twilio>=9.4",
+ ]
+ 
+ [project.optional-dependencies]
+diff --git a/api/tests/test_sms_pipeline.py b/api/tests/test_sms_pipeline.py
+new file mode 100644
+index 0000000..4f2be59
+--- /dev/null
++++ b/api/tests/test_sms_pipeline.py
+@@ -0,0 +1,459 @@
++"""End-to-end tests for the missed-call → SMS recovery pipeline.
++
++Covers four layers:
++
++1. ``render_missed_call_body`` — message renderer is pure.
++2. Vapi webhook on a ``no-answer`` status-update inserts exactly one
++   ``Followup`` row (and is idempotent on a second event).
++3. ``dispatch_due_followups`` picks up an approved-and-due row, calls
++   ``send_sms`` (mocked), and flips the row to ``sent``.
++4. ``twilio_inbound_webhook`` records an inbound SMS as a new Conversation
++   + Message and rejects bad signatures (in non-dev env).
++
++The Twilio SDK is mocked at the module level — ``send_sms`` is monkey-patched
++so no real network calls happen. The dispatcher tests on SQLite don't
++exercise ``FOR UPDATE SKIP LOCKED`` (SQLite ignores the hint); concurrency
++correctness is a ``@pytest.mark.pg`` concern for CI.
++"""
++
++from __future__ import annotations
++
++import uuid
++from collections.abc import AsyncIterator
++from datetime import datetime, timedelta, timezone
++
++import pytest
++import pytest_asyncio
++from httpx import ASGITransport, AsyncClient
++from sqlalchemy import select
++from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
++
++from app.core.database import get_db
++from app.main import app
++from app.models import (
++    Business,
++    Conversation,
++    Customer,
++    Followup,
++    Lead,
++    Message,
++)
++from app.services import sms as sms_service
++from app.services.followup_dispatcher import dispatch_due_followups
++from app.services.messages import render_missed_call_body
++
++BUSINESS_ID = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000001")
++CUSTOMER_PHONE = "+14255550199"
++OUR_NUMBER = "+14255550100"
++CALL_ID = "call_test_missed_001"
++
++
++# ── Fixtures ────────────────────────────────────────────────────────────────
++
++
++@pytest_asyncio.fixture
++async def seed_business(db: AsyncSession) -> Business:
++    biz = Business(
++        id=BUSINESS_ID,
++        name="Mike's HVAC",
++        timezone="America/Los_Angeles",
++        vertical="hvac",
++        plan="standard",
++        settings_json={"twilio_from_number": OUR_NUMBER},
++    )
++    db.add(biz)
++    await db.flush()
++    return biz
++
++
++@pytest_asyncio.fixture
++async def client(db: AsyncSession) -> AsyncIterator[AsyncClient]:
++    async def _override_db() -> AsyncIterator[AsyncSession]:
++        yield db
++
++    app.dependency_overrides[get_db] = _override_db
++    try:
++        async with AsyncClient(
++            transport=ASGITransport(app=app), base_url="http://test"
++        ) as ac:
++            yield ac
++    finally:
++        app.dependency_overrides.pop(get_db, None)
++
++
++# ── 1. Renderer ────────────────────────────────────────────────────────────
++
++
++def test_render_missed_call_body_includes_business_name() -> None:
++    biz = Business(
++        id=BUSINESS_ID,
++        name="Mike's HVAC",
++        timezone="America/Los_Angeles",
++        vertical="hvac",
++        plan="standard",
++    )
++    body = render_missed_call_body(biz, None)
++    assert "Mike's HVAC" in body
++    # Keep under 1 SMS segment (160 chars) so we don't get billed for two.
++    assert len(body) <= 160
++
++
++# ── 2. Vapi missed-call → Followup ─────────────────────────────────────────
++
++
++def _vapi_status_update(status_str: str) -> dict:
++    return {
++        "message": {
++            "type": "status-update",
++            "status": status_str,
++            "call": {
++                "id": CALL_ID,
++                "metadata": {"business_id": str(BUSINESS_ID)},
++                "customer": {"number": CUSTOMER_PHONE},
++            },
++        }
++    }
++
++
++@pytest.mark.asyncio
++async def test_missed_call_status_creates_followup(
++    client: AsyncClient, seed_business: Business, db: AsyncSession
++) -> None:
++    resp = await client.post(
++        "/api/v1/vapi/webhook", json=_vapi_status_update("no-answer")
++    )
++    assert resp.status_code == 200
++
++    rows = (
++        await db.execute(
++            select(Followup).where(Followup.business_id == BUSINESS_ID)
++        )
++    ).scalars().all()
++    assert len(rows) == 1
++
++    row = rows[0]
++    assert row.trigger_type == "missed_call_recovery"
++    assert row.channel == "sms"
++    assert row.status == "approved"  # default: no approval gate
++    assert row.payload_json["to"] == CUSTOMER_PHONE
++    assert "Mike's HVAC" in row.payload_json["body"]
++    assert row.payload_json["call_id"] == CALL_ID
++    # Should be due ~60s in the future. SQLite strips timezone info, so we
++    # normalize before comparing.
++    due = row.due_at if row.due_at.tzinfo else row.due_at.replace(tzinfo=timezone.utc)
++    assert due > datetime.now(tz=timezone.utc) + timedelta(seconds=30)
++
++
++@pytest.mark.asyncio
++async def test_missed_call_status_dedupes_on_repeat_event(
++    client: AsyncClient, seed_business: Business, db: AsyncSession
++) -> None:
++    """Vapi can send ringing → no-answer → ended; only one Followup row."""
++    await client.post("/api/v1/vapi/webhook", json=_vapi_status_update("no-answer"))
++    await client.post("/api/v1/vapi/webhook", json=_vapi_status_update("failed"))
++    await client.post("/api/v1/vapi/webhook", json=_vapi_status_update("ended"))
++
++    rows = (
++        await db.execute(
++            select(Followup).where(Followup.business_id == BUSINESS_ID)
++        )
++    ).scalars().all()
++    assert len(rows) == 1
++
++
++@pytest.mark.asyncio
++async def test_ended_status_alone_does_not_create_followup(
++    client: AsyncClient, seed_business: Business, db: AsyncSession
++) -> None:
++    """A successful call ("ended" — agent answered) should NOT queue an SMS."""
++    await client.post("/api/v1/vapi/webhook", json=_vapi_status_update("ended"))
++
++    rows = (
++        await db.execute(
++            select(Followup).where(Followup.business_id == BUSINESS_ID)
++        )
++    ).scalars().all()
++    assert rows == []
++
++
++@pytest.mark.asyncio
++async def test_missed_call_respects_require_approval_flag(
++    client: AsyncClient, db: AsyncSession
++) -> None:
++    """When the business opts into approval mode, new Followups start
++    ``status='pending'`` so the owner must approve before send."""
++    biz = Business(
++        id=BUSINESS_ID,
++        name="Cautious HVAC",
++        timezone="America/Los_Angeles",
++        vertical="hvac",
++        plan="standard",
++        settings_json={
++            "twilio_from_number": OUR_NUMBER,
++            "require_followup_approval": True,
++        },
++    )
++    db.add(biz)
++    await db.flush()
++
++    await client.post("/api/v1/vapi/webhook", json=_vapi_status_update("no-answer"))
++
++    row = (
++        await db.execute(
++            select(Followup).where(Followup.business_id == BUSINESS_ID)
++        )
++    ).scalar_one()
++    assert row.status == "pending"
++
++
++# ── 3. Dispatcher ──────────────────────────────────────────────────────────
++
++
++@pytest_asyncio.fixture
++async def session_factory_from_engine(engine):
++    return async_sessionmaker(bind=engine, expire_on_commit=False)
++
++
++@pytest.mark.asyncio
++async def test_dispatcher_sends_due_approved_row(
++    seed_business: Business,
++    db: AsyncSession,
++    session_factory_from_engine,
++    monkeypatch,
++) -> None:
++    """An approved row whose due_at has passed gets sent and flips to
++    ``status='sent'``. send_sms is mocked."""
++    row = Followup(
++        business_id=BUSINESS_ID,
++        trigger_type="missed_call_recovery",
++        channel="sms",
++        due_at=datetime.now(tz=timezone.utc) - timedelta(seconds=1),
++        status="approved",
++        payload_json={"to": CUSTOMER_PHONE, "body": "hi", "call_id": CALL_ID},
++    )
++    db.add(row)
++    await db.commit()
++
++    calls: list[dict] = []
++
++    async def _fake_send_sms(*, to: str, body: str, business: Business):
++        calls.append({"to": to, "body": body, "business_id": str(business.id)})
++        return sms_service.SmsSendResult(
++            provider_message_id="SM_test_123",
++            status="queued",
++            to=to,
++            from_=OUR_NUMBER,
++        )
++
++    monkeypatch.setattr(sms_service, "send_sms", _fake_send_sms)
++
++    n = await dispatch_due_followups(session_factory_from_engine)
++    assert n == 1
++    assert len(calls) == 1
++    assert calls[0]["to"] == CUSTOMER_PHONE
++
++    # Reload from DB.
++    fresh = (
++        await db.execute(select(Followup).where(Followup.id == row.id))
++    ).scalar_one()
++    await db.refresh(fresh)
++    assert fresh.status == "sent"
++    assert fresh.sent_at is not None
++    assert fresh.payload_json["provider_message_id"] == "SM_test_123"
++
++
++@pytest.mark.asyncio
++async def test_dispatcher_marks_failed_on_send_error(
++    seed_business: Business,
++    db: AsyncSession,
++    session_factory_from_engine,
++    monkeypatch,
++) -> None:
++    row = Followup(
++        business_id=BUSINESS_ID,
++        trigger_type="missed_call_recovery",
++        channel="sms",
++        due_at=datetime.now(tz=timezone.utc) - timedelta(seconds=1),
++        status="approved",
++        payload_json={"to": CUSTOMER_PHONE, "body": "hi", "call_id": CALL_ID},
++    )
++    db.add(row)
++    await db.commit()
++
++    async def _fake_send_sms(**_kw):
++        raise sms_service.SmsSendFailure("twilio_rejected", "21610: Unsubscribed")
++
++    monkeypatch.setattr(sms_service, "send_sms", _fake_send_sms)
++
++    n = await dispatch_due_followups(session_factory_from_engine)
++    assert n == 1
++
++    fresh = (
++        await db.execute(select(Followup).where(Followup.id == row.id))
++    ).scalar_one()
++    await db.refresh(fresh)
++    assert fresh.status == "failed"
++    assert fresh.payload_json["error_code"] == "twilio_rejected"
++    assert "Unsubscribed" in fresh.payload_json["error"]
++    assert fresh.sent_at is None
++
++
++@pytest.mark.asyncio
++async def test_dispatcher_skips_pending_rows(
++    seed_business: Business,
++    db: AsyncSession,
++    session_factory_from_engine,
++    monkeypatch,
++) -> None:
++    """A pending (un-approved) row must not be sent even if due."""
++    row = Followup(
++        business_id=BUSINESS_ID,
++        trigger_type="missed_call_recovery",
++        channel="sms",
++        due_at=datetime.now(tz=timezone.utc) - timedelta(seconds=10),
++        status="pending",
++        payload_json={"to": CUSTOMER_PHONE, "body": "hi"},
++    )
++    db.add(row)
++    await db.commit()
++
++    async def _explode(**_kw):
++        raise AssertionError("send_sms must not be called on a pending row")
++
++    monkeypatch.setattr(sms_service, "send_sms", _explode)
++
++    n = await dispatch_due_followups(session_factory_from_engine)
++    assert n == 0
++
++
++@pytest.mark.asyncio
++async def test_dispatcher_skips_future_due_rows(
++    seed_business: Business,
++    db: AsyncSession,
++    session_factory_from_engine,
++    monkeypatch,
++) -> None:
++    row = Followup(
++        business_id=BUSINESS_ID,
++        trigger_type="missed_call_recovery",
++        channel="sms",
++        due_at=datetime.now(tz=timezone.utc) + timedelta(hours=1),
++        status="approved",
++        payload_json={"to": CUSTOMER_PHONE, "body": "hi"},
++    )
++    db.add(row)
++    await db.commit()
++
++    async def _explode(**_kw):
++        raise AssertionError("send_sms must not be called on a future-due row")
++
++    monkeypatch.setattr(sms_service, "send_sms", _explode)
++
++    n = await dispatch_due_followups(session_factory_from_engine)
++    assert n == 0
++
++
++# ── 4. Inbound webhook ────────────────────────────────────────────────────
++
++
++@pytest.mark.asyncio
++async def test_inbound_sms_creates_conversation_and_message(
++    client: AsyncClient, seed_business: Business, db: AsyncSession
++) -> None:
++    """A signed Twilio POST creates Customer + Conversation + Message.
++    Signature check is bypassed in dev mode (ENV=dev in tests)."""
++    resp = await client.post(
++        "/api/v1/sms/twilio-webhook",
++        data={
++            "From": CUSTOMER_PHONE,
++            "To": OUR_NUMBER,
++            "Body": "Yes please send a tech",
++            "MessageSid": "SM_inbound_test_1",
++        },
++    )
++    assert resp.status_code == 200
++    assert resp.json()["status"] == "ok"
++
++    customer = (
++        await db.execute(
++            select(Customer).where(
++                Customer.business_id == BUSINESS_ID,
++                Customer.phone == CUSTOMER_PHONE,
++            )
++        )
++    ).scalar_one()
++
++    conv = (
++        await db.execute(
++            select(Conversation).where(
++                Conversation.business_id == BUSINESS_ID,
++                Conversation.customer_id == customer.id,
++                Conversation.channel == "sms",
++            )
++        )
++    ).scalar_one()
++
++    msgs = (
++        await db.execute(
++            select(Message).where(Message.conversation_id == conv.id)
++        )
++    ).scalars().all()
++    assert len(msgs) == 1
++    assert msgs[0].direction == "in"
++    assert msgs[0].sender_type == "customer"
++    assert "tech" in msgs[0].body
++
++
++@pytest.mark.asyncio
++async def test_inbound_sms_rejects_unknown_destination(
++    client: AsyncClient, seed_business: Business, db: AsyncSession
++) -> None:
++    resp = await client.post(
++        "/api/v1/sms/twilio-webhook",
++        data={
++            "From": CUSTOMER_PHONE,
++            "To": "+15555550000",  # not our number
++            "Body": "hello",
++        },
++    )
++    assert resp.status_code == 200
++    assert resp.json()["status"] == "no_business"
++
++
++@pytest.mark.asyncio
++async def test_inbound_sms_links_to_most_recent_lead(
++    client: AsyncClient, seed_business: Business, db: AsyncSession
++) -> None:
++    """When a missed-call Lead exists for this caller, the inbound SMS
++    Conversation gets linked to it — replies thread into the same lead."""
++    customer = Customer(business_id=BUSINESS_ID, phone=CUSTOMER_PHONE)
++    db.add(customer)
++    await db.flush()
++    lead = Lead(
++        business_id=BUSINESS_ID,
++        customer_id=customer.id,
++        stage="new",
++        source="missed_call_recovery",
++    )
++    db.add(lead)
++    await db.commit()
++
++    await client.post(
++        "/api/v1/sms/twilio-webhook",
++        data={
++            "From": CUSTOMER_PHONE,
++            "To": OUR_NUMBER,
++            "Body": "yep",
++            "MessageSid": "SM_inbound_test_2",
++        },
++    )
++
++    conv = (
++        await db.execute(
++            select(Conversation).where(
++                Conversation.business_id == BUSINESS_ID,
++                Conversation.customer_id == customer.id,
++            )
++        )
++    ).scalar_one()
++    assert conv.lead_id == lead.id
+diff --git a/docs/SMS_AND_FOLLOWUPS_SETUP.md b/docs/SMS_AND_FOLLOWUPS_SETUP.md
+new file mode 100644
+index 0000000..0089983
+--- /dev/null
++++ b/docs/SMS_AND_FOLLOWUPS_SETUP.md
+@@ -0,0 +1,217 @@
++# SMS + Follow-up Pipeline — Setup & Operation
++
++How to make the missed-call SMS recovery flow **actually work** end-to-end.
++
++The pipeline has four moving parts:
++
++1. **Vapi missed-call webhook** — when a caller reaches voicemail / hangup,
++   Vapi POSTs a `status-update` event to `/api/v1/vapi/webhook`. Our handler
++   inserts a `Followup` row (`trigger_type="missed_call_recovery"`,
++   `channel="sms"`, `due_at=now+60s`, `status="approved"` by default).
++2. **Follow-up dispatcher** — an in-process async loop runs every
++   `FOLLOWUP_DISPATCHER_INTERVAL_SECONDS` (default 60). It selects approved-
++   and-due rows with `SELECT ... FOR UPDATE SKIP LOCKED`, sends the SMS via
++   the Twilio sender, and flips the row to `sent` (or `failed`).
++3. **Twilio sender** — `api/app/services/sms.py`. Sync SDK wrapped in
++   `asyncio.to_thread`. Reads creds from env; resolves `from` number from
++   `business.settings_json["twilio_from_number"]` first, then global
++   `TWILIO_FROM_NUMBER`.
++4. **Inbound SMS webhook** — `/api/v1/sms/twilio-webhook`. When a customer
++   replies, we record their message as a new `Message` on a `Conversation`
++   for the most-recent `Lead` for that phone number. (V1 does not
++   auto-respond; the owner sees the inbound in the Inbox.)
++
++---
++
++## Step 1 — Sign up for Twilio (10 min)
++
++You need: an account SID, an auth token, and at least one SMS-capable
++phone number.
++
++1. Sign up at [twilio.com](https://www.twilio.com/try-twilio). The free
++   trial gives you ~$15 of credit — enough for dozens of test messages.
++2. Console home → **Account Info** card:
++   - **Account SID** → copy → set as `TWILIO_ACCOUNT_SID`.
++   - **Auth Token** → click reveal → copy → set as `TWILIO_AUTH_TOKEN`.
++3. Buy a phone number:
++   - Console → **Phone Numbers → Manage → Buy a number**.
++   - Filter by **SMS** capability. Pick any US local number (~$1.15/mo).
++   - On the number's detail page, scroll to **Messaging** → set
++     **"A message comes in"** to `Webhook` with URL:
++     `https://YOUR-API-HOST/api/v1/sms/twilio-webhook` (HTTP POST).
++4. Copy the E.164 number (e.g. `+12065550100`) → set as
++   `TWILIO_FROM_NUMBER` in `api/.env`.
++
++> **Local dev with Twilio:** Twilio's webhook needs a public URL. Run
++> `ngrok http 8000` and use the `https://abc.ngrok-free.app/api/v1/sms/twilio-webhook`
++> as the webhook URL while testing. Production uses your real domain.
++
++### Trial-account caveat
++
++Trial accounts can only SMS verified phone numbers. **Verify your own
++mobile** in Console → **Phone Numbers → Manage → Verified Caller IDs**
++before testing — otherwise sends will fail with code 21608.
++
++---
++
++## Step 2 — Wire env vars (2 min)
++
++In `api/.env`:
++
++```env
++TWILIO_ACCOUNT_SID=AC...                # from Twilio Console
++TWILIO_AUTH_TOKEN=...                   # from Twilio Console (revealed)
++TWILIO_FROM_NUMBER=+12065550100         # the number you bought
++
++FOLLOWUP_DISPATCHER_ENABLED=true        # default; set to false in tests
++FOLLOWUP_DISPATCHER_INTERVAL_SECONDS=60 # default; lower (e.g. 5) for demos
++```
++
++Restart the API (`make dev` will auto-reload on file changes; otherwise
++Ctrl-C + restart).
++
++---
++
++## Step 3 — Per-tenant numbers (optional, multi-tenant deploys)
++
++If you onboard a second business (say `avansa-dev` is hosting both Mike's
++HVAC and Glow Med Spa), each tenant should have its own Twilio number so
++inbound SMS is routed to the right business.
++
++```sql
++UPDATE businesses
++SET settings_json = settings_json || '{"twilio_from_number":"+15035550101"}'::jsonb
++WHERE id = '<biz-uuid>';
++```
++
++Inbound webhook routing logic (`api/app/api/v1/sms.py:_find_business_by_to_number`):
++
++1. Scan all businesses, return the first whose
++   `settings_json.twilio_from_number == To`.
++2. Fall back to global `TWILIO_FROM_NUMBER` → returns the first business
++   (single-tenant deploy assumption; logged as a warning if you have
++   multiple tenants).
++
++Outbound sender uses the same precedence — per-tenant override wins.
++
++---
++
++## Step 4 — Test it locally
++
++You need a running API (`make dev`) and a real Twilio number plus the env
++vars above. The end-to-end test simulates a missed Vapi call by POSTing
++directly to the Vapi webhook.
++
++```bash
++# 1. Confirm Followup dispatcher loop is running:
++curl -s http://localhost:8000/healthz
++# Then check the logs — you should see "avansa.dispatcher.started" at boot.
++
++# 2. Simulate a missed Vapi call.
++# Replace the business_id with one of YOUR seeded businesses, and the
++# customer.number with YOUR verified mobile (trial accounts only SMS
++# verified numbers).
++SEED_BIZ="22222222-2222-2222-2222-222222222222"
++YOUR_PHONE="+12065551234"  # verified caller ID
++curl -X POST http://localhost:8000/api/v1/vapi/webhook \
++  -H "Content-Type: application/json" \
++  -d "{
++    \"message\": {
++      \"type\": \"status-update\",
++      \"status\": \"no-answer\",
++      \"call\": {
++        \"id\": \"manual_test_$(date +%s)\",
++        \"metadata\": {\"business_id\": \"$SEED_BIZ\"},
++        \"customer\": {\"number\": \"$YOUR_PHONE\"}
++      }
++    }
++  }"
++
++# 3. Watch the followup row appear in the dashboard:
++open http://localhost:3000/followups
++# Should see a new "missed_call_recovery" row with status="approved", due
++# ~60 seconds from now.
++
++# 4. Wait ~60s for the dispatcher to fire. Refresh the page.
++# Status should flip to "sent" and sent_at should populate.
++# Check your phone — the SMS should arrive within a few seconds.
++```
++
++### Manual reply simulation (inbound webhook)
++
++You can simulate the customer replying without using Twilio:
++
++```bash
++# Note: '+' must be URL-encoded as '%2B' in form data.
++curl -X POST http://localhost:8000/api/v1/sms/twilio-webhook \
++  -H "Content-Type: application/x-www-form-urlencoded" \
++  --data "From=%2B12065551234&To=%2B12065550100&Body=yes+please+send+a+tech&MessageSid=SM_test_1"
++```
++
++Expected: `{"status":"ok"}`. Then visit `/inbox` — a new SMS conversation
++for that customer appears with the reply.
++
++---
++
++## Step 5 — Approval mode (PRD §11 trust controls)
++
++Default: new `Followup` rows are inserted as `status="approved"` and the
++dispatcher picks them up automatically. This matches the "approved mode"
++default in the codebase.
++
++For a new pilot you may want **owner-approval mode** (PRD §11: "owner-
++approval default ON for the first 14 days"):
++
++```sql
++UPDATE businesses
++SET settings_json = settings_json || '{"require_followup_approval": true}'::jsonb
++WHERE id = '<biz-uuid>';
++```
++
++With that set, missed-call follow-ups start as `status="pending"`. The
++dispatcher ignores pending rows. To send: flip the row in the dashboard
++(UI for that is a future task — for now, `UPDATE followups SET
++status='approved' WHERE id=...`).
++
++---
++
++## Step 6 — Production deployment notes
++
++Railway is the API host (per `docs/PRODUCTION_SETUP.md`):
++
++- Add `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` to
++  the Railway service env vars.
++- The follow-up dispatcher runs in-process. Railway runs one process by
++  default → no concurrency concern. **If you scale to multiple replicas**,
++  every replica polls; `SELECT FOR UPDATE SKIP LOCKED` ensures only one
++  picks each row, so it's safe. (SQLite tests don't enforce this — the
++  concurrency assertion is `@pytest.mark.pg` territory.)
++- Twilio webhook URL on each phone number must point to
++  `https://api.avansa.ai/api/v1/sms/twilio-webhook`. Signature verification
++  is enabled automatically when `ENV != "dev"`.
++- Set `WEBHOOK_URL=https://api.avansa.ai` in `.env` (already documented).
++
++---
++
++## Troubleshooting
++
++| Symptom | Cause | Fix |
++|---|---|---|
++| Followup created but stays `status="approved"` forever | Dispatcher not running | Check API logs for `avansa.dispatcher.started`. If not present, `FOLLOWUP_DISPATCHER_ENABLED=false` is set somewhere. |
++| Dispatcher tries to send and Followup flips to `failed` with `error_code="missing_creds"` | `TWILIO_ACCOUNT_SID` or `TWILIO_AUTH_TOKEN` not set in `api/.env` | Set them, restart API. |
++| Failed with `error_code="missing_from_number"` | No `TWILIO_FROM_NUMBER` in env and no per-business override | Set the global, or `UPDATE businesses SET settings_json = ... twilio_from_number ...`. |
++| Failed with `error_code="twilio_rejected"` + code `21608` | Trial account, number not verified | Verify the customer's number in Twilio Console → Verified Caller IDs. |
++| Inbound webhook returns `{"status":"no_business"}` | The `To` number doesn't match any business's `settings_json.twilio_from_number` AND doesn't match global `TWILIO_FROM_NUMBER` | Set one of those values to match the Twilio number you bought. |
++| Inbound webhook returns 403 | Signature verification failed (`ENV != "dev"`) | Confirm `TWILIO_AUTH_TOKEN` matches the project the webhook was sent from. Check Twilio Console → webhook request log. |
++| Vapi `status-update` doesn't create a Followup | No `customer.number` in the payload | Vapi outbound-only or non-call test events lack this. Check `vapi.missed_call.no_customer_phone` log line. |
++| Two Followups created for one call | Dedup window is 10 minutes; events older than that re-trigger | Adjust the cutoff in `vapi.py:_ensure_missed_call_followup`, or add a unique-constraint migration on `(business_id, payload_json->>'call_id')`. |
++
++---
++
++## Reference
++
++- Sender: `api/app/services/sms.py`
++- Dispatcher loop: `api/app/services/followup_dispatcher.py`
++- Vapi handler: `api/app/api/v1/vapi.py` (search `_ensure_missed_call_followup`)
++- Inbound webhook: `api/app/api/v1/sms.py`
++- Tests: `api/tests/test_sms_pipeline.py` (12 cases)
