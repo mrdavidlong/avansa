@@ -42,6 +42,17 @@ class BusinessUpdate(BaseModel):
     settings_json: dict[str, Any] | None = None
 
 
+class BusinessCreate(BaseModel):
+    """Admin-only create — see api/app/api/v1/admin.py."""
+
+    name: str = Field(min_length=1, max_length=200)
+    vertical: str = Field(min_length=1, max_length=64)
+    timezone: str = "America/Los_Angeles"
+    business_phone: str | None = None
+    plan: str = "pilot"
+    settings_json: dict[str, Any] = Field(default_factory=dict)
+
+
 class UserRead(ORMSchema):
     id: UUID
     business_id: UUID
@@ -49,6 +60,22 @@ class UserRead(ORMSchema):
     role: Literal["owner", "staff"]
     platform_admin: bool = False
     created_at: datetime
+
+
+class UserInviteRequest(BaseModel):
+    """Request body for inviting a user (owner via admin, staff via team)."""
+
+    email: EmailStr
+    role: Literal["owner", "staff"] = "staff"
+
+
+class UserInviteResponse(BaseModel):
+    """Result of an invite — includes a magic link for the ops fallback path
+    when Supabase isn't configured (local dev) or didn't return one."""
+
+    user: UserRead
+    invite_url: str | None = None
+    via_stub: bool = False
 
 
 class MeRead(BaseModel):
@@ -451,6 +478,7 @@ __all__ = [
     "BookingRead",
     "BookingReschedule",
     "BookingUpdate",
+    "BusinessCreate",
     "BusinessRead",
     "BusinessUpdate",
     "ConversationRead",
@@ -482,6 +510,8 @@ __all__ = [
     "ServiceCatalogItemRead",
     "ServiceCatalogItemUpdate",
     "SlotRead",
+    "UserInviteRequest",
+    "UserInviteResponse",
     "UserRead",
 ]
 

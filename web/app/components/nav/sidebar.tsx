@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -9,9 +10,11 @@ import {
   Calendar,
   Bell,
   Settings as SettingsIcon,
+  ShieldCheck,
   LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { api } from "@/lib/api";
 import { BusinessSwitcher } from "./business-switcher";
 import { supabaseBrowser, isSupabaseConfigured } from "@/lib/supabase";
 
@@ -27,6 +30,15 @@ const navItems = [
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  // Best-effort: ask the API whether the caller is platform_admin so we can
+  // surface the Admin nav. Silently no-ops on failure (e.g. when the dev
+  // fallback isn't admin or the request is unauthenticated).
+  useEffect(() => {
+    if (pathname.startsWith("/widget") || pathname.startsWith("/login")) return;
+    api.getMe().then((me) => setIsAdmin(Boolean(me?.platform_admin))).catch(() => {});
+  }, [pathname]);
 
   if (pathname.startsWith("/widget") || pathname.startsWith("/login")) return null;
 
@@ -73,6 +85,20 @@ export function Sidebar() {
             </Link>
           );
         })}
+        {isAdmin && (
+          <Link
+            href="/admin"
+            className={cn(
+              "mt-4 flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+              pathname.startsWith("/admin")
+                ? "bg-brand text-white"
+                : "text-slate-300 hover:bg-navy-800 hover:text-white",
+            )}
+          >
+            <ShieldCheck className="h-4 w-4" />
+            Admin
+          </Link>
+        )}
       </nav>
 
       {/* Footer — business switcher + sign out */}
