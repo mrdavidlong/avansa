@@ -23,6 +23,7 @@ import {
   type Provider,
   type AvailabilitySlotInput,
 } from "@/lib/api";
+import { TeamTab } from "./team-tab";
 
 const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -116,7 +117,7 @@ interface Props {
   live: boolean;
 }
 
-const VALID_TABS = ["services", "availability", "profile", "concierge", "knowledge"];
+const VALID_TABS = ["services", "availability", "profile", "team", "concierge", "knowledge"];
 
 export function SettingsTabs({
   initialBusiness,
@@ -140,6 +141,7 @@ export function SettingsTabs({
       <TabsList>
         <TabsTrigger value="profile">Business Profile</TabsTrigger>
         <TabsTrigger value="services">Services &amp; Pricing</TabsTrigger>
+        <TabsTrigger value="team">Team</TabsTrigger>
         <TabsTrigger value="concierge">Concierge Agent</TabsTrigger>
         <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
         <TabsTrigger value="availability">Appointment Booking</TabsTrigger>
@@ -172,6 +174,9 @@ export function SettingsTabs({
           onProvidersChange={setProviders}
           onBusinessChange={setBusiness}
         />
+      </TabsContent>
+      <TabsContent value="team">
+        <TeamTab />
       </TabsContent>
       <TabsContent value="concierge">
         <VoiceAgentTab
