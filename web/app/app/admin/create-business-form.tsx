@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 const VERTICALS = ["hvac", "med_spa", "legal", "dental", "massage", "other"];
 const PLANS = ["pilot", "starter", "standard", "pro"];
@@ -11,13 +11,26 @@ export function CreateBusinessForm({
   action: (formData: FormData) => Promise<void>;
 }) {
   const [submitting, setSubmitting] = useState(false);
+  const [created, setCreated] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
 
   return (
     <form
+      ref={formRef}
       action={async (fd) => {
         setSubmitting(true);
+        setError(null);
+        setCreated(null);
+        const name = String(fd.get("name") ?? "").trim();
         try {
           await action(fd);
+          // Clear the inputs (reset restores the timezone/plan/vertical
+          // defaults) and confirm the create.
+          formRef.current?.reset();
+          setCreated(name);
+        } catch {
+          setError("Couldn't create the business. Please try again.");
         } finally {
           setSubmitting(false);
         }
@@ -85,7 +98,7 @@ export function CreateBusinessForm({
         </select>
       </label>
 
-      <div className="flex items-end">
+      <div className="flex items-center gap-3 md:items-end">
         <button
           type="submit"
           disabled={submitting}
@@ -93,6 +106,12 @@ export function CreateBusinessForm({
         >
           {submitting ? "Creating…" : "Create business"}
         </button>
+        {created && (
+          <span className="text-sm font-medium text-emerald-600">
+            ✓ Created “{created}”
+          </span>
+        )}
+        {error && <span className="text-sm font-medium text-rose-600">{error}</span>}
       </div>
     </form>
   );
