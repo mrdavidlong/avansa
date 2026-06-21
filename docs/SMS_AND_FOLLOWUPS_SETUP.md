@@ -229,11 +229,28 @@ the shared Avansa number `+18886188356`:
 | Business DBA | Your public-facing name (e.g. `Avansa`) |
 | Website URL | Your **homepage** (`https://avansa.ai/`) — reviewers open it to confirm what the business does; a privacy page alone gets kicked back |
 | Opt-in type | **Verbal** (consent is collected on the inbound call) |
-| Proof of consent (opt-in) | A live URL describing the opt-in — we point at `https://avansa.ai/privacy#sms` (the messaging-consent section of the privacy policy; no separate page needed) |
+| Proof of consent (opt-in) | **URL-validated field — must be a URL, not prose.** Use `https://avansa.ai/privacy#sms` (the messaging-consent section of the privacy policy). The literal **verbal script** goes in the free-text *Use case description* field instead — see below. |
 | Use case category | Customer Care |
 | Sample message | A real message body with a **real** booking link (not `example.com`) + "Reply STOP to opt out" |
 | Help Message Sample | e.g. `Avansa: For help, email support@avansa.ai or call (888) 618-8356. Msg & data rates may apply. Reply STOP to unsubscribe.` |
 | Privacy Policy / Terms URLs | `https://avansa.ai/privacy` / `https://avansa.ai/terms` |
+
+**Verbal consent script** — the "Proof of consent" field only accepts a URL, so
+the script lives in the free-text **Use case description** field, which has a
+**500-char limit**. Keep the quoted script verbatim (that's what 30511 requires)
+and trim the framing. It's kept in sync with `concierge.j2`'s `booking_link`
+voice branch:
+
+> Caller phones the business to book and verbally gives their mobile number. The
+> AI receptionist asks consent verbatim: "I can text you a booking link at this
+> number so you can pick a time — is that okay? You'll get a one-time text from
+> Avansa with your booking link. Message and data rates may apply, and reply STOP
+> to opt out or HELP for help. Is it alright if I text you?" SMS sent only after
+> the caller agrees. Transactional only (booking link); no marketing.
+
+Put reviewer-facing context (consumer-initiated call, low volume, STOP/HELP
+honored, `privacy#sms` link) in the separate **Additional information** field —
+don't duplicate the script there.
 
 **Rejection-avoidance checklist** (these are what reviewers click):
 
@@ -243,7 +260,22 @@ the shared Avansa number `+18886188356`:
   *"No mobile information will be shared with third parties or affiliates for
   marketing or promotional purposes."*
 - The site's self-description must **match the form's business type** — don't
-  claim "Inc." on the site while registering as a Sole Proprietor.
+  claim "Inc." on the site while registering as a Sole Proprietor. Conversely,
+  the site must **affirmatively confirm** the sole-proprietor identity: a
+  company-looking site with no link between the DBA and your legal name triggers
+  **error 30530 (Entity Misclassification / Legal Entity Type Mismatch)**. We
+  added *"Avansa is a sole proprietorship operated by Hon Seng David Long,
+  Bellevue, WA."* to the landing footer and the privacy/terms Contact sections so
+  the reviewer can reconcile legal name ↔ DBA ↔ entity type.
+- **Legal entity name must match your government ID exactly** (same spelling and
+  order) — for a sole proprietor this is your personal legal name, and a
+  mismatch also trips 30530.
+
+**Resubmission history:** the first submission (June 2026) was rejected for
+**30530** (site read as a company with no sole-proprietor disclosure) and
+**30511** (proof-of-consent was only a privacy URL, no spoken script). Both fixed
+per the two items above; resubmit within Twilio's 7-day window for the priority
+queue.
 
 **While in review:** the number can't deliver — real sends return Twilio
 **error 30032** ("toll-free number not verified"), so demos stay on Tier 1/2.
