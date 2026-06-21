@@ -1,10 +1,33 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+
+// Resize bounds for the chat panel. The panel is anchored bottom-right, so the
+// user drags its top-left corner to resize. MIN keeps it usable; the max is
+// derived at render time from the available window (the iframe, when embedded).
+const MIN_W = 300;
+const MIN_H = 380;
+const DEFAULT_W = 360;
+const DEFAULT_H = 520;
+// Slack between the panel and the surrounding iframe: the panel keeps
+// marginRight 20 / marginBottom 80, plus a little breathing room on the other
+// two sides so the drag handle isn't flush against the iframe edge.
+const GAP_X = 40; // marginRight (20) + left slack (20)
+const GAP_Y = 100; // marginBottom (80) + top slack (20)
+
+function clampSize(
+  raw: { w: number; h: number },
+  bounds: { w: number; h: number },
+) {
+  return {
+    width: Math.min(Math.max(raw.w, MIN_W), Math.max(MIN_W, bounds.w - GAP_X)),
+    height: Math.min(Math.max(raw.h, MIN_H), Math.max(MIN_H, bounds.h - GAP_Y)),
+  };
+}
 
 interface Message {
   id: string;
@@ -60,11 +83,131 @@ function ChatWidget() {
   const inputRef = useRef<HTMLInputElement>(null);
   const greetingSent = useRef(false);
 
+  // User-resizable panel. `bounds` is the available space (the iframe's own
+  // window when embedded, the browser window otherwise); `size` is the current
+  // panel size, clamped to those bounds. Refs mirror the live values so the
+  // drag listeners (attached once per drag) always read fresh state instead of
+  // a stale closure — without that, the panel could shrink but never grow past
+  // the size it had when the drag began.
+  const [bounds, setBounds] = useState(() =>
+    typeof window !== "undefined"
+      ? { w: window.innerWidth, h: window.innerHeight }
+      : { w: DEFAULT_W + GAP_X, h: DEFAULT_H + GAP_Y },
+  );
+  const [size, setSize] = useState({ w: DEFAULT_W, h: DEFAULT_H });
+  const boundsRef = useRef(bounds);
+  const sizeRef = useRef(size);
+  const rawRef = useRef({ w: DEFAULT_W, h: DEFAULT_H });
+  const dragStart = useRef<{ x: number; y: number; w: number; h: number } | null>(
+    null,
+  );
+  boundsRef.current = bounds;
+  sizeRef.current = size;
+
+  // Ask the embedding page (widget.js) to grow/shrink the iframe so the panel
+  // never gets clipped. No-ops when the page is viewed directly (not in an
+  // iframe), where the window itself already provides the bounds.
+  const requestIframeSize = useCallback((raw: { w: number; h: number }) => {
+    if (typeof window === "undefined" || window.parent === window) return;
+    window.parent.postMessage(
+      {
+        source: "avansa-widget",
+        type: "resize",
+        width: raw.w + GAP_X,
+        height: raw.h + GAP_Y,
+      },
+      "*",
+    );
+  }, []);
+
   // Make the iframe body transparent so only the widget UI is visible
   useEffect(() => {
     document.documentElement.style.background = "transparent";
     document.body.style.background = "transparent";
   }, []);
+
+  // Track the available space. Two signals feed `bounds`:
+  //  1. this window's own `resize` (fires when the parent resizes the iframe);
+  //  2. an explicit `bounds` message from widget.js reporting the size it
+  //     actually granted — belt-and-suspenders for browsers where the iframe's
+  //     internal resize event is unreliable.
+  useEffect(() => {
+    function applyBounds(w: number, h: number) {
+      setBounds((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      const c = clampSize(rawRef.current, { w, h });
+      setSize({ w: c.width, h: c.height });
+    }
+    function onResize() {
+      applyBounds(window.innerWidth, window.innerHeight);
+    }
+    function onMessage(e: MessageEvent) {
+      const d = e.data;
+      if (d && d.source === "avansa-widget-host" && d.type === "bounds") {
+        applyBounds(d.width, d.height);
+      }
+    }
+    window.addEventListener("resize", onResize);
+    window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("message", onMessage);
+    };
+  }, []);
+
+  const onResizeMove = useCallback(
+    (e: MouseEvent | TouchEvent) => {
+      const ds = dragStart.current;
+      if (!ds) return;
+      const pt = "touches" in e ? e.touches[0] : e;
+      if (!pt) return;
+      if (e.cancelable) e.preventDefault();
+      // Panel is anchored bottom-right: dragging up/left enlarges it. Keep the
+      // un-clamped desired size in rawRef and ask the parent to fit the iframe;
+      // the panel then clamps to whatever space is currently available.
+      const raw = {
+        w: Math.max(MIN_W, ds.w + (ds.x - pt.clientX)),
+        h: Math.max(MIN_H, ds.h + (ds.y - pt.clientY)),
+      };
+      rawRef.current = raw;
+      requestIframeSize(raw);
+      const c = clampSize(raw, boundsRef.current);
+      setSize({ w: c.width, h: c.height });
+    },
+    [requestIframeSize],
+  );
+
+  const onResizeEnd = useCallback(() => {
+    dragStart.current = null;
+    window.removeEventListener("mousemove", onResizeMove);
+    window.removeEventListener("mouseup", onResizeEnd);
+    window.removeEventListener("touchmove", onResizeMove);
+    window.removeEventListener("touchend", onResizeEnd);
+    document.body.style.userSelect = "";
+  }, [onResizeMove]);
+
+  const onResizeStart = useCallback(
+    (e: React.MouseEvent | React.TouchEvent) => {
+      const pt = "touches" in e ? e.touches[0] : e;
+      dragStart.current = {
+        x: pt.clientX,
+        y: pt.clientY,
+        w: sizeRef.current.w,
+        h: sizeRef.current.h,
+      };
+      window.addEventListener("mousemove", onResizeMove);
+      window.addEventListener("mouseup", onResizeEnd);
+      window.addEventListener("touchmove", onResizeMove, { passive: false });
+      window.addEventListener("touchend", onResizeEnd);
+      document.body.style.userSelect = "none";
+    },
+    [onResizeMove, onResizeEnd],
+  );
+
+  // When the panel opens, ask the parent to size the iframe to fit it (and to
+  // shrink back when closed), so the embedded iframe always matches the panel.
+  useEffect(() => {
+    requestIframeSize(open ? rawRef.current : { w: 0, h: 0 });
+  }, [open, requestIframeSize]);
 
   // Auto-open and show configured greeting on mount (ref guard prevents double-fire in React Strict Mode)
   useEffect(() => {
@@ -180,9 +323,10 @@ function ChatWidget() {
       {open && (
         <div
           style={{
+            position: "relative",
             pointerEvents: "auto",
-            width: 360,
-            height: 520,
+            width: size.w,
+            height: size.h,
             marginBottom: 80,
             marginRight: 20,
             background: "#f1f5f9",
@@ -194,6 +338,39 @@ function ChatWidget() {
             border: "1px solid #e7edf4",
           }}
         >
+          {/* Top-left resize handle (panel is anchored bottom-right). */}
+          <div
+            onMouseDown={onResizeStart}
+            onTouchStart={onResizeStart}
+            title="Drag to resize"
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width: 22,
+              height: 22,
+              zIndex: 2,
+              cursor: "nwse-resize",
+              touchAction: "none",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 12 12"
+              fill="none"
+              stroke="rgba(255,255,255,0.65)"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            >
+              <line x1="11" y1="1" x2="1" y2="11" />
+              <line x1="11" y1="5" x2="5" y2="11" />
+            </svg>
+          </div>
+
           {/* Header */}
           <div
             style={{
