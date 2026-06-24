@@ -215,6 +215,41 @@ async def test_send_booking_link_success_writes_message_and_consent(
 
 
 @pytest.mark.asyncio
+async def test_send_booking_link_skipped_no_creds_does_not_confirm(
+    db: AsyncSession, monkeypatch
+) -> None:
+    # When Twilio creds are unset the sender no-ops with status=skipped_no_creds
+    # (ok=True so flows don't crash). The tool must NOT tell the agent the link
+    # was texted — nothing was delivered (trust P0). No outbound Message or
+    # consent marker should be written either.
+    async def _fake_send_sms(to: str, body: str):
+        return SmsResult(ok=True, status="skipped_no_creds")
+
+    monkeypatch.setattr("app.agents.tools.messaging.send_sms", _fake_send_sms)
+
+    business_id, conversation_id = await _seed(db, sms_on=True)
+    tokens = _ctx(business_id, conversation_id, db)
+    try:
+        result = await send_booking_link.ainvoke({})
+    finally:
+        _reset(tokens)
+
+    assert "texted" not in result.lower()
+    assert "couldn't send" in result.lower()
+
+    # No outbound Message and no consent marker on a send that never went out.
+    msgs = (await db.execute(select(Message))).scalars().all()
+    assert msgs == []
+    customer = (await db.execute(select(Customer))).scalars().one()
+    assert "sms_consent" not in (customer.preferences_json or {})
+
+    # Tool log still records the attempt + its (non-sent) status.
+    logs = (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link"))).scalars().all()
+    assert len(logs) == 1
+    assert logs[0].output_json["status"] == "skipped_no_creds"
+
+
+@pytest.mark.asyncio
 async def test_send_booking_link_web_chat_shares_link_inline(db: AsyncSession) -> None:
     # In web chat the tool returns the link to paste inline — no SMS, no Message,
     # no consent marker, and no phone number required.

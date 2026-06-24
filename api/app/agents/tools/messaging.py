@@ -157,7 +157,11 @@ async def send_booking_link(customer_phone: str = "") -> str:
         error=result.error,
     )
 
-    if not result.ok:
+    # Only status="sent" means the text actually went out. A no-op such as
+    # skipped_no_creds (Twilio not configured) reports ok=True so call/chat flows
+    # don't crash, but nothing was delivered — never let the agent confirm a text
+    # that didn't send (trust P0, PRD §11).
+    if result.status != "sent":
         return (
             "I couldn't send the text just now. Offer to read out the booking link "
             "or take the customer's preferred time instead."
