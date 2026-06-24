@@ -7,8 +7,9 @@ The difference is how messages arrive and how results are persisted.
 from __future__ import annotations
 
 import re
-import structlog
 from uuid import UUID
+
+import structlog
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langgraph.prebuilt import create_react_agent
@@ -17,7 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.agents.config import AgentConfigService
-from app.agents.context import current_business_id, current_conversation_id, current_source, db_session
+from app.agents.context import (
+    current_business_id,
+    current_conversation_id,
+    current_source,
+    db_session,
+)
 from app.agents.tools import get_tools
 from app.core.config import settings
 from app.models import (
@@ -493,6 +499,7 @@ async def run_vapi_tool_call(
         reschedule_booking,
         search_knowledge,
         send_booking_link,
+        update_customer_contact,
         update_lead_change_request,
         update_lead_intake,
     )
@@ -501,6 +508,7 @@ async def run_vapi_tool_call(
         "search_knowledge": search_knowledge,
         "create_lead": create_lead,
         "update_lead_intake": update_lead_intake,
+        "update_customer_contact": update_customer_contact,
         "update_lead_change_request": update_lead_change_request,
         "get_availability": get_availability,
         "create_booking": create_booking,

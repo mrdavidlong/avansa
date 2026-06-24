@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -114,8 +115,9 @@ class AgentConfigService:
         self, business_id: str, db: AsyncSession, for_vapi: bool = False
     ) -> str:
         """Render the Jinja2 concierge template into a system prompt string."""
-        import pytz
         from datetime import datetime
+
+        import pytz
 
         business, agent, services = await self._load_config(business_id, db)
 
@@ -300,6 +302,36 @@ class AgentConfigService:
                             },
                         },
                         "required": ["lead_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "update_customer_contact",
+                    "description": (
+                        "Update the customer's contact info on file when they tell you it "
+                        "changed (most often 'my number changed'), so future follow-ups reach "
+                        "them. Do NOT use this when they just want a one-off message sent to a "
+                        "different number — pass that number to send_booking_link instead. Only "
+                        "include the fields the customer actually gave."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "phone": {
+                                "type": "string",
+                                "description": "The customer's new phone number.",
+                            },
+                            "name": {
+                                "type": "string",
+                                "description": "Corrected name, if they updated it.",
+                            },
+                            "email": {
+                                "type": "string",
+                                "description": "Corrected email, if they updated it.",
+                            },
+                        },
                     },
                 },
             },
@@ -649,7 +681,8 @@ class AgentConfigService:
           - Layer 2: if our DB has no id, list Vapi by metadata.business_id and
             adopt any existing assistant before falling back to POST.
         """
-        from datetime import datetime, timezone
+        from datetime import datetime
+
         from sqlalchemy import select
 
         if not settings.vapi_api_key:
@@ -703,7 +736,7 @@ class AgentConfigService:
             data = resp.json()
 
         new_assistant_id = data.get("id", existing_id or "")
-        deployed_at = datetime.now(timezone.utc).isoformat()
+        deployed_at = datetime.now(UTC).isoformat()
 
         # Persist the assistant ID so future deploys PATCH.
         if business:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -572,7 +572,7 @@ async def update_lead_intake(
             lead.conversation_summary = conversation_summary
             # Stamp so the freshness check in ensure_lead_summary won't
             # regenerate over a still-fresh agent-supplied summary.
-            lead.conversation_summary_updated_at = datetime.now(timezone.utc)
+            lead.conversation_summary_updated_at = datetime.now(UTC)
 
         await db.flush()
 
@@ -601,3 +601,76 @@ async def update_lead_intake(
             error=str(exc),
         )
         return f"Unable to update lead intake: {exc}"
+
+
+@tool
+async def update_customer_contact(
+    phone: str = "",
+    name: str = "",
+    email: str = "",
+) -> str:
+    """Update the customer's contact info on file when they tell you it changed.
+
+    Use this when the caller corrects or updates their OWN contact details — most
+    commonly "my number changed" — so future follow-ups (texts, callbacks) reach
+    them at the right place. Persists to the customer record for this conversation.
+
+    Do NOT use this when the customer simply wants a one-off message (e.g. a
+    booking link) sent to a different number — for that, pass the number straight
+    to send_booking_link instead and leave their contact on file unchanged.
+
+    Only pass the fields the customer actually gave; omit the rest.
+
+    Args:
+        phone: The customer's new phone number, in their own words/format.
+        name: Corrected name, if they updated it.
+        email: Corrected email, if they updated it.
+    """
+    from uuid import UUID
+
+    db = db_session.get()
+    business_id = current_business_id.get()
+    conversation_id = current_conversation_id.get()
+
+    inputs = {"phone": phone, "name": name, "email": email}
+
+    conv = await db.get(Conversation, UUID(conversation_id)) if conversation_id else None
+    customer = await db.get(Customer, conv.customer_id) if conv and conv.customer_id else None
+    if customer is None:
+        # No customer record yet — capture the lead first so there's something to update.
+        return (
+            "I don't have the customer on file yet. Collect their name, phone, and "
+            "service with create_lead first, then update contact details if they change."
+        )
+
+    changed: list[str] = []
+    new_phone = phone.strip()
+    if new_phone and new_phone != (customer.phone or ""):
+        customer.phone = new_phone
+        changed.append("phone")
+    new_name = name.strip()
+    if new_name and new_name != (customer.name or ""):
+        customer.name = new_name
+        changed.append("name")
+    new_email = email.strip()
+    if new_email and new_email != (customer.email or ""):
+        customer.email = new_email
+        changed.append("email")
+
+    if not changed:
+        return "internal_update_customer_contact_result:\nstatus=noop (nothing changed)"
+
+    await db.flush()
+
+    log.info("agent.update_customer_contact", business_id=business_id, changed=changed)
+    await write_tool_log(
+        db=db,
+        business_id=business_id,
+        tool_name="update_customer_contact",
+        input_data=inputs,
+        output_data={"changed": changed},
+    )
+    return (
+        f"internal_update_customer_contact_result:\nstatus=ok\nupdated={','.join(changed)}\n"
+        "Tell the customer you've updated their details."
+    )

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
@@ -118,20 +118,17 @@ async def send_booking_link(customer_phone: str = "") -> str:
     # Resolve the destination: explicit arg wins, else the number on file.
     conv = await db.get(Conversation, UUID(conversation_id)) if conversation_id else None
     customer = await db.get(Customer, conv.customer_id) if conv and conv.customer_id else None
-    provided = (customer_phone or "").strip()
-    to_number = provided or (customer.phone if customer else "") or ""
+    # An explicit customer_phone is a one-off destination for THIS text only — it
+    # never overwrites the number on file. When the caller's own number actually
+    # changed, the agent calls update_customer_contact, which persists it; the
+    # next send_booking_link with no arg then reads the corrected number from the
+    # customer record.
+    to_number = (customer_phone or "").strip() or (customer.phone if customer else "") or ""
     if not to_number:
         return (
             "I don't have a mobile number to text yet. Ask the customer for the "
             "best number to receive the booking link, then call this again."
         )
-
-    # If the caller corrected their number (passed an explicit arg that differs
-    # from what's on file), persist it so future follow-ups reach the right
-    # number — otherwise the stale number lingers on the customer record.
-    if customer is not None and provided and provided != (customer.phone or ""):
-        customer.phone = provided
-        await db.flush()
 
     # Respect opt-outs (STOP). Never text a number that has unsubscribed.
     if customer and (customer.preferences_json or {}).get("sms_opt_out"):
@@ -190,7 +187,7 @@ async def send_booking_link(customer_phone: str = "") -> str:
     if customer is not None:
         prefs = dict(customer.preferences_json or {})
         prefs["sms_consent"] = {
-            "granted_at": datetime.now(timezone.utc).isoformat(),
+            "granted_at": datetime.now(UTC).isoformat(),
             "basis": "verbal, inbound call",
         }
         customer.preferences_json = prefs
