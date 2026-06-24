@@ -29,7 +29,6 @@ from app.agents.context import (
 )
 from app.agents.tools import get_tools
 from app.agents.tools.messaging import send_booking_link
-from app.services.sms import SmsResult
 from app.models import (
     Agent,
     Business,
@@ -39,6 +38,7 @@ from app.models import (
     ToolLog,
     business_booking_link_url,
 )
+from app.services.sms import SmsResult
 
 # ── helper gating (sync) ─────────────────────────────────────────
 
@@ -274,12 +274,12 @@ async def test_send_booking_link_web_chat_shares_link_inline(db: AsyncSession) -
 
 
 @pytest.mark.asyncio
-async def test_send_booking_link_persists_corrected_number(
+async def test_send_booking_link_explicit_number_is_one_off(
     db: AsyncSession, monkeypatch
 ) -> None:
-    # When the caller corrects their number mid-call, the explicit customer_phone
-    # arg should be written back to customer.phone so future follow-ups reach the
-    # right number — not just used for this one text.
+    # An explicit customer_phone is a one-off destination for THIS text only — it
+    # texts that number but must NOT overwrite the number on file. Persisting a
+    # changed number is update_customer_contact's job, not this tool's.
     sent_to: dict = {}
 
     async def _fake_send_sms(to: str, body: str):
@@ -296,11 +296,11 @@ async def test_send_booking_link_persists_corrected_number(
         _reset(tokens)
 
     assert "texted" in result.lower()
-    assert sent_to["to"] == "4258308220"  # texted the corrected number
+    assert sent_to["to"] == "4258308220"  # texted the one-off number
 
-    # The correction is now on file for next time (was "(425) 555-0100").
+    # The number on file is unchanged — a one-off send never mutates the customer.
     customer = (await db.execute(select(Customer))).scalars().one()
-    assert customer.phone == "4258308220"
+    assert customer.phone == "(425) 555-0100"
 
 
 @pytest.mark.asyncio

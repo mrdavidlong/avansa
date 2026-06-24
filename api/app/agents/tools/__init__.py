@@ -1,5 +1,10 @@
 from .booking_tools import cancel_booking, create_booking, get_availability, reschedule_booking
-from .lead_tools import create_lead, update_lead_change_request, update_lead_intake
+from .lead_tools import (
+    create_lead,
+    update_customer_contact,
+    update_lead_change_request,
+    update_lead_intake,
+)
 from .messaging import handoff_to_human, send_booking_link
 from .search_knowledge import search_knowledge
 
@@ -17,6 +22,7 @@ def get_tools(mode: str = "calendar") -> list:
         search_knowledge,
         create_lead,
         update_lead_intake,
+        update_customer_contact,
         handoff_to_human,
     ]
     if mode == "calendar":
@@ -46,6 +52,7 @@ __all__ = [
     "reschedule_booking",
     "search_knowledge",
     "send_booking_link",
+    "update_customer_contact",
     "update_lead_change_request",
     "update_lead_intake",
 ]
