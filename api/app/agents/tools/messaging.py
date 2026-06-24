@@ -118,12 +118,20 @@ async def send_booking_link(customer_phone: str = "") -> str:
     # Resolve the destination: explicit arg wins, else the number on file.
     conv = await db.get(Conversation, UUID(conversation_id)) if conversation_id else None
     customer = await db.get(Customer, conv.customer_id) if conv and conv.customer_id else None
-    to_number = (customer_phone or "").strip() or (customer.phone if customer else "") or ""
+    provided = (customer_phone or "").strip()
+    to_number = provided or (customer.phone if customer else "") or ""
     if not to_number:
         return (
             "I don't have a mobile number to text yet. Ask the customer for the "
             "best number to receive the booking link, then call this again."
         )
+
+    # If the caller corrected their number (passed an explicit arg that differs
+    # from what's on file), persist it so future follow-ups reach the right
+    # number — otherwise the stale number lingers on the customer record.
+    if customer is not None and provided and provided != (customer.phone or ""):
+        customer.phone = provided
+        await db.flush()
 
     # Respect opt-outs (STOP). Never text a number that has unsubscribed.
     if customer and (customer.preferences_json or {}).get("sms_opt_out"):

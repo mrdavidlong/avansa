@@ -274,6 +274,36 @@ async def test_send_booking_link_web_chat_shares_link_inline(db: AsyncSession) -
 
 
 @pytest.mark.asyncio
+async def test_send_booking_link_persists_corrected_number(
+    db: AsyncSession, monkeypatch
+) -> None:
+    # When the caller corrects their number mid-call, the explicit customer_phone
+    # arg should be written back to customer.phone so future follow-ups reach the
+    # right number — not just used for this one text.
+    sent_to: dict = {}
+
+    async def _fake_send_sms(to: str, body: str):
+        sent_to["to"] = to
+        return SmsResult(ok=True, status="sent", sid="SM_test")
+
+    monkeypatch.setattr("app.agents.tools.messaging.send_sms", _fake_send_sms)
+
+    business_id, conversation_id = await _seed(db, sms_on=True)
+    tokens = _ctx(business_id, conversation_id, db)
+    try:
+        result = await send_booking_link.ainvoke({"customer_phone": "4258308220"})
+    finally:
+        _reset(tokens)
+
+    assert "texted" in result.lower()
+    assert sent_to["to"] == "4258308220"  # texted the corrected number
+
+    # The correction is now on file for next time (was "(425) 555-0100").
+    customer = (await db.execute(select(Customer))).scalars().one()
+    assert customer.phone == "4258308220"
+
+
+@pytest.mark.asyncio
 async def test_send_booking_link_respects_opt_out(db: AsyncSession) -> None:
     business_id, conversation_id = await _seed(db, sms_on=True, opt_out=True)
     tokens = _ctx(business_id, conversation_id, db)
