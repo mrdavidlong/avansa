@@ -1,9 +1,9 @@
 """Supabase admin client — server-only.
 
-Wraps the two Supabase admin REST endpoints we need:
+Wraps the two Supabase auth REST endpoints we need:
 
-  * ``POST /auth/v1/admin/invite`` — send a magic-link invite to an email.
-  * ``POST /auth/v1/admin/users``  — create a user directly (used by the
+  * ``POST /auth/v1/invite``      — send a magic-link invite to an email.
+  * ``POST /auth/v1/admin/users`` — create a user directly (used by the
     demo-seed pipeline; not on regular invite flows).
 
 Both require the ``service_role`` key, which is server-secret and must never
@@ -34,6 +34,16 @@ import structlog
 from app.core.config import settings
 
 log = structlog.get_logger("avansa.supabase_admin")
+
+
+class SupabaseAdminError(RuntimeError):
+    """Supabase rejected an admin call. ``status`` is the upstream HTTP code so
+    callers can surface a clean error instead of letting it become a raw 500."""
+
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(f"Supabase {status}: {detail}")
+        self.status = status
+        self.detail = detail
 
 
 @dataclass(frozen=True)
@@ -96,7 +106,7 @@ class SupabaseAdmin:
 
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
-                f"{self._url}/auth/v1/admin/invite",
+                f"{self._url}/auth/v1/invite",
                 json=body,
                 headers=self._headers(),
             )
@@ -107,9 +117,7 @@ class SupabaseAdmin:
                 # Log only first 200 chars — bodies can include user data.
                 body=resp.text[:200],
             )
-            raise RuntimeError(
-                f"Supabase admin invite failed: {resp.status_code} {resp.text[:200]}"
-            )
+            raise SupabaseAdminError(resp.status_code, resp.text[:200])
 
         payload = resp.json()
         user = payload.get("user") or payload
@@ -164,9 +172,7 @@ class SupabaseAdmin:
                 status=resp.status_code,
                 body=resp.text[:200],
             )
-            raise RuntimeError(
-                f"Supabase admin createUser failed: {resp.status_code} {resp.text[:200]}"
-            )
+            raise SupabaseAdminError(resp.status_code, resp.text[:200])
         payload = resp.json()
         return InviteResult(
             user_id=str(payload.get("id") or ""),

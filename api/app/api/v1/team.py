@@ -25,7 +25,7 @@ from app.core.auth import AuthUser, get_current_user, require_owner
 from app.core.database import get_db
 from app.models import User
 from app.schemas import UserInviteRequest, UserInviteResponse, UserRead
-from app.services.supabase_admin import SupabaseAdmin
+from app.services.supabase_admin import SupabaseAdmin, SupabaseAdminError
 
 log = structlog.get_logger("avansa.team")
 router = APIRouter()
@@ -79,7 +79,15 @@ async def invite_team_user(
         )
 
     admin_client = SupabaseAdmin()
-    invite = await admin_client.invite_user(email=body.email)
+    try:
+        invite = await admin_client.invite_user(email=body.email)
+    except SupabaseAdminError as e:
+        # Surface a clean, CORS-safe error the dashboard can show, rather than
+        # letting it bubble up as an opaque 500 ("Failed to fetch" in-browser).
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Couldn't send the Supabase invite: {e.detail}",
+        ) from e
 
     new_user = User(
         business_id=user.business_id,

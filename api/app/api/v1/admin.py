@@ -25,7 +25,7 @@ from app.schemas import (
     UserInviteResponse,
     UserRead,
 )
-from app.services.supabase_admin import SupabaseAdmin
+from app.services.supabase_admin import SupabaseAdmin, SupabaseAdminError
 
 log = structlog.get_logger("avansa.admin")
 router = APIRouter()
@@ -138,7 +138,14 @@ async def invite_owner_to_business(
         )
 
     admin_client = SupabaseAdmin()
-    invite = await admin_client.invite_user(email=body.email)
+    try:
+        invite = await admin_client.invite_user(email=body.email)
+    except SupabaseAdminError as e:
+        # Clean, CORS-safe error instead of an opaque 500 in the browser.
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Couldn't send the Supabase invite: {e.detail}",
+        ) from e
 
     new_user = User(
         business_id=biz_uuid,
