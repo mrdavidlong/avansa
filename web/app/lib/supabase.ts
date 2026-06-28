@@ -33,6 +33,28 @@ export function supabaseBrowser() {
   return createBrowserClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 }
 
+/** Cookie the business switcher uses to pick the acting tenant. */
+export const ACTING_BUSINESS_COOKIE = "avansa_acting_biz";
+
+/**
+ * Clear the acting-business cookie (client-side). Call on sign-out / login so a
+ * stale `X-Avansa-Acting-Business-Id` can't 403 a subsequent non-admin session.
+ */
+export function clearActingBusinessCookie(): void {
+  document.cookie = `${ACTING_BUSINESS_COOKIE}=; path=/; max-age=0`;
+}
+
+/**
+ * Sign out of Supabase (if configured) and clear the acting-business cookie.
+ * Navigation is left to the caller so each site can pick its own destination.
+ */
+export async function signOutClient(): Promise<void> {
+  if (isSupabaseConfigured()) {
+    await supabaseBrowser().auth.signOut();
+  }
+  clearActingBusinessCookie();
+}
+
 // Cookie helpers for server-side clients. `cookieStore` is the object returned
 // by `cookies()` from `next/headers`, passed in by the caller so this file
 // doesn't pull in next/headers itself (which would break middleware imports).

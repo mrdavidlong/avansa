@@ -40,11 +40,19 @@ export function TeamTab() {
     setInviteResult(null);
     try {
       const r = await api.inviteTeamUser(inviteEmail.trim(), inviteRole);
-      setInviteResult(
-        r.via_stub
-          ? `Invite stubbed (no Supabase configured). Invite link: ${r.invite_url ?? "—"}`
-          : `Invite sent to ${r.user.email}.`,
-      );
+      let message: string;
+      if (r.already_member) {
+        message = `${r.user.email} is already on this team — no new invite sent.`;
+      } else if (r.already_registered) {
+        message = r.recovery_sent
+          ? `${r.user.email} already has an Avansa account — re-added, and a password-reset link was emailed so they can set a new password and sign in.`
+          : `${r.user.email} already has an Avansa account — re-added. They sign in with their existing password (or use “Forgot password?”).`;
+      } else if (r.via_stub) {
+        message = `Invite stubbed (no Supabase configured). Invite link: ${r.invite_url ?? "—"}`;
+      } else {
+        message = `Invite sent to ${r.user.email}.`;
+      }
+      setInviteResult(message);
       setInviteEmail("");
       await refresh();
     } catch (err) {

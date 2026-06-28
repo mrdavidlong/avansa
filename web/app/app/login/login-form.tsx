@@ -1,17 +1,64 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { supabaseBrowser, isSupabaseConfigured } from "@/lib/supabase";
 
 export default function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // After a successful set-password (invite acceptance / reset), the
+  // set-password page signs out and redirects here with ?activated=1&email=…
+  // so the user signs in cleanly as themselves. Prefill the email and confirm.
+  // (Read from window rather than useSearchParams to avoid a Suspense boundary.)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("activated")) {
+      const activatedEmail = params.get("email") ?? "";
+      if (activatedEmail) setEmail(activatedEmail);
+      setNotice("Password set. Sign in to continue.");
+    }
+  }, []);
+
+  async function handleForgotPassword() {
+    setError(null);
+    setNotice(null);
+    if (!email) {
+      setError("Enter your email first, then click “Forgot password?”.");
+      return;
+    }
+    if (!isSupabaseConfigured()) {
+      setError(
+        "Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.",
+      );
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const supabase = supabaseBrowser();
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+        email,
+        { redirectTo: `${window.location.origin}/auth/set-password` },
+      );
+      if (resetError) {
+        setError(resetError.message);
+        return;
+      }
+      setNotice(
+        "If an account exists for that email, a password-reset link is on its way.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    setNotice(null);
     setSubmitting(true);
     try {
       if (!isSupabaseConfigured()) {
@@ -29,10 +76,10 @@ export default function LoginForm() {
         setError(signInError.message);
         return;
       }
-      // Defensively clear the acting-business cookie — if it leaked from a
-      // prior platform-admin session, a non-admin login would 403 on every
-      // request until the user manually cleared it.
-      document.cookie = "avansa_acting_biz=; path=/; max-age=0";
+      // A leftover acting-business cookie from a prior admin session is inert
+      // for a non-admin (the API ignores X-Avansa-Acting-Business-Id unless the
+      // caller is a platform admin) and the BusinessSwitcher reconciles it on
+      // load, so no manual clear is needed here.
       // Full reload so middleware re-evaluates with the new session cookie.
       window.location.href = "/overview";
     } finally {
@@ -103,12 +150,27 @@ export default function LoginForm() {
               </p>
             )}
 
+            {notice && (
+              <p className="rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+                {notice}
+              </p>
+            )}
+
             <button
               type="submit"
               disabled={submitting}
               className="w-full rounded-md bg-brand px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-60"
             >
               {submitting ? "Signing in…" : "Sign in"}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleForgotPassword}
+              disabled={submitting}
+              className="block w-full text-center text-xs text-slate-500 hover:text-slate-700 disabled:opacity-60"
+            >
+              Forgot password?
             </button>
           </form>
         </div>

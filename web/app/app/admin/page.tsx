@@ -70,6 +70,8 @@ export default async function AdminPage() {
         email,
         viaStub: res.via_stub,
         alreadyMember: res.already_member,
+        alreadyRegistered: res.already_registered,
+        recoverySent: res.recovery_sent,
       };
     } catch (e) {
       return {

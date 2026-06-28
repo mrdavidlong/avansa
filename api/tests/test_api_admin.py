@@ -69,9 +69,7 @@ async def client(db: AsyncSession) -> AsyncIterator[AsyncClient]:
 
     app.dependency_overrides[get_db] = _override_db
     try:
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as ac:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
             yield ac
     finally:
         app.dependency_overrides.pop(get_db, None)
@@ -83,16 +81,12 @@ pytestmark = pytest.mark.asyncio
 # ── Tenant isolation for non-admins ─────────────────────────────────────────
 
 
-async def test_owner_cannot_list_all_businesses(
-    client: AsyncClient, seed_two_businesses
-) -> None:
+async def test_owner_cannot_list_all_businesses(client: AsyncClient, seed_two_businesses) -> None:
     resp = await client.get("/api/v1/admin/businesses", headers=OWNER_HEADERS)
     assert resp.status_code == 403
 
 
-async def test_owner_sees_only_own_leads(
-    client: AsyncClient, seed_two_businesses
-) -> None:
+async def test_owner_sees_only_own_leads(client: AsyncClient, seed_two_businesses) -> None:
     resp = await client.get("/api/v1/leads", headers=OWNER_HEADERS)
     assert resp.status_code == 200
     leads = resp.json()
@@ -100,15 +94,21 @@ async def test_owner_sees_only_own_leads(
     assert leads[0]["business_id"] == str(BIZ_A)
 
 
-async def test_owner_acting_header_rejected(
+async def test_owner_acting_header_ignored_not_honored(
     client: AsyncClient, seed_two_businesses
 ) -> None:
-    """Non-admins who set the header get 403, not silent acceptance."""
+    """A non-admin's acting header is inert: ignored, never honored. Pointing it
+    at BIZ_B must NOT leak BIZ_B's data — the request stays scoped to the
+    owner's own business (BIZ_A). We ignore rather than 403 so a stale cookie
+    from a prior admin session doesn't brick the dashboard for a non-admin."""
     resp = await client.get(
         "/api/v1/leads",
         headers={**OWNER_HEADERS, ACTING_BUSINESS_HEADER: str(BIZ_B)},
     )
-    assert resp.status_code == 403
+    assert resp.status_code == 200
+    leads = resp.json()
+    assert len(leads) == 1
+    assert leads[0]["business_id"] == str(BIZ_A)
 
 
 # ── Platform admin behavior ─────────────────────────────────────────────────
@@ -137,9 +137,7 @@ async def test_admin_with_header_sees_target_business(
     assert leads[0]["business_id"] == str(BIZ_B)
 
 
-async def test_admin_list_businesses(
-    client: AsyncClient, seed_two_businesses
-) -> None:
+async def test_admin_list_businesses(client: AsyncClient, seed_two_businesses) -> None:
     resp = await client.get("/api/v1/admin/businesses", headers=ADMIN_HEADERS)
     assert resp.status_code == 200
     payload = resp.json()
@@ -164,10 +162,10 @@ async def test_admin_switch_writes_tool_log(
     )
 
     logs = (
-        await db.execute(
-            select(ToolLog).where(ToolLog.tool_name == "admin_business_switch")
-        )
-    ).scalars().all()
+        (await db.execute(select(ToolLog).where(ToolLog.tool_name == "admin_business_switch")))
+        .scalars()
+        .all()
+    )
     assert len(logs) == 2
     for row in logs:
         assert row.business_id == BIZ_B
@@ -186,10 +184,10 @@ async def test_admin_with_own_business_id_does_not_log(
     )
     assert resp.status_code == 200
     logs = (
-        await db.execute(
-            select(ToolLog).where(ToolLog.tool_name == "admin_business_switch")
-        )
-    ).scalars().all()
+        (await db.execute(select(ToolLog).where(ToolLog.tool_name == "admin_business_switch")))
+        .scalars()
+        .all()
+    )
     assert logs == []
 
 
@@ -206,9 +204,7 @@ async def test_admin_acting_as_nonexistent_business_returns_404(
 # ── /me ─────────────────────────────────────────────────────────────────────
 
 
-async def test_me_returns_platform_admin_flag(
-    client: AsyncClient, seed_two_businesses
-) -> None:
+async def test_me_returns_platform_admin_flag(client: AsyncClient, seed_two_businesses) -> None:
     resp = await client.get("/api/v1/me", headers=ADMIN_HEADERS)
     assert resp.status_code == 200
     data = resp.json()
@@ -218,9 +214,7 @@ async def test_me_returns_platform_admin_flag(
     assert data["acting_business_id"] == str(BIZ_A)
 
 
-async def test_me_reflects_acting_business(
-    client: AsyncClient, seed_two_businesses
-) -> None:
+async def test_me_reflects_acting_business(client: AsyncClient, seed_two_businesses) -> None:
     resp = await client.get(
         "/api/v1/me",
         headers={**ADMIN_HEADERS, ACTING_BUSINESS_HEADER: str(BIZ_B)},

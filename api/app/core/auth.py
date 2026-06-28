@@ -17,7 +17,7 @@ from uuid import UUID
 import jwt
 from fastapi import Depends, Header, HTTPException, status
 from jwt import PyJWKClient
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -147,36 +147,61 @@ async def _resolve_business_membership(
     a Supabase user.
 
     Used when the JWT lacks custom claims (Supabase doesn't inject them by
-    default; configuring an Auth Hook is optional). We prefer matching on
-    ``auth_provider_id`` (the Supabase user UUID — opaque and unforgeable
-    once the JWT signature is verified). If that fails, we fall back to
-    ``email`` and write the ``auth_provider_id`` so subsequent logins are
-    fast.
+    default; configuring an Auth Hook is optional).
+
+    A single Supabase identity (one verified email) can back **several** local
+    memberships — one ``users`` row per business — because removing a user
+    deletes only the local row, not the shared Supabase auth user. So we cannot
+    assume a unique row: we fetch *every* row matching the Supabase id OR the
+    email, then pick a deterministic home business. Using ``scalar_one_or_none``
+    here would raise ``MultipleResultsFound`` and 500 the login.
+
+    Home selection is "most recently linked": prefer a row already linked to
+    this Supabase id (the membership the user last authenticated through),
+    falling back to the oldest membership. We then link that home row so the
+    next login resolves by the faster, unforgeable ``auth_provider_id`` path.
+    We deliberately link only the home row (not every matched row) to preserve
+    that "which business did they log in through" signal across logins.
 
     Raises 401 if no matching user row exists.
     """
-    # Preferred: match by Supabase user UUID stored in users.auth_provider_id.
-    user_row = (
-        await db.execute(select(User).where(User.auth_provider_id == auth_provider_id))
-    ).scalar_one_or_none()
+    rows = (
+        (
+            await db.execute(
+                select(User)
+                .where(
+                    or_(
+                        User.auth_provider_id == auth_provider_id,
+                        User.email == email,
+                    )
+                )
+                .order_by(User.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
 
-    # Fallback: match by email (one-time, e.g. right after Supabase user was
-    # created but before the seed/back-fill linked them).
-    if user_row is None:
-        user_row = (
-            await db.execute(select(User).where(User.email == email))
-        ).scalar_one_or_none()
-        if user_row is not None and user_row.auth_provider_id != auth_provider_id:
-            user_row.auth_provider_id = auth_provider_id
-            await db.flush()
-
-    if user_row is None:
+    if not rows:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authenticated user has no business membership",
         )
 
-    return (user_row.business_id, user_row.role, bool(user_row.platform_admin))
+    linked = [r for r in rows if r.auth_provider_id == auth_provider_id]
+    home = linked[0] if linked else rows[0]
+
+    # Backfill the verified Supabase id onto the home row so the next login
+    # matches by UUID. (The JWT signature is already verified, so ``email`` —
+    # unique per Supabase project — is a trustworthy one-time link.)
+    if home.auth_provider_id != auth_provider_id:
+        home.auth_provider_id = auth_provider_id
+        await db.flush()
+
+    # platform_admin is a property of the person, not a single membership, so
+    # it holds if *any* of the user's rows carries the flag.
+    platform_admin = any(r.platform_admin for r in rows)
+    return (home.business_id, home.role, platform_admin)
 
 
 async def _auth_user_from_jwt(token: str, db: AsyncSession) -> AuthUser:
@@ -242,6 +267,12 @@ async def get_current_user(
     admin, the returned ``AuthUser.business_id`` is swapped to the target. A
     ``ToolLog`` row tagged ``admin_business_switch`` is written on the shared
     request session so the audit commits with the request.
+
+    For a non-admin the header is **inert and ignored** — it is almost always a
+    stale cookie left in the browser by a prior admin session, and a non-admin
+    can never legitimately act as another tenant. We ignore it rather than
+    403, which would otherwise brick the dashboard for the next non-admin user
+    on that browser until the cookie was manually cleared.
     """
     if settings.env == "dev" and not authorization:
         user = _dev_user(as_admin=bool(dev_admin))
@@ -254,7 +285,9 @@ async def get_current_user(
         token = authorization.split(" ", 1)[1]
         user = await _auth_user_from_jwt(token, db)
 
-    if acting_business_id:
+    # Only platform admins may act as another tenant; for everyone else the
+    # header is inert and ignored (see docstring).
+    if acting_business_id and user.platform_admin:
         try:
             target = UUID(acting_business_id)
         except ValueError as e:
@@ -262,12 +295,6 @@ async def get_current_user(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid {ACTING_BUSINESS_HEADER} header",
             ) from e
-
-        if not user.platform_admin:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"{ACTING_BUSINESS_HEADER} requires platform_admin",
-            )
 
         if await db.get(Business, target) is None:
             raise HTTPException(

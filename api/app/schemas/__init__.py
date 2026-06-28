@@ -79,6 +79,14 @@ class UserInviteResponse(BaseModel):
     # True when the email already had a user row for this business, so no new
     # invite was issued (the call is idempotent).
     already_member: bool = False
+    # True when Supabase already had an auth identity for this email (e.g. the
+    # user was removed from this business and re-invited). The membership is
+    # re-created. Because Supabase can't re-invite an existing identity, we send
+    # a password-reset email instead (see ``recovery_sent``).
+    already_registered: bool = False
+    # True when, on the already_registered path, a password-reset email was sent
+    # so the invitee still receives a fresh, working set-password link.
+    recovery_sent: bool = False
 
 
 class MeRead(BaseModel):
@@ -451,7 +459,7 @@ class OverviewResponse(BaseModel):
     bookings_last_30d: int
     bookings_future: int
     bookings_today: int
-    recovered_revenue_total: int   # recovered leads × AVG_TICKET_USD
+    recovered_revenue_total: int  # recovered leads × AVG_TICKET_USD
     recovered_revenue_30d: int
     # Needs attention (shown only when > 0)
     followups_overdue: int

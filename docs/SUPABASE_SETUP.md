@@ -312,6 +312,30 @@ For each user below:
 
 ---
 
+## Step 4b — Allow-list the invite / reset redirect URL
+
+When an admin invites an owner (`/admin`) or a user clicks **Forgot
+password?**, Supabase emails a link. After the invitee clicks it, Supabase
+redirects them to the dashboard's **set-password** page
+(`<FRONTEND_BASE_URL>/auth/set-password`), where they choose a password. The
+backend passes that URL as `redirect_to` on the invite (see
+`api/app/services/supabase_admin.py::invite_redirect_url`), but **Supabase
+ignores any `redirect_to` not on its allow-list** — and silently falls back to
+the Site URL, dropping the invitee on a dead-end sign-in page.
+
+Add the path to the allow-list:
+
+1. Supabase dashboard → **Authentication** → **URL Configuration**.
+2. Under **Redirect URLs**, add:
+   - Local: `http://localhost:3000/auth/set-password`
+   - Prod: `https://app.avansa.ai/auth/set-password`
+3. Save. (You can use a wildcard like `http://localhost:3000/**` for local dev.)
+
+Set `FRONTEND_BASE_URL` in `api/.env` to the matching origin (defaults to
+`http://localhost:3000`).
+
+---
+
 ## Step 5 — Re-seed the local DB
 
 This step takes your now-filled env vars and writes the Supabase UUIDs into
@@ -432,6 +456,8 @@ Once dev works end-to-end, create the prod project:
 | API returns 401 with "Authenticated user has no business membership" | The Supabase user's UUID isn't in the local `users.auth_provider_id` column | Either: (a) re-run Step 5 (`make seed`) after setting `DEMO_OWNER_AUTH_PROVIDER_ID` in `api/.env`, or (b) sign in once — the email-fallback path back-fills the UUID automatically on first request. |
 | Middleware redirect loop (`/login` → `/login` → …) | Browser cached an expired Supabase session cookie | DevTools → **Application** → **Cookies** → delete all `sb-*` cookies for `localhost:3000`. Refresh. |
 | Sign in returns `{"code":"invalid_credentials", ...}` | The Supabase user for that email doesn't exist, or password doesn't match what you set in Step 4 | Confirm via **Authentication → Users** the email exists and is **Confirmed**. To reset password: **⋯ → Send password recovery** and follow the email link. |
+| Inviting a user returns `API 502 … {"error_code":"over_email_send_rate_limit","msg":"email rate limit exceeded"}` | Supabase's **built-in** email service is hard-capped at **2 emails/hour** project-wide (the limit field on **Authentication → Rate Limits** is greyed out and can't be raised) | Short term: wait ~1h for the limit to reset. Real fix: configure **custom SMTP** (Step 9) — that unlocks the email rate-limit field and removes the 2/h ceiling. |
+| Re-inviting an email returns `API 502 … {"error_code":"email_exists", …}` | The Supabase auth identity for that email still exists (removing a user deletes only the local `users` row, not the shared Supabase identity) | Expected — the app now re-creates the membership and reports "already has an account; no new email sent." If you specifically need a fresh invite email, delete the user first under **Authentication → Users**. |
 | `make seed` complains `column "auth_provider_id" of relation "users" does not exist` | DB hasn't been migrated to the latest schema | `make migrate`, then `make seed`. |
 | Backend log shows `InvalidTokenError: Signature verification failed` | Frontend `NEXT_PUBLIC_SUPABASE_URL` points at a different Supabase project than the backend's `SUPABASE_URL` (so JWKS public key doesn't match the signing key) | They must match — both should point at `avansa-dev`. Common mistake: mixed up dev and prod credentials. |
 
@@ -481,6 +507,73 @@ fine for V1 and pilots. Add the hook when you start seeing real load.
 
 ---
 
+## Step 9 — Custom SMTP for invite / reset emails (Resend)
+
+**Required for production. Recommended for dev once you start testing invites in
+bulk.**
+
+Supabase's **built-in** email service is meant only for early development: it's
+hard-capped at **2 emails/hour** project-wide, and that limit on
+**Authentication → Rate Limits** is greyed out — you can't raise it. The moment
+you test invites or password resets more than a couple of times an hour you hit
+`over_email_send_rate_limit` (see Troubleshooting). Configuring **custom SMTP**
+removes the cap (you set your own limit) and is the only supported way to send
+auth emails in production.
+
+[Resend](https://resend.com) is the quickest to wire up (generous free tier,
+SMTP relay, good deliverability). Any provider works — SendGrid, Postmark, AWS
+SES — the SMTP fields are identical.
+
+### 9.1 — Create a Resend account + sender
+
+1. Sign up at [resend.com](https://resend.com).
+2. **Domains → Add Domain** → enter your sending domain (e.g. `avansa.ai`).
+   Add the DNS records Resend shows (SPF/`MX` + DKIM `TXT` records) at your DNS
+   provider, then click **Verify**. Verification typically takes a few minutes.
+   - For a quick dev smoke test before DNS is ready, you can send from Resend's
+     shared `onboarding@resend.dev` sender, but switch to your own verified
+     domain before relying on it.
+3. **API Keys → Create API Key** (name it e.g. `supabase-smtp`, scope: *Sending
+   access*). Copy the key — `re_...`. You won't see it again.
+
+### 9.2 — Enable custom SMTP in Supabase
+
+In the project (do this in **both** `avansa-dev` and `avansa-prod` when you set
+up prod): **Authentication → Emails → SMTP Settings → Enable Custom SMTP**, then:
+
+| Field | Value |
+|---|---|
+| Host | `smtp.resend.com` |
+| Port | `465` (implicit TLS) — or `587` for STARTTLS |
+| Username | `resend` |
+| Password | your Resend API key (`re_...`) |
+| Sender email | e.g. `no-reply@avansa.ai` (must be on the verified domain) |
+| Sender name | `Avansa` |
+
+Click **Save**.
+
+### 9.3 — Raise the email rate limit
+
+With custom SMTP enabled, **Authentication → Rate Limits → "Rate limit for
+sending emails"** becomes editable. Bump it to a sane value (e.g. `30–100`
+emails/hour for pilots). Resend's own plan limits still apply on top.
+
+### 9.4 — Verify
+
+1. From `/admin`, invite a fresh email address (one with no existing Supabase
+   identity). Within a few seconds the "You've been invited" email should arrive
+   from your Resend sender (not `noreply@mail.app.supabase.io`).
+2. Click the link → lands on `/auth/set-password` (Step 4b). Set a password →
+   `/overview`.
+3. Check the **Resend dashboard → Emails** log to confirm the send and
+   delivery status.
+
+> Sender domain alignment matters for deliverability: the **Sender email**
+> domain in Supabase must match the domain you verified in Resend, or messages
+> land in spam / get rejected.
+
+---
+
 ## Reference
 
 - Implementation: `api/app/core/auth.py`, `web/app/lib/supabase.ts`,
@@ -489,5 +582,8 @@ fine for V1 and pilots. Add the hook when you start seeing real load.
   see the require-auth file header for the full reasoning),
   `web/app/app/login/page.tsx`, `web/app/app/login/login-form.tsx`
 - Tests: `api/tests/test_auth.py`
+- Invite / reset redirect: `api/app/services/supabase_admin.py`
+  (`invite_redirect_url`), `web/app/app/auth/set-password/page.tsx` (Step 4b)
+- Custom SMTP for auth emails: Step 9 above
 - Production runbook (Railway + Vercel + DNS): `docs/PRODUCTION_SETUP.md`
 - Architecture overview: `docs/ARCHITECTURE.md` §1

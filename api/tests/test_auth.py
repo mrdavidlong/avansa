@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 
 import jwt
 import pytest
@@ -37,6 +38,7 @@ from app.main import app
 from app.models import Business, Lead, User
 
 BIZ_ID = uuid.UUID("22222222-2222-2222-2222-222222222222")
+BIZ2_ID = uuid.UUID("22222222-2222-2222-2222-222222222224")
 SUPABASE_USER_ID = uuid.UUID("99999999-9999-4999-9999-999999999901")
 USER_EMAIL = "demo@mikeshvac.example.com"
 
@@ -99,9 +101,7 @@ async def client(db: AsyncSession) -> AsyncIterator[AsyncClient]:
 
     app.dependency_overrides[get_db] = _override_db
     try:
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as ac:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
             yield ac
     finally:
         app.dependency_overrides.pop(get_db, None)
@@ -127,9 +127,7 @@ async def test_jwt_with_full_claims_authenticates(
         },
         signing_keypair,
     )
-    resp = await client.get(
-        "/api/v1/leads", headers={"Authorization": f"Bearer {token}"}
-    )
+    resp = await client.get("/api/v1/leads", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
     assert len(resp.json()) == 1
 
@@ -150,12 +148,8 @@ async def test_jwt_without_claims_resolves_by_auth_provider_id(
     )
     await db.flush()
 
-    token = make_jwt(
-        {"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL}, signing_keypair
-    )
-    resp = await client.get(
-        "/api/v1/leads", headers={"Authorization": f"Bearer {token}"}
-    )
+    token = make_jwt({"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL}, signing_keypair)
+    resp = await client.get("/api/v1/leads", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
 
 
@@ -176,18 +170,140 @@ async def test_jwt_without_claims_falls_back_to_email_and_backfills(
     db.add(user)
     await db.flush()
 
-    token = make_jwt(
-        {"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL}, signing_keypair
-    )
-    resp = await client.get(
-        "/api/v1/leads", headers={"Authorization": f"Bearer {token}"}
-    )
+    token = make_jwt({"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL}, signing_keypair)
+    resp = await client.get("/api/v1/leads", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
 
-    refreshed = (
-        await db.execute(select(User).where(User.email == USER_EMAIL))
-    ).scalar_one()
+    refreshed = (await db.execute(select(User).where(User.email == USER_EMAIL))).scalar_one()
     assert refreshed.auth_provider_id == str(SUPABASE_USER_ID)
+
+
+# ── Multi-business: one Supabase identity, several memberships ──────────────
+
+
+async def test_same_email_in_two_businesses_does_not_crash(
+    client: AsyncClient, db: AsyncSession, seeded_business, signing_keypair
+) -> None:
+    """A Supabase identity backing memberships in two businesses must resolve
+    without raising MultipleResultsFound (a 500). With neither row linked yet,
+    home is the oldest membership, and only that row gets the Supabase id."""
+    db.add(
+        Business(
+            id=BIZ2_ID,
+            name="Other Co",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    # Same email, two businesses, both unlinked. Explicit created_at makes
+    # "oldest" deterministic (SQLite CURRENT_TIMESTAMP has 1s resolution).
+    db.add(
+        User(
+            business_id=BIZ_ID,
+            email=USER_EMAIL,
+            role="owner",
+            auth_provider_id=None,
+            created_at=datetime(2025, 1, 1, tzinfo=UTC),
+        )
+    )
+    db.add(
+        User(
+            business_id=BIZ2_ID,
+            email=USER_EMAIL,
+            role="staff",
+            auth_provider_id=None,
+            created_at=datetime(2025, 6, 1, tzinfo=UTC),
+        )
+    )
+    # Give BIZ2 two leads so a wrong home resolution would change the count.
+    db.add(Lead(business_id=BIZ2_ID, stage="qualified", source="vapi_inbound"))
+    db.add(Lead(business_id=BIZ2_ID, stage="qualified", source="vapi_inbound"))
+    await db.flush()
+
+    token = make_jwt({"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL}, signing_keypair)
+    resp = await client.get("/api/v1/leads", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200  # not a 500 from MultipleResultsFound
+    # Home is the oldest membership (BIZ_ID) → only its single seeded lead.
+    assert len(resp.json()) == 1
+
+    rows = (
+        (await db.execute(select(User).where(User.email == USER_EMAIL).order_by(User.created_at)))
+        .scalars()
+        .all()
+    )
+    assert rows[0].business_id == BIZ_ID
+    assert rows[0].auth_provider_id == str(SUPABASE_USER_ID)
+    # The non-home membership is left unlinked, preserving the "which business
+    # did they log in through" signal for next time.
+    assert rows[1].business_id == BIZ2_ID
+    assert rows[1].auth_provider_id is None
+
+
+async def test_resolves_to_most_recently_linked_business(
+    client: AsyncClient, db: AsyncSession, seeded_business, signing_keypair
+) -> None:
+    """When one membership is already linked to the Supabase id, it's chosen as
+    home even if an older, unlinked membership also exists."""
+    db.add(
+        Business(
+            id=BIZ2_ID,
+            name="Other Co",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    # Older membership, never logged in through (unlinked).
+    db.add(
+        User(
+            business_id=BIZ_ID,
+            email=USER_EMAIL,
+            role="owner",
+            auth_provider_id=None,
+            created_at=datetime(2025, 1, 1, tzinfo=UTC),
+        )
+    )
+    # Newer membership the user last authenticated through (already linked).
+    db.add(
+        User(
+            business_id=BIZ2_ID,
+            email=USER_EMAIL,
+            role="owner",
+            auth_provider_id=str(SUPABASE_USER_ID),
+            created_at=datetime(2025, 6, 1, tzinfo=UTC),
+        )
+    )
+    # Two leads in BIZ2 vs the one seeded in BIZ_ID, so the count proves which
+    # business was resolved as home.
+    db.add(Lead(business_id=BIZ2_ID, stage="qualified", source="vapi_inbound"))
+    db.add(Lead(business_id=BIZ2_ID, stage="qualified", source="vapi_inbound"))
+    await db.flush()
+
+    token = make_jwt({"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL}, signing_keypair)
+    resp = await client.get("/api/v1/leads", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    # Resolved to the linked (newer) business → its two leads.
+    assert len(resp.json()) == 2
+
+
+# ── Acting-business header is inert for non-admins ──────────────────────────
+
+
+async def test_acting_business_header_ignored_for_non_admin(
+    client: AsyncClient, seeded_business
+) -> None:
+    """A leftover X-Avansa-Acting-Business-Id cookie from a prior admin session
+    is inert for a non-admin: the API ignores it (acts on the user's own
+    business) instead of 403-ing, which would brick the dashboard. We even pass
+    a non-existent target to prove it isn't validated/404'd for a non-admin."""
+    resp = await client.get(
+        "/api/v1/leads",
+        headers={"X-Avansa-Acting-Business-Id": "33333333-3333-4333-8333-333333333333"},
+    )
+    # Dev fallback yields a non-admin user on the seeded business; header ignored.
+    assert resp.status_code == 200
+    assert len(resp.json()) == 1
 
 
 # ── Unauthorized: JWT valid but no business membership ──────────────────────
@@ -202,9 +318,7 @@ async def test_jwt_with_no_matching_user_is_unauthorized(
         {"sub": str(SUPABASE_USER_ID), "email": "ghost@nowhere.example.com"},
         signing_keypair,
     )
-    resp = await client.get(
-        "/api/v1/leads", headers={"Authorization": f"Bearer {token}"}
-    )
+    resp = await client.get("/api/v1/leads", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 401
 
 
@@ -219,9 +333,7 @@ async def test_bad_signature_rejected(client: AsyncClient, seeded_business) -> N
         rogue_key,
         algorithm="ES256",
     )
-    resp = await client.get(
-        "/api/v1/leads", headers={"Authorization": f"Bearer {token}"}
-    )
+    resp = await client.get("/api/v1/leads", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 401
 
 
@@ -237,18 +349,14 @@ async def test_invalid_business_id_claim_rejected(
         },
         signing_keypair,
     )
-    resp = await client.get(
-        "/api/v1/leads", headers={"Authorization": f"Bearer {token}"}
-    )
+    resp = await client.get("/api/v1/leads", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 401
 
 
 # ── Dev fallback still works ────────────────────────────────────────────────
 
 
-async def test_dev_fallback_works_without_auth_header(
-    client: AsyncClient, seeded_business
-) -> None:
+async def test_dev_fallback_works_without_auth_header(client: AsyncClient, seeded_business) -> None:
     """In dev with no Authorization header, the hardcoded dev user is returned
     and the request succeeds (matches the seed business_id)."""
     resp = await client.get("/api/v1/leads")

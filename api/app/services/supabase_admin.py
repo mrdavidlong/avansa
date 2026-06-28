@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from urllib.parse import quote
 
 import httpx
 import structlog
@@ -54,6 +55,36 @@ class InviteResult:
     email: str
     invite_url: str | None  # magic link to send (may be None for createUser)
     via_stub: bool  # True when Supabase isn't configured and we faked it
+    # True when Supabase already had an auth identity for this email, so an
+    # *invite* couldn't be issued. The caller should (re-)create the local
+    # membership row.
+    already_registered: bool = False
+    # True when, on the already_registered path, we sent a password-reset email
+    # instead — so the invitee still gets a fresh, working set-password link.
+    recovery_sent: bool = False
+
+
+def _is_email_exists(resp: httpx.Response) -> bool:
+    """True if a Supabase auth error means the email is already registered.
+
+    GoTrue returns ``{"error_code": "email_exists"}`` (newer) or a message like
+    "A user with this email address has already been registered" (older). We
+    match either so the behaviour survives a GoTrue version bump.
+    """
+    try:
+        data = resp.json()
+    except ValueError:
+        return "already been registered" in resp.text.lower()
+    return data.get("error_code") == "email_exists" or (
+        "already been registered" in str(data.get("msg", "")).lower()
+    )
+
+
+def invite_redirect_url() -> str:
+    """Where the invitee lands after clicking the Supabase invite/reset link:
+    the dashboard's "set your password" page. Must also be allow-listed in
+    Supabase → Authentication → URL Configuration → Redirect URLs."""
+    return f"{settings.frontend_base_url.rstrip('/')}/auth/set-password"
 
 
 class SupabaseAdmin:
@@ -80,6 +111,19 @@ class SupabaseAdmin:
             "Content-Type": "application/json",
         }
 
+    def _auth_url(self, path: str, redirect_to: str | None = None) -> str:
+        """Build a GoTrue URL, appending ``redirect_to`` as a query param.
+
+        Supabase expects the post-verification destination as a ``redirect_to``
+        **query param** — NOT inside the JSON body's ``data`` (which is user
+        metadata). Without it the link falls back to the project's Site URL and
+        drops the user on a dead-end ``/login`` page.
+        """
+        url = f"{self._url}{path}"
+        if redirect_to:
+            url = f"{url}?redirect_to={quote(redirect_to, safe='')}"
+        return url
+
     async def invite_user(self, *, email: str, redirect_to: str | None = None) -> InviteResult:
         """Send an invite email to ``email`` and return the Supabase user id.
 
@@ -101,16 +145,34 @@ class SupabaseAdmin:
             )
 
         body: dict[str, object] = {"email": email}
-        if redirect_to:
-            body["data"] = {"redirect_to": redirect_to}
+        url = self._auth_url("/auth/v1/invite", redirect_to)
 
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
-                f"{self._url}/auth/v1/invite",
+                url,
                 json=body,
                 headers=self._headers(),
             )
         if resp.status_code >= 400:
+            # A pre-existing Supabase identity (422 email_exists) isn't a real
+            # failure — it happens when a removed user is re-invited (we delete
+            # only the local row, not the shared Supabase auth user, which may
+            # back other businesses). Treat it as "already registered" so the
+            # caller can re-create the local membership instead of erroring.
+            if resp.status_code == 422 and _is_email_exists(resp):
+                # Supabase won't (re-)invite an existing identity, but the
+                # invitee still needs an actionable email — send a password
+                # reset so they get a fresh set-password link. If *that* fails
+                # (e.g. email rate limit), let it raise so the inviter sees why.
+                await self.send_recovery(email=email, redirect_to=redirect_to)
+                return InviteResult(
+                    user_id="",
+                    email=email,
+                    invite_url=None,
+                    via_stub=False,
+                    already_registered=True,
+                    recovery_sent=True,
+                )
             log.warning(
                 "supabase_admin.invite.failed",
                 status=resp.status_code,
@@ -130,6 +192,36 @@ class SupabaseAdmin:
             invite_url=payload.get("action_link"),
             via_stub=False,
         )
+
+    async def send_recovery(self, *, email: str, redirect_to: str | None = None) -> bool:
+        """Send a password-reset ("recovery") email. Used as the re-invite path
+        for an email that already has a Supabase identity, and reusable for any
+        admin-triggered "resend set-password link" action.
+
+        Returns False (no-op) when Supabase isn't configured; raises
+        ``SupabaseAdminError`` on a real failure (e.g. email rate limit) so the
+        caller can surface why no email went out.
+        """
+        if not self.configured:
+            log.warning(
+                "supabase_admin.recover.stub",
+                email=email,
+                reason="SUPABASE_SERVICE_ROLE_KEY not set",
+            )
+            return False
+
+        url = self._auth_url("/auth/v1/recover", redirect_to)
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(url, json={"email": email}, headers=self._headers())
+        if resp.status_code >= 400:
+            log.warning(
+                "supabase_admin.recover.failed",
+                status=resp.status_code,
+                body=resp.text[:200],
+            )
+            raise SupabaseAdminError(resp.status_code, resp.text[:200])
+        return True
 
     async def create_user(
         self,

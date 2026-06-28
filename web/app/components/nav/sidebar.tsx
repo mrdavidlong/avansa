@@ -16,7 +16,7 @@ import {
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
 import { BusinessSwitcher } from "./business-switcher";
-import { supabaseBrowser, isSupabaseConfigured } from "@/lib/supabase";
+import { signOutClient } from "@/lib/supabase";
 
 const navItems = [
   { href: "/overview", label: "Overview", icon: LayoutDashboard },
@@ -31,24 +31,26 @@ export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const [isAdmin, setIsAdmin] = useState(false);
+  const [userEmail, setUserEmail] = useState<string>("");
 
-  // Best-effort: ask the API whether the caller is platform_admin so we can
-  // surface the Admin nav. Silently no-ops on failure (e.g. when the dev
-  // fallback isn't admin or the request is unauthenticated).
+  // Best-effort: ask the API who the caller is so we can surface the Admin nav
+  // (platform_admin) and show the signed-in email. Silently no-ops on failure
+  // (e.g. when the dev fallback isn't admin or the request is unauthenticated).
   useEffect(() => {
     if (pathname.startsWith("/widget") || pathname.startsWith("/login")) return;
-    api.getMe().then((me) => setIsAdmin(Boolean(me?.platform_admin))).catch(() => {});
+    api
+      .getMe()
+      .then((me) => {
+        setIsAdmin(Boolean(me?.platform_admin));
+        setUserEmail(me?.email ?? "");
+      })
+      .catch(() => {});
   }, [pathname]);
 
   if (pathname.startsWith("/widget") || pathname.startsWith("/login")) return null;
 
   async function handleSignOut() {
-    if (isSupabaseConfigured()) {
-      await supabaseBrowser().auth.signOut();
-    }
-    // Drop the acting-business cookie so a subsequent non-admin login isn't
-    // rejected by the API with a 403 on the leftover X-Avansa-Acting-Business-Id.
-    document.cookie = "avansa_acting_biz=; path=/; max-age=0";
+    await signOutClient();
     // Full reload so middleware re-evaluates and clears any cached state.
     window.location.href = "/login";
   }
@@ -101,9 +103,17 @@ export function Sidebar() {
         )}
       </nav>
 
-      {/* Footer — business switcher + sign out */}
+      {/* Footer — business switcher + signed-in user + sign out */}
       <div className="space-y-2 border-t border-navy-800 p-4">
         <BusinessSwitcher />
+        {userEmail && (
+          <div
+            className="truncate px-3 text-[11px] text-slate-400"
+            title={userEmail}
+          >
+            Signed in as <span className="text-slate-200">{userEmail}</span>
+          </div>
+        )}
         <button
           type="button"
           onClick={handleSignOut}

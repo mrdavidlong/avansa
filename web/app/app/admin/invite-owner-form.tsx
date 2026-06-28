@@ -5,8 +5,44 @@ import { useState } from "react";
 /** Outcome of an invite attempt, returned by the server action so the
  *  client can show success / failure feedback instead of silently resetting. */
 export type InviteResult =
-  | { ok: true; email: string; viaStub: boolean; alreadyMember: boolean }
+  | {
+      ok: true;
+      email: string;
+      viaStub: boolean;
+      alreadyMember: boolean;
+      alreadyRegistered: boolean;
+      recoverySent: boolean;
+    }
   | { ok: false; error: string };
+
+/** Map a successful invite outcome to a single status line. Centralizing the
+ *  precedence (already-member → already-registered → stub → sent) keeps the
+ *  cases mutually exclusive without repeating negated guards per branch. */
+function successMessage(
+  r: Extract<InviteResult, { ok: true }>,
+): { tone: string; text: string } {
+  if (r.alreadyMember) {
+    return {
+      tone: "text-slate-600",
+      text: `${r.email} is already an owner of this business — no new invite sent.`,
+    };
+  }
+  if (r.alreadyRegistered) {
+    return {
+      tone: "text-slate-600",
+      text: r.recoverySent
+        ? `${r.email} already has an Avansa account — re-added as owner, and a password-reset link was emailed so they can set a new password and sign in.`
+        : `${r.email} already has an Avansa account — re-added as owner. They sign in with their existing password (or use “Forgot password?”).`,
+    };
+  }
+  if (r.viaStub) {
+    return {
+      tone: "text-amber-700",
+      text: `Owner created for ${r.email}, but no email was sent — Supabase isn’t configured.`,
+    };
+  }
+  return { tone: "text-emerald-700", text: `Invitation sent to ${r.email}.` };
+}
 
 export function InviteOwnerForm({
   businessId,
@@ -17,6 +53,8 @@ export function InviteOwnerForm({
 }) {
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<InviteResult | null>(null);
+
+  const success = result?.ok === true ? successMessage(result) : null;
 
   return (
     <div className="space-y-1.5">
@@ -51,23 +89,7 @@ export function InviteOwnerForm({
         </button>
       </form>
 
-      {result?.ok === true && result.alreadyMember && (
-        <p className="text-xs text-slate-600">
-          {result.email} is already an owner of this business — no new invite
-          sent.
-        </p>
-      )}
-      {result?.ok === true && !result.alreadyMember && result.viaStub && (
-        <p className="text-xs text-amber-700">
-          Owner created for {result.email}, but no email was sent — Supabase
-          isn&apos;t configured.
-        </p>
-      )}
-      {result?.ok === true && !result.alreadyMember && !result.viaStub && (
-        <p className="text-xs text-emerald-700">
-          Invitation sent to {result.email}.
-        </p>
-      )}
+      {success && <p className={`text-xs ${success.tone}`}>{success.text}</p>}
       {result?.ok === false && (
         <p className="text-xs text-red-600">{result.error}</p>
       )}

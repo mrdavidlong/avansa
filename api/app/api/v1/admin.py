@@ -25,7 +25,11 @@ from app.schemas import (
     UserInviteResponse,
     UserRead,
 )
-from app.services.supabase_admin import SupabaseAdmin, SupabaseAdminError
+from app.services.supabase_admin import (
+    SupabaseAdmin,
+    SupabaseAdminError,
+    invite_redirect_url,
+)
 
 log = structlog.get_logger("avansa.admin")
 router = APIRouter()
@@ -140,7 +144,7 @@ async def invite_owner_to_business(
 
     admin_client = SupabaseAdmin()
     try:
-        invite = await admin_client.invite_user(email=body.email)
+        invite = await admin_client.invite_user(email=body.email, redirect_to=invite_redirect_url())
     except SupabaseAdminError as e:
         # Clean, CORS-safe error instead of an opaque 500 in the browser.
         raise HTTPException(
@@ -185,4 +189,6 @@ async def invite_owner_to_business(
         user=UserRead.model_validate(new_user),
         invite_url=invite.invite_url,
         via_stub=invite.via_stub,
+        already_registered=invite.already_registered,
+        recovery_sent=invite.recovery_sent,
     )
