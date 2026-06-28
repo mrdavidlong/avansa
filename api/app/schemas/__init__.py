@@ -76,6 +76,9 @@ class UserInviteResponse(BaseModel):
     user: UserRead
     invite_url: str | None = None
     via_stub: bool = False
+    # True when the email already had a user row for this business, so no new
+    # invite was issued (the call is idempotent).
+    already_member: bool = False
 
 
 class MeRead(BaseModel):

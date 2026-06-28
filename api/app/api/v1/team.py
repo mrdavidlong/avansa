@@ -76,6 +76,7 @@ async def invite_team_user(
             user=UserRead.model_validate(existing),
             invite_url=None,
             via_stub=False,
+            already_member=True,
         )
 
     admin_client = SupabaseAdmin()

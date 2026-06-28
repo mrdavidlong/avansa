@@ -177,13 +177,16 @@ async def test_staff_cannot_invite(
 async def test_invite_is_idempotent_per_business(
     client: AsyncClient, seed_business_and_owner: Business, db: AsyncSession
 ) -> None:
-    for _ in range(2):
+    for i in range(2):
         resp = await client.post(
             "/api/v1/team/users/invite",
             headers=OWNER_HEADERS,
             json={"email": "tech@mikeshvac.example.com", "role": "staff"},
         )
         assert resp.status_code == 201
+        # First call issues the invite; the second is a no-op that flags the
+        # existing membership so the UI can say "already a member".
+        assert resp.json()["already_member"] is (i == 1)
 
     rows = (
         (

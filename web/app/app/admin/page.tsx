@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { serverApi } from "@/lib/server-api";
 
 import { CreateBusinessForm } from "./create-business-form";
-import { InviteOwnerForm } from "./invite-owner-form";
+import { InviteOwnerForm, type InviteResult } from "./invite-owner-form";
 
 /**
  * Admin console: list every business in the system, create new ones,
@@ -54,14 +54,29 @@ export default async function AdminPage() {
     revalidatePath("/admin");
   }
 
-  async function inviteOwner(formData: FormData) {
+  async function inviteOwner(formData: FormData): Promise<InviteResult> {
     "use server";
     const business_id = String(formData.get("business_id") ?? "");
     const email = String(formData.get("email") ?? "").trim();
-    if (!business_id || !email) return;
-    const sapi2 = await serverApi();
-    await sapi2.inviteAdminOwner(business_id, email);
-    revalidatePath("/admin");
+    if (!business_id || !email) {
+      return { ok: false, error: "Enter an email address first." };
+    }
+    try {
+      const sapi2 = await serverApi();
+      const res = await sapi2.inviteAdminOwner(business_id, email);
+      revalidatePath("/admin");
+      return {
+        ok: true,
+        email,
+        viaStub: res.via_stub,
+        alreadyMember: res.already_member,
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : "Couldn't send the invite.",
+      };
+    }
   }
 
   return (

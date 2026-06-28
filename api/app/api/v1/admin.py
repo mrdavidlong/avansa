@@ -135,6 +135,7 @@ async def invite_owner_to_business(
             user=UserRead.model_validate(existing),
             invite_url=None,
             via_stub=False,
+            already_member=True,
         )
 
     admin_client = SupabaseAdmin()

@@ -449,6 +449,7 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
         user: { id: string; email: string; role: string };
         invite_url: string | null;
         via_stub: boolean;
+        already_member: boolean;
       }>(`/api/v1/admin/businesses/${businessId}/owner`, {
         method: "POST",
         body: JSON.stringify({ email, role: "owner" }),
@@ -475,6 +476,7 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
         };
         invite_url: string | null;
         via_stub: boolean;
+        already_member: boolean;
       }>("/api/v1/team/users/invite", {
         method: "POST",
         body: JSON.stringify({ email, role }),
