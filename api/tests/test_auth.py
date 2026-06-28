@@ -32,6 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import auth as auth_module
+from app.core.auth import ACTING_BUSINESS_HEADER
 from app.core.config import settings
 from app.core.database import get_db
 from app.main import app
@@ -303,6 +304,99 @@ async def test_acting_business_header_ignored_for_non_admin(
     )
     # Dev fallback yields a non-admin user on the seeded business; header ignored.
     assert resp.status_code == 200
+    assert len(resp.json()) == 1
+
+
+async def _seed_two_memberships(db: AsyncSession) -> None:
+    """USER_EMAIL is staff of BIZ_ID (home, linked) and owner of BIZ2 (other
+    membership). BIZ2 gets two leads so the count proves which business a
+    request is scoped to."""
+    db.add(
+        Business(
+            id=BIZ2_ID,
+            name="Other Co",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        User(
+            business_id=BIZ_ID,
+            email=USER_EMAIL,
+            role="staff",
+            auth_provider_id=str(SUPABASE_USER_ID),
+            created_at=datetime(2025, 1, 1, tzinfo=UTC),
+        )
+    )
+    db.add(
+        User(
+            business_id=BIZ2_ID,
+            email=USER_EMAIL,
+            role="owner",
+            auth_provider_id=None,
+            created_at=datetime(2025, 6, 1, tzinfo=UTC),
+        )
+    )
+    db.add(Lead(business_id=BIZ2_ID, stage="qualified", source="vapi_inbound"))
+    db.add(Lead(business_id=BIZ2_ID, stage="qualified", source="vapi_inbound"))
+    await db.flush()
+
+
+async def test_member_can_act_as_own_other_business(
+    client: AsyncClient, db: AsyncSession, seeded_business, signing_keypair
+) -> None:
+    """A non-admin who belongs to two businesses can switch to the other via the
+    acting header — business *and* role are swapped to that membership."""
+    await _seed_two_memberships(db)
+    token = make_jwt({"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL}, signing_keypair)
+
+    resp = await client.get(
+        "/api/v1/leads",
+        headers={"Authorization": f"Bearer {token}", ACTING_BUSINESS_HEADER: str(BIZ2_ID)},
+    )
+    assert resp.status_code == 200
+    assert len(resp.json()) == 2  # scoped to BIZ2 → its two leads
+
+    me = (
+        await client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {token}", ACTING_BUSINESS_HEADER: str(BIZ2_ID)},
+        )
+    ).json()
+    assert me["acting_business_id"] == str(BIZ2_ID)
+    assert me["home_business_id"] == str(BIZ_ID)
+    assert me["role"] == "owner"  # role swapped to the BIZ2 membership
+    assert {m["business_id"] for m in me["memberships"]} == {str(BIZ_ID), str(BIZ2_ID)}
+
+
+async def test_member_acting_as_non_member_business_is_ignored(
+    client: AsyncClient, db: AsyncSession, seeded_business, signing_keypair
+) -> None:
+    """Targeting a business the user is NOT a member of is inert: the request
+    stays on their home business (no cross-tenant leak)."""
+    await _seed_two_memberships(db)
+    # A third business the user has no membership in.
+    stranger = uuid.UUID("22222222-2222-2222-2222-222222222299")
+    db.add(
+        Business(
+            id=stranger,
+            name="Stranger Inc",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(Lead(business_id=stranger, stage="qualified", source="vapi_inbound"))
+    await db.flush()
+    token = make_jwt({"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL}, signing_keypair)
+
+    resp = await client.get(
+        "/api/v1/leads",
+        headers={"Authorization": f"Bearer {token}", ACTING_BUSINESS_HEADER: str(stranger)},
+    )
+    assert resp.status_code == 200
+    # Home is BIZ_ID (linked) with its single seeded lead — not the stranger's.
     assert len(resp.json()) == 1
 
 

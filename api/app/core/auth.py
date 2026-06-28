@@ -61,6 +61,12 @@ class AuthUser:
 
     ``home_business_id`` is the user's own membership. Equals ``business_id``
     unless the admin is currently impersonating another tenant.
+
+    ``memberships`` maps every business the user belongs to → their role there.
+    One person (one email / Supabase identity) can be a member of several
+    businesses, so this lets a non-admin switch among *their own* tenants via
+    the acting-business header (see ``get_current_user``). Defaults to the
+    single home membership when not supplied.
     """
 
     id: UUID
@@ -68,10 +74,13 @@ class AuthUser:
     business_id: UUID
     role: str  # owner | staff
     platform_admin: bool = False
+    memberships: dict[UUID, str] = field(default_factory=dict)
     home_business_id: UUID = field(init=False)
 
     def __post_init__(self) -> None:
         self.home_business_id = self.business_id
+        if not self.memberships:
+            self.memberships = {self.business_id: self.role}
 
 
 # Hard-coded dev user — keeps endpoints functional before Supabase is wired in.
@@ -142,7 +151,7 @@ async def _resolve_business_membership(
     db: AsyncSession,
     auth_provider_id: str,
     email: str,
-) -> tuple[UUID, str, bool]:
+) -> tuple[UUID, str, bool, dict[UUID, str]]:
     """Look up the business membership (business_id, role, platform_admin) for
     a Supabase user.
 
@@ -201,7 +210,11 @@ async def _resolve_business_membership(
     # platform_admin is a property of the person, not a single membership, so
     # it holds if *any* of the user's rows carries the flag.
     platform_admin = any(r.platform_admin for r in rows)
-    return (home.business_id, home.role, platform_admin)
+    # Every business this identity belongs to → its role, so a non-admin can
+    # switch among their own tenants (get_current_user honors the header only
+    # for businesses present here).
+    memberships = {r.business_id: r.role for r in rows}
+    return (home.business_id, home.role, platform_admin, memberships)
 
 
 async def _auth_user_from_jwt(token: str, db: AsyncSession) -> AuthUser:
@@ -243,7 +256,7 @@ async def _auth_user_from_jwt(token: str, db: AsyncSession) -> AuthUser:
             platform_admin=bool(payload.get("platform_admin", False)),
         )
 
-    business_id, role, platform_admin = await _resolve_business_membership(
+    business_id, role, platform_admin, memberships = await _resolve_business_membership(
         db, auth_provider_id=sub, email=email
     )
     return AuthUser(
@@ -252,6 +265,7 @@ async def _auth_user_from_jwt(token: str, db: AsyncSession) -> AuthUser:
         business_id=business_id,
         role=role,
         platform_admin=platform_admin,
+        memberships=memberships,
     )
 
 
@@ -263,16 +277,22 @@ async def get_current_user(
 ) -> AuthUser:
     """FastAPI dependency. Returns dev user in dev env without auth header.
 
-    If ``X-Avansa-Acting-Business-Id`` is set *and* the caller is a platform
-    admin, the returned ``AuthUser.business_id`` is swapped to the target. A
-    ``ToolLog`` row tagged ``admin_business_switch`` is written on the shared
-    request session so the audit commits with the request.
+    ``X-Avansa-Acting-Business-Id`` switches the *effective* business for the
+    request, with two distinct authorities:
 
-    For a non-admin the header is **inert and ignored** — it is almost always a
-    stale cookie left in the browser by a prior admin session, and a non-admin
-    can never legitimately act as another tenant. We ignore it rather than
-    403, which would otherwise brick the dashboard for the next non-admin user
-    on that browser until the cookie was manually cleared.
+    * **Platform admin** — may act as *any* business (cross-tenant
+      impersonation). The target is validated (404 if missing) and every switch
+      writes a ``ToolLog`` row tagged ``admin_business_switch`` so impersonation
+      is auditable.
+    * **Regular user** — may act only as a business they're a *member* of, to
+      move between their own tenants. ``business_id`` and ``role`` are swapped
+      to that membership; no audit row (it's their own data, not impersonation).
+
+    Any other case — a non-member target, a malformed value from a non-admin —
+    is treated as **inert and ignored** rather than 403'd. The header is almost
+    always a stale cookie left by a prior admin session on the same browser, and
+    403'ing it would brick the dashboard for the next user until they manually
+    cleared the cookie.
     """
     if settings.env == "dev" and not authorization:
         user = _dev_user(as_admin=bool(dev_admin))
@@ -285,42 +305,49 @@ async def get_current_user(
         token = authorization.split(" ", 1)[1]
         user = await _auth_user_from_jwt(token, db)
 
-    # Only platform admins may act as another tenant; for everyone else the
-    # header is inert and ignored (see docstring).
-    if acting_business_id and user.platform_admin:
+    if acting_business_id:
         try:
-            target = UUID(acting_business_id)
+            target: UUID | None = UUID(acting_business_id)
         except ValueError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid {ACTING_BUSINESS_HEADER} header",
-            ) from e
+            # A malformed value is only an error for an admin actively trying to
+            # impersonate; for anyone else it's an inert/stale cookie — ignore.
+            if user.platform_admin:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid {ACTING_BUSINESS_HEADER} header",
+                ) from e
+            target = None
 
-        if await db.get(Business, target) is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Business {target} not found",
-            )
-
-        if target != user.business_id:
-            original = user.business_id
-            user.business_id = target
-            db.add(
-                ToolLog(
-                    business_id=target,
-                    tool_name="admin_business_switch",
-                    input_json={
-                        "actor_user_id": str(user.id),
-                        "actor_email": user.email,
-                        "original_business_id": str(original),
-                        "target_business_id": str(target),
-                    },
-                    output_json={"ok": True},
+        if target is not None and user.platform_admin:
+            # Cross-tenant impersonation: validate + audit.
+            if await db.get(Business, target) is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Business {target} not found",
                 )
-            )
-            # Flush so the row exists in the session; the request's get_db
-            # dependency commits on successful return.
-            await db.flush()
+            if target != user.business_id:
+                original = user.business_id
+                user.business_id = target
+                db.add(
+                    ToolLog(
+                        business_id=target,
+                        tool_name="admin_business_switch",
+                        input_json={
+                            "actor_user_id": str(user.id),
+                            "actor_email": user.email,
+                            "original_business_id": str(original),
+                            "target_business_id": str(target),
+                        },
+                        output_json={"ok": True},
+                    )
+                )
+                # Flush so the row exists in the session; the request's get_db
+                # dependency commits on successful return.
+                await db.flush()
+        elif target is not None and target in user.memberships:
+            # Member moving between their own tenants: swap business + role.
+            user.business_id = target
+            user.role = user.memberships[target]
 
     return user
 

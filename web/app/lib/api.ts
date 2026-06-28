@@ -425,6 +425,11 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
         platform_admin: boolean;
         home_business_id: string;
         acting_business_id: string;
+        memberships: {
+          business_id: string;
+          business_name: string;
+          role: "owner" | "staff";
+        }[];
       }>("/api/v1/me"),
 
     listAdminBusinesses: () =>

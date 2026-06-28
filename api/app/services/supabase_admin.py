@@ -162,16 +162,38 @@ class SupabaseAdmin:
             if resp.status_code == 422 and _is_email_exists(resp):
                 # Supabase won't (re-)invite an existing identity, but the
                 # invitee still needs an actionable email — send a password
-                # reset so they get a fresh set-password link. If *that* fails
-                # (e.g. email rate limit), let it raise so the inviter sees why.
-                await self.send_recovery(email=email, redirect_to=redirect_to)
+                # reset so they get a fresh set-password link.
+                #
+                # Re-adding the local membership has *already* effectively
+                # succeeded; the recovery email is best-effort on top. So if the
+                # email can't go out (rate limit, an unconfirmed identity GoTrue
+                # refuses to recover, etc.) we don't 502 the whole re-add — we
+                # report ``recovery_sent=False`` truthfully and let the caller
+                # fall back to "sign in with your existing password / Forgot
+                # password". ``recovery_sent`` therefore reflects what actually
+                # happened rather than a hardcoded optimism.
+                #
+                # Caveat: a GoTrue that returns 2xx from /recover *without*
+                # delivering a usable email (version-dependent for unconfirmed
+                # accounts) would still report True. Resending the invite is the
+                # documented remedy — see docs/SUPABASE_SETUP.md.
+                recovery_sent = False
+                try:
+                    recovery_sent = await self.send_recovery(email=email, redirect_to=redirect_to)
+                except SupabaseAdminError as e:
+                    log.warning(
+                        "supabase_admin.invite.recovery_failed",
+                        email=email,
+                        status=e.status,
+                        detail=e.detail,
+                    )
                 return InviteResult(
                     user_id="",
                     email=email,
                     invite_url=None,
                     via_stub=False,
                     already_registered=True,
-                    recovery_sent=True,
+                    recovery_sent=recovery_sent,
                 )
             log.warning(
                 "supabase_admin.invite.failed",

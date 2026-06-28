@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, type Business } from "@/lib/api";
+import { api } from "@/lib/api";
+import { ACTING_BUSINESS_COOKIE } from "@/lib/supabase";
 
 function getCookie(name: string): string {
   if (typeof document === "undefined") return "";
@@ -13,70 +14,66 @@ function setCookie(name: string, value: string) {
   document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=86400`;
 }
 
+type Option = { id: string; name: string };
+
 export function BusinessSwitcher() {
-  // null = unknown (still loading), false = not admin (show plain name),
-  // true = admin (render the switcher).
-  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
-  const [businesses, setBusinesses] = useState<Business[]>([]);
-  const [ownBusinessName, setOwnBusinessName] = useState<string>("");
+  // null = still loading. Once loaded, `options` are the businesses this user
+  // can act as — every tenant for a platform admin, or their own memberships
+  // otherwise — and `current` is the one the API is scoped to right now.
+  const [options, setOptions] = useState<Option[] | null>(null);
   const [current, setCurrent] = useState<string>("");
 
   useEffect(() => {
     api
       .getMe()
-      .then((me) => {
-        setIsAdmin(me.platform_admin);
-        // Source of truth: what the API is actually filtering on right now.
-        // If the cookie was missing or stale, this re-syncs both so the
-        // dropdown selection always matches the data being loaded.
+      .then(async (me) => {
+        // Source of truth: what the API is actually filtering on right now, so
+        // the dropdown selection always matches the data being loaded even if
+        // the acting-business cookie was missing or stale.
         setCurrent(me.acting_business_id);
+
         if (me.platform_admin) {
-          // Only platform admins are allowed to send
-          // X-Avansa-Acting-Business-Id — the backend 403s that header for
-          // anyone else (api/app/core/auth.py:266). For regular owners the
-          // cookie is not just unnecessary (their user.business_id already
-          // scopes every query) — it's actively harmful, so make sure we
-          // never set it AND defensively clear any stale value left over
-          // from a prior admin session.
-          if (getCookie("avansa_acting_biz") !== me.acting_business_id) {
-            setCookie("avansa_acting_biz", me.acting_business_id);
+          // Admins may act as any tenant; keep the cookie in sync with the
+          // business the API resolved us to.
+          if (getCookie(ACTING_BUSINESS_COOKIE) !== me.acting_business_id) {
+            setCookie(ACTING_BUSINESS_COOKIE, me.acting_business_id);
           }
-          return api.listAdminBusinesses().then(setBusinesses);
+          const businesses = await api.listAdminBusinesses();
+          setOptions(businesses.map((b) => ({ id: b.id, name: b.name })));
+          return;
         }
-        if (getCookie("avansa_acting_biz")) {
-          document.cookie = "avansa_acting_biz=; path=/; max-age=0";
+
+        // Regular users switch only among the businesses they're a member of.
+        // The backend ignores the acting header for any other target, so a
+        // single-membership user never needs the cookie — clear a stale one.
+        if (me.memberships.length <= 1 && getCookie(ACTING_BUSINESS_COOKIE)) {
+          document.cookie = `${ACTING_BUSINESS_COOKIE}=; path=/; max-age=0`;
         }
-        return api
-          .getBusiness()
-          .then((b) => setOwnBusinessName(b.name))
-          .catch(() => undefined);
+        setOptions(
+          me.memberships.map((m) => ({ id: m.business_id, name: m.business_name })),
+        );
       })
-      .catch(() => setIsAdmin(false));
+      .catch(() => setOptions([]));
   }, []);
 
-  // Non-admin (regular owner/staff): show the business name as plain text.
-  if (isAdmin === false) {
-    if (!ownBusinessName) return null;
+  if (options === null) {
+    return <div className="text-xs font-medium text-slate-200">Loading…</div>;
+  }
+
+  const activeName = options.find((o) => o.id === current)?.name ?? "";
+
+  // Nothing to switch between → show the active business name as plain text.
+  if (options.length <= 1) {
+    if (!activeName) return null;
     return (
-      <div className="truncate text-xs font-medium text-slate-200" title={ownBusinessName}>
-        {ownBusinessName}
+      <div className="truncate text-xs font-medium text-slate-200" title={activeName}>
+        {activeName}
       </div>
     );
   }
 
-  // Admin path still resolving, or business list still loading.
-  if (isAdmin === null || businesses.length === 0) {
-    return <div className="text-xs font-medium text-slate-200">Loading…</div>;
-  }
-
-  const activeName = businesses.find((b) => b.id === current)?.name;
-
-  if (businesses.length === 1) {
-    return <div className="text-xs font-medium text-slate-200">{activeName}</div>;
-  }
-
   function handleSwitch(bizId: string) {
-    setCookie("avansa_acting_biz", bizId);
+    setCookie(ACTING_BUSINESS_COOKIE, bizId);
     window.location.reload();
   }
 
@@ -90,9 +87,9 @@ export function BusinessSwitcher() {
         onChange={(e) => handleSwitch(e.target.value)}
         className="w-full rounded-md border border-navy-700 bg-navy-900 px-2 py-1.5 text-xs font-medium text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand"
       >
-        {businesses.map((b) => (
-          <option key={b.id} value={b.id}>
-            {b.name}
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.name}
           </option>
         ))}
       </select>

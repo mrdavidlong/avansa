@@ -89,12 +89,22 @@ class UserInviteResponse(BaseModel):
     recovery_sent: bool = False
 
 
+class MembershipRead(BaseModel):
+    """One business the current user belongs to, with their role there. Drives
+    the non-admin business switcher when a user is a member of more than one."""
+
+    business_id: UUID
+    business_name: str
+    role: Literal["owner", "staff"]
+
+
 class MeRead(BaseModel):
     """What the frontend gets from GET /api/v1/me.
 
     ``home_business_id`` is the user's own membership; ``acting_business_id``
-    is the business the request is currently scoped to (differs from home only
-    when a platform admin sets the X-Avansa-Acting-Business-Id header).
+    is the business the request is currently scoped to (differs from home when
+    a platform admin impersonates a tenant, or a multi-business user switches
+    among their own). ``memberships`` lists the businesses the user belongs to.
     """
 
     id: UUID
@@ -103,6 +113,7 @@ class MeRead(BaseModel):
     platform_admin: bool
     home_business_id: UUID
     acting_business_id: UUID
+    memberships: list[MembershipRead] = []
 
 
 class PaginatedBusinesses(BaseModel):
