@@ -44,9 +44,18 @@ class _FakeEvents:
     def insert(self, *, calendarId, body, **kwargs):  # noqa: N803 (GCal API kwarg name)
         self._recorder["body"] = body
         self._recorder["insert_kwargs"] = kwargs
+        self._recorder["last_op"] = "insert"
+        return self
+
+    def patch(self, *, calendarId, eventId, body):  # noqa: N803 (GCal API kwarg names)
+        self._recorder["patch_event_id"] = eventId
+        self._recorder["patch_body"] = body
+        self._recorder["last_op"] = "patch"
         return self
 
     def execute(self):
+        if self._recorder.get("last_op") == "patch":
+            return {}
         event = {"id": "evt_123"}
         # Mirror real GCal: hangoutLink is only returned when a conference was
         # requested (conferenceDataVersion=1 + conferenceData.createRequest).
@@ -201,6 +210,66 @@ async def test_create_booking_with_video_enabled_attaches_meet(db, monkeypatch):
     assert booking.meeting_url == MEET_LINK
     assert booking.sync_status == "synced"
     assert booking.external_system == "google_calendar"
+
+
+async def _insert_errored_booking(db, svc, prov, *, external_booking_id=None) -> Booking:
+    start = _next_monday_10am_pt()
+    booking = Booking(
+        id=uuid.uuid4(),
+        business_id=BIZ_ID,
+        service_id=svc.id,
+        provider_id=prov.id,
+        start_time=start,
+        end_time=start + timedelta(hours=1),
+        status="scheduled",
+        external_system="google_calendar",
+        external_booking_id=external_booking_id,
+        sync_status="error",
+        sync_error_reason="Google Calendar disconnected — reconnect to sync this booking.",
+    )
+    db.add(booking)
+    await db.flush()
+    return booking
+
+
+async def test_resync_creates_event_for_errored_booking(db, monkeypatch):
+    svc, prov, integration = await _seed(db, video_enabled=False)
+    recorder: dict = {}
+    monkeypatch.setattr(
+        "app.adapters.booking.google_calendar._build_service",
+        lambda _integration: _FakeService(recorder),
+    )
+    booking = await _insert_errored_booking(db, svc, prov)
+    adapter = GoogleCalendarAdapter(db, BIZ_ID, integration)
+
+    await adapter.resync_booking(booking.id)
+
+    assert recorder["last_op"] == "insert"
+    refreshed = await db.get(Booking, booking.id)
+    assert refreshed.external_booking_id == "evt_123"
+    assert refreshed.sync_status == "synced"
+    assert refreshed.sync_error_reason is None
+
+
+async def test_resync_patches_when_event_already_exists(db, monkeypatch):
+    svc, prov, integration = await _seed(db, video_enabled=False)
+    recorder: dict = {}
+    monkeypatch.setattr(
+        "app.adapters.booking.google_calendar._build_service",
+        lambda _integration: _FakeService(recorder),
+    )
+    # A booking that already has a GCal event must be patched, not re-created
+    # (re-creating would leave a duplicate event on the calendar).
+    booking = await _insert_errored_booking(db, svc, prov, external_booking_id="evt_existing")
+    adapter = GoogleCalendarAdapter(db, BIZ_ID, integration)
+
+    await adapter.resync_booking(booking.id)
+
+    assert recorder["last_op"] == "patch"
+    assert recorder["patch_event_id"] == "evt_existing"
+    refreshed = await db.get(Booking, booking.id)
+    assert refreshed.external_booking_id == "evt_existing"
+    assert refreshed.sync_status == "synced"
 
 
 async def test_create_booking_with_video_disabled_no_conference(db, monkeypatch):

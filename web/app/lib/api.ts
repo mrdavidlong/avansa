@@ -344,6 +344,10 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
         body: JSON.stringify(data),
       }),
 
+    // Retry pushing an errored booking to Google Calendar (after reconnecting).
+    resyncBooking: (id: string) =>
+      request<Booking>(`/api/v1/bookings/${id}/resync`, { method: "POST" }),
+
     listFollowups: (status?: string) =>
       request<Followup[]>(`/api/v1/followups${status ? `?status=${status}` : ""}`),
 

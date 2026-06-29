@@ -126,6 +126,54 @@ async def test_create_then_cancel_booking(client):
     assert cancel_resp.json()["status"] == "cancelled"
 
 
+async def test_resync_without_google_returns_409(client):
+    """Retrying sync with no Google Calendar connected is a clear 409, not a 500."""
+    c, service_id, provider_id = client
+    start = _next_monday_10am_pt()
+    create_resp = await c.post(
+        "/api/v1/bookings",
+        json={
+            "service_id": str(service_id),
+            "provider_id": str(provider_id),
+            "start_time": start.isoformat(),
+            "end_time": (start + timedelta(hours=1)).isoformat(),
+        },
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    booking_id = create_resp.json()["id"]
+
+    resp = await c.post(f"/api/v1/bookings/{booking_id}/resync")
+    assert resp.status_code == 409, resp.text
+    assert "reconnect" in resp.json()["detail"].lower()
+
+
+async def test_resync_unknown_booking_returns_404(client):
+    c, _, _ = client
+    resp = await c.post(f"/api/v1/bookings/{uuid.uuid4()}/resync")
+    assert resp.status_code == 404, resp.text
+
+
+async def test_resync_cancelled_booking_returns_409(client):
+    """A cancelled booking must never be re-pushed to the calendar."""
+    c, service_id, provider_id = client
+    start = _next_monday_10am_pt()
+    create_resp = await c.post(
+        "/api/v1/bookings",
+        json={
+            "service_id": str(service_id),
+            "provider_id": str(provider_id),
+            "start_time": start.isoformat(),
+            "end_time": (start + timedelta(hours=1)).isoformat(),
+        },
+    )
+    booking_id = create_resp.json()["id"]
+    await c.post(f"/api/v1/bookings/{booking_id}/cancel")
+
+    resp = await c.post(f"/api/v1/bookings/{booking_id}/resync")
+    assert resp.status_code == 409, resp.text
+    assert "cancelled" in resp.json()["detail"].lower()
+
+
 async def test_create_booking_overlap_returns_409(client):
     c, service_id, provider_id = client
     start = _next_monday_10am_pt()

@@ -257,15 +257,17 @@ class GoogleCalendarAdapter(BookingAdapter):
             with_conference=with_conference,
         )
 
-    async def create_booking(self, payload: BookingPayload) -> BookingResult:
-        # Create in DB first (native handles overlap check and row insertion).
-        native_result = await self._native.create_booking(payload)
+    async def _create_event_for_booking(self, booking: Booking) -> None:
+        """Create the Google Calendar event for an existing booking row and
+        stamp the sync outcome (external_booking_id / meeting_url / sync_status /
+        sync_error_reason) onto it.
 
-        booking = await self.session.get(Booking, native_result.booking_id)
-        if booking is None:
-            return native_result  # shouldn't happen
-
-        # Stamp as google_calendar immediately so it shows up correctly even if GCal fails.
+        Shared by create_booking (fresh booking) and resync_booking (retry after
+        a prior failure or a reconnect). Never raises — every failure mode lands
+        as sync_status="error" with a human-readable reason, mirroring the
+        trust/fallback contract (PRD §11): a booking is always persisted, the
+        owner always sees why it didn't reach the calendar.
+        """
         booking.external_system = EXTERNAL_SYSTEM
         booking.sync_status = "pending"
 
@@ -302,6 +304,44 @@ class GoogleCalendarAdapter(BookingAdapter):
             booking.sync_error_reason = f"Google Calendar sync failed: {exc}"
 
         await self.session.flush()
+
+    async def create_booking(self, payload: BookingPayload) -> BookingResult:
+        # Create in DB first (native handles overlap check and row insertion).
+        native_result = await self._native.create_booking(payload)
+
+        booking = await self.session.get(Booking, native_result.booking_id)
+        if booking is None:
+            return native_result  # shouldn't happen
+
+        await self._create_event_for_booking(booking)
+        return BookingResult(
+            booking_id=booking.id,
+            external_system=EXTERNAL_SYSTEM,
+            external_booking_id=booking.external_booking_id,
+            sync_status=booking.sync_status,
+        )
+
+    async def resync_booking(self, booking_id: UUID) -> BookingResult:
+        """Retry syncing a booking to Google Calendar after a prior failure.
+
+        Used by the "Retry sync" action: when a booking errored (commonly a
+        dead refresh token that auto-disconnected the integration) the event was
+        never created, so external_booking_id is null. Once the owner reconnects
+        Google, this re-creates the event. If the event already exists
+        (external_booking_id set) we patch its metadata instead of creating a
+        duplicate.
+        """
+        booking = await self.session.get(Booking, booking_id)
+        if booking is None or booking.business_id != self.business_id:
+            raise LookupError(f"Booking {booking_id} not found")
+
+        if booking.external_booking_id:
+            # Already on the calendar — refresh title/description rather than
+            # creating a second event.
+            await self.sync_event_metadata(booking_id)
+        else:
+            await self._create_event_for_booking(booking)
+
         return BookingResult(
             booking_id=booking.id,
             external_system=EXTERNAL_SYSTEM,

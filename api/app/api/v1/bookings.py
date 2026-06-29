@@ -20,6 +20,7 @@ from app.adapters.booking import (
     ReschedulePayload,
     get_booking_adapter,
 )
+from app.adapters.booking.google_calendar import GoogleCalendarAdapter
 from app.core.auth import AuthUser, get_current_user
 from app.core.database import get_db
 from app.models import Booking
@@ -215,6 +216,54 @@ async def reschedule_booking(
     # Re-query with relationships eagerly loaded — `db.refresh` would reload
     # the row but not the related Business/Customer/etc., leaving the response
     # schema's nested fields (including business_timezone) as None.
+    return (await db.execute(
+        select(Booking)
+        .where(Booking.id == booking_id)
+        .options(
+            selectinload(Booking.business),
+            selectinload(Booking.customer),
+            selectinload(Booking.service),
+            selectinload(Booking.provider),
+        )
+    )).scalar_one()
+
+
+@router.post("/{booking_id}/resync", response_model=BookingRead)
+async def resync_booking(
+    booking_id: UUID,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Booking:
+    """Retry syncing an errored booking to Google Calendar.
+
+    Only valid when Google Calendar is connected — a booking errors and
+    auto-disconnects the integration on a dead token, so the owner reconnects in
+    Settings first, then retries here. Returns 409 if still not connected.
+    """
+    booking = await db.get(Booking, booking_id)
+    if booking is None or booking.business_id != user.business_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+
+    # Never push a cancelled booking to the calendar — its event was (or should
+    # be) deleted, and re-creating one would resurrect a cancelled appointment.
+    if booking.status == "cancelled":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Can't sync a cancelled booking.",
+        )
+
+    adapter = await get_booking_adapter(db, user.business_id)
+    if not isinstance(adapter, GoogleCalendarAdapter):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Google Calendar isn't connected. Reconnect it in Settings, then retry.",
+        )
+
+    try:
+        await adapter.resync_booking(booking_id)
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+
     return (await db.execute(
         select(Booking)
         .where(Booking.id == booking_id)

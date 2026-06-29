@@ -141,6 +141,18 @@ export default async function BookingDetailPage({
     redirect(`/bookings/${id}`);
   }
 
+  async function retrySync() {
+    "use server";
+    try {
+      await (await serverApi()).resyncBooking(id);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      // 409 = Google Calendar still not connected — point the owner at Settings.
+      redirect(`/bookings/${id}?error=${msg.includes("409") ? "not_connected" : "resync"}`);
+    }
+    redirect(`/bookings/${id}`);
+  }
+
   let booking;
   let lead: Lead | null = null;
 
@@ -184,6 +196,10 @@ export default async function BookingDetailPage({
         <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           {error === "overlap"
             ? "That time slot is already booked. Please choose a different date or time."
+            : error === "not_connected"
+            ? "Google Calendar isn't connected. Reconnect it in Settings → Appointment Booking, then retry sync."
+            : error === "resync"
+            ? "Couldn't sync to Google Calendar. Check the connection in Settings and try again."
             : "Could not save changes. Please try again."}
         </div>
       )}
@@ -290,6 +306,16 @@ export default async function BookingDetailPage({
                     <p className="rounded-md bg-rose-50 px-3 py-2 text-xs text-rose-700">
                       {booking.sync_error_reason}
                     </p>
+                    {booking.status !== "cancelled" && (
+                      <form action={retrySync} className="mt-2">
+                        <button
+                          type="submit"
+                          className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          Retry sync
+                        </button>
+                      </form>
+                    )}
                   </div>
                 )}
                 <div className="flex justify-between py-2.5">
