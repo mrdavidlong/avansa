@@ -182,12 +182,17 @@ string** page with this top-level panel.)
 
 In the "Connect to your project" panel:
 
-1. Tab: **Direct**.
-2. **Connection Method**: select **Session pooler**. (The default **Direct
-   connection** uses IPv6 and many cloud hosts and home ISPs don't have
-   IPv6; **Session pooler** is the IPv4-friendly equivalent that Alembic
-   and async SQLAlchemy work with.)
-3. **Type**: `URI`.
+1. The panel lists **several** connection strings — Direct connection,
+   Transaction pooler, and Session pooler (older layouts hide them behind
+   tabs; newer ones show them as separate sections). They all reach the same
+   database; only the routing differs.
+2. Choose the **Session pooler** one. Identify it by host
+   `…pooler.supabase.com`, port `5432`, user `postgres.<project-ref>`.
+   - Do **not** use **Direct connection** (`db.<ref>.supabase.co`) — it's
+     IPv6-only and many cloud hosts and home ISPs can't reach it.
+   - Do **not** use **Transaction pooler** (port `6543`) — it drops prepared
+     statements and breaks Alembic/async SQLAlchemy.
+3. If there's a **Type** selector, leave it on `URI`.
 4. Copy the string. It looks like:
 
    ```

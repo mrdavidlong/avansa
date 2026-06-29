@@ -35,19 +35,29 @@ on ES256 by default, no env var needed.
 | Project URL | Has no page of its own anymore. Build it as `https://<ref>.supabase.co` — `<ref>` is your **Reference ID** at **Settings → General**, or read it off the dashboard URL (`.../project/<ref>/...`), or grab it from the **Connect** panel at the top of any page. | `SUPABASE_URL` (api) + `NEXT_PUBLIC_SUPABASE_URL` (web) |
 | Publishable key | **Settings → API Keys** (`sb_publishable_…`) | `NEXT_PUBLIC_SUPABASE_ANON_KEY` (web only — backend doesn't need it) |
 | Secret key | **Settings → API Keys** → Secret keys → **Reveal** (`sb_secret_…`) | `SUPABASE_SERVICE_ROLE_KEY` (api only — never expose to browser) |
-| DB connection string | **Connect** (top of any page) → Direct tab → **Connection Method: Session pooler** → Type: URI | `DATABASE_URL` |
+| DB connection string | **Connect** (top of any page) → the **Session pooler** connection string | `DATABASE_URL` |
 
-> The `DATABASE_URL` you'll copy looks like:
+> **The Connect modal shows several connection strings — pick the right one.**
+> It lists Direct connection, Transaction pooler, and Session pooler (older
+> layouts hide them behind tabs; newer ones show them as separate sections).
+> They all point at the same database; only the routing differs. Use **Session
+> pooler**. Tell them apart by the host and user:
+>
+> | Option | Host | Port | User | Use it? |
+> |--------|------|------|------|---------|
+> | **Session pooler** | `…pooler.supabase.com` | `5432` | `postgres.<ref>` | ✅ **this one** |
+> | Transaction pooler | `…pooler.supabase.com` | `6543` | `postgres.<ref>` | ❌ drops prepared statements → breaks SQLAlchemy/Alembic |
+> | Direct connection | `db.<ref>.supabase.co` | `5432` | `postgres` | ❌ IPv6-only; most laptops/Railway can't reach it |
+>
+> The Session pooler `DATABASE_URL` looks like:
 > `postgresql://postgres.<ref>:<password>@aws-<N>-us-west-2.pooler.supabase.com:5432/postgres`
 >
 > Two adjustments before using it:
 > 1. **Swap the scheme** `postgresql://` → `postgresql+asyncpg://` — Avansa uses async SQLAlchemy.
 > 2. **Host prefix varies per project** (`aws-0-`, `aws-1-`, …). Copy the host exactly from the Connect panel; don't assume `aws-0`.
 >
-> **Use Session pooler, not Transaction pooler.** Transaction pooler drops
-> prepared statements between transactions and breaks SQLAlchemy/Alembic.
-> Don't use Direct connection either — it's IPv6-only and most hosts can't
-> reach it.
+> Note the Session pooler **username is `postgres.<ref>`** (the project ref is
+> appended), not plain `postgres` — easy to miss if you hand-edit the string.
 
 ### 1c. Run Migrations
 
