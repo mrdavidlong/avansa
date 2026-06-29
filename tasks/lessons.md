@@ -820,3 +820,30 @@ admin friction) did.
    order?"*, L15 is *"is this service even reachable from this
    account?"* — all three are 30-second checks (WebFetch or the
    user's screenshot) and all three are debt-cards when skipped.
+
+---
+
+## L16 — After adding an Alembic migration, apply it to the running dev DB before declaring done
+
+**Trigger:** adding a column/table to an ORM model + a new migration,
+while a dev server (`make dev`) is running against the real Postgres.
+
+**Mistake to avoid:** committing the migration but never running
+`alembic upgrade head` (`make migrate`). The reloaded app uses the new
+model (e.g. `SELECT ... bookings.meeting_url`) against the old schema,
+so every query on that table 500s. Symptom was a blank Overview
+dashboard (bookings query failed) while Leads/Inbox still worked
+(they don't touch the changed table). Backend pytest passed because the
+test suite builds its SQLite schema from the models via
+`Base.metadata.create_all`, so it never exercises the migration gap.
+
+**Rule:**
+
+1. Adding a migration isn't complete until `make migrate` has run against
+   the dev DB and `alembic current` == `alembic heads`.
+2. "Run tests" for a schema change includes hitting the actual running app
+   (curl the endpoint that touches the changed table), not just pytest —
+   the SQLite test harness bypasses migrations.
+3. If only *some* dashboard tiles are empty, suspect a 500 on one
+   endpoint, not a global outage: check each API route's status code; the
+   broken one points at the changed table.
