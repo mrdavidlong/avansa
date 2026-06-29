@@ -88,8 +88,14 @@ def invite_redirect_url() -> str:
 
 
 class SupabaseAdmin:
-    """Thin async wrapper. One instance per request is fine; httpx pool is
-    process-level."""
+    """Thin async wrapper around the Supabase auth REST API.
+
+    Each call opens and closes its own short-lived ``httpx.AsyncClient`` — there
+    is no shared/process-level connection pool. That's fine for these endpoints:
+    they're cold, human-triggered admin paths (invite / recover / create), not a
+    hot request path, so a per-call client isn't worth the lifecycle management
+    of a shared one. One instance per request is therefore also fine.
+    """
 
     def __init__(
         self,

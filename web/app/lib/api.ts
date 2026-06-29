@@ -15,7 +15,11 @@
  *     sent, and the backend's dev fallback (api/app/core/auth.py) takes over.
  */
 
-import { supabaseBrowser, isSupabaseConfigured } from "./supabase";
+import {
+  supabaseBrowser,
+  isSupabaseConfigured,
+  ACTING_BUSINESS_COOKIE,
+} from "./supabase";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
@@ -263,7 +267,9 @@ export interface CrawlBatchItem {
 export function makeApi(extraHeaders: Record<string, string> = {}) {
   function cookieBusinessHeader(): Record<string, string> {
     if (typeof window === "undefined") return {};
-    const m = document.cookie.match(/(?:^|; )avansa_acting_biz=([^;]*)/);
+    const m = document.cookie.match(
+      new RegExp(`(?:^|; )${ACTING_BUSINESS_COOKIE}=([^;]*)`),
+    );
     return m ? { "X-Avansa-Acting-Business-Id": decodeURIComponent(m[1]) } : {};
   }
 

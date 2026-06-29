@@ -1,6 +1,10 @@
 import { cookies } from "next/headers";
 import { makeApi } from "./api";
-import { supabaseServerFromCookies, isSupabaseConfigured } from "./supabase";
+import {
+  supabaseServerFromCookies,
+  isSupabaseConfigured,
+  ACTING_BUSINESS_COOKIE,
+} from "./supabase";
 
 /**
  * Returns an API client with the acting business injected from the
@@ -15,7 +19,7 @@ export async function serverApi() {
   const cookieStore = cookies();
   const headers: Record<string, string> = {};
 
-  const actingBiz = cookieStore.get("avansa_acting_biz")?.value;
+  const actingBiz = cookieStore.get(ACTING_BUSINESS_COOKIE)?.value;
   if (actingBiz) {
     headers["X-Avansa-Acting-Business-Id"] = actingBiz;
   }
