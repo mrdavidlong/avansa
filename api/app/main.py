@@ -22,6 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1 import api_v1
 from app.core.config import get_settings
 from app.schemas import Health
+from app.services.sms import sms_creds_loaded
 
 settings = get_settings()
 
@@ -99,7 +100,15 @@ if settings.log_to_file and settings.env == "prod":
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    log.info("avansa.startup", env=settings.env, debug=settings.debug)
+    # Log whether outbound SMS is actually wired (never logs the secrets). Makes a
+    # prod skipped_no_creds easy to triage: creds_loaded=false at boot means the
+    # process can't see the Twilio env vars (deploy/scoping), not a carrier issue.
+    log.info(
+        "avansa.startup",
+        env=settings.env,
+        debug=settings.debug,
+        sms_creds_loaded=sms_creds_loaded(),
+    )
     yield
     log.info("avansa.shutdown")
 

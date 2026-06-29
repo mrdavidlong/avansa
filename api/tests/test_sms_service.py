@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from app.services import sms as sms_module
-from app.services.sms import normalize_e164, send_sms
+from app.services.sms import normalize_e164, send_sms, sms_creds_loaded
 
 
 def test_normalize_e164_bare_us_number() -> None:
@@ -40,6 +40,21 @@ async def test_send_sms_invalid_number_returns_error() -> None:
     result = await send_sms("nope", "hi")
     assert result.ok is False
     assert result.status == "invalid_number"
+
+
+def test_sms_creds_loaded_reflects_all_three(monkeypatch: pytest.MonkeyPatch) -> None:
+    # False unless all three creds are present; flips to True once they are.
+    monkeypatch.setattr(sms_module.settings, "twilio_account_sid", None, raising=False)
+    monkeypatch.setattr(sms_module.settings, "twilio_auth_token", None, raising=False)
+    monkeypatch.setattr(sms_module.settings, "twilio_from_number", None, raising=False)
+    assert sms_creds_loaded() is False
+
+    monkeypatch.setattr(sms_module.settings, "twilio_account_sid", "AC123", raising=False)
+    monkeypatch.setattr(sms_module.settings, "twilio_auth_token", "tok", raising=False)
+    assert sms_creds_loaded() is False  # still missing from_number
+
+    monkeypatch.setattr(sms_module.settings, "twilio_from_number", "+14255550100", raising=False)
+    assert sms_creds_loaded() is True
 
 
 @pytest.mark.asyncio

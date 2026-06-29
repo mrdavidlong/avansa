@@ -52,6 +52,21 @@ def normalize_e164(raw: str) -> str | None:
     return candidate if _E164_RE.match(candidate) else None
 
 
+def sms_creds_loaded() -> bool:
+    """Whether all three Twilio creds needed to actually send are configured.
+
+    Single source of the send-time guard (see send_sms). Used at startup to log
+    cred presence so a prod skipped_no_creds is easy to diagnose — it tells you
+    whether the process even sees the creds (deploy/env-scoping issue) versus a
+    downstream carrier/registration problem. Never logs the secret values.
+    """
+    return bool(
+        settings.twilio_account_sid
+        and settings.twilio_auth_token
+        and settings.twilio_from_number
+    )
+
+
 async def send_sms(to: str, body: str) -> SmsResult:
     """Send one SMS from the shared Avansa number.
 
@@ -63,12 +78,13 @@ async def send_sms(to: str, body: str) -> SmsResult:
         log.warning("sms.invalid_number", to=to)
         return SmsResult(ok=False, status="invalid_number", error=f"Invalid phone number: {to!r}")
 
+    if not sms_creds_loaded():
+        log.info("sms.skipped_no_creds", to=normalized, body_len=len(body))
+        return SmsResult(ok=True, status="skipped_no_creds")
+
     account_sid = settings.twilio_account_sid
     auth_token = settings.twilio_auth_token
     from_number = settings.twilio_from_number
-    if not (account_sid and auth_token and from_number):
-        log.info("sms.skipped_no_creds", to=normalized, body_len=len(body))
-        return SmsResult(ok=True, status="skipped_no_creds")
 
     url = f"{_TWILIO_API_BASE}/Accounts/{account_sid}/Messages.json"
     try:
