@@ -1,4 +1,4 @@
-.PHONY: help install dev run test migrate revision seed lint typecheck clean
+.PHONY: help install dev run test migrate migrate-prod revision seed lint typecheck clean
 
 help:  ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
@@ -15,8 +15,18 @@ run:  ## Run the API in production mode
 test:  ## Run the test suite
 	uv run pytest -v
 
-migrate:  ## Apply latest Alembic migration
+migrate:  ## Apply latest Alembic migration (dev DB from .env)
 	uv run alembic upgrade head
+
+migrate-prod:  ## Apply latest Alembic migration to PROD (reads DATABASE_URL from .env.prod)
+	@test -f .env.prod || { \
+		echo "❌ api/.env.prod not found. Create it (gitignored — the secret never gets committed) with one line:"; \
+		echo "   DATABASE_URL='postgresql+asyncpg://postgres.<ref>:<pw>@aws-<N>-us-west-2.pooler.supabase.com:5432/postgres'"; \
+		echo "   Use the Supabase Session pooler string (host …pooler.supabase.com, port 5432, user postgres.<ref>)."; \
+		exit 1; \
+	}
+	@echo "⚠️  Migrating the PRODUCTION database (DATABASE_URL from api/.env.prod)…"
+	@set -a; . ./.env.prod; set +a; uv run alembic upgrade head
 
 revision:  ## Create a new Alembic migration (use: make revision m="add foo column")
 	uv run alembic revision --autogenerate -m "$(m)"

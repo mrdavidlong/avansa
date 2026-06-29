@@ -61,7 +61,20 @@ on ES256 by default, no env var needed.
 
 ### 1c. Run Migrations
 
-In your local terminal:
+**Recommended — `make migrate-prod`.** Save the prod connection string once in
+`api/.env.prod` (gitignored, so the secret is never committed) and you won't
+have to hunt for it again:
+
+```bash
+cd api
+cp .env.prod.example .env.prod      # then paste the real Session-pooler URI into it
+make migrate-prod                   # applies `alembic upgrade head` to prod
+```
+
+Run `make migrate-prod` again after every future schema change — it's the same
+`alembic upgrade head`, just pointed at prod, and is a no-op when already at head.
+
+**One-off alternative** (no `.env.prod` file):
 
 ```bash
 cd api
@@ -72,7 +85,7 @@ DATABASE_URL='<supabase-uri>' make migrate
 > can contain `$`, `!`, or backticks; double quotes would let the shell
 > expand them and silently mangle the password — producing a confusing
 > auth error at connect time. Single quotes preserve every character
-> literally.
+> literally. (`.env.prod` already single-quotes it for you.)
 
 ### 1d. Seed Demo Data
 
