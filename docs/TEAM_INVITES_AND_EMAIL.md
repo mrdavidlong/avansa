@@ -79,6 +79,53 @@ real deliverability + volume + bounce/complaint webhooks, a purpose-built
 transactional provider (**Resend**, **AWS SES**, **Postmark**) is better. You
 can switch later without code changes — it's all Supabase SMTP config.
 
+### 3a-bis. Workspace vs Resend — which to set up now?
+
+Both require the **same domain-DNS work** (SPF/DKIM/DMARC). That DNS effort does
+**not** transfer between providers, but it's a one-time ~10 min either way — so
+the "don't redo twice" concern is really about the Supabase SMTP fields, not the
+DNS.
+
+**Setup time**
+
+| Step | Google Workspace (App Password) | Resend |
+| --- | --- | --- |
+| Account | Already have it | New signup (~2 min) |
+| Domain DNS (SPF/DKIM/DMARC) | Enable DKIM + verify SPF/DMARC | Add their records |
+| Supabase SMTP fields | ~5 min | ~5 min |
+| Propagation wait | Minutes–hours | Minutes–hours |
+| **Realistic total** | **~10–15 min** | **~20–30 min** |
+
+**Pros / cons**
+
+*Google Workspace (Gmail SMTP)*
+- ✅ Already paid for; no new vendor
+- ✅ Fine deliverability at low volume (esp. Gmail→Gmail)
+- ❌ Not built for transactional — **no per-message delivery logs, no
+  bounce/complaint webhooks** (a silently-failed invite is invisible)
+- ❌ App-Password method **rewrites the From** to the mailbox unless you set up a
+  send-as alias (branding needs extra work, or use the SMTP relay)
+- ❌ Daily caps (~2,000/day; relay ~10k/day); Google may throttle automated sends
+- ❌ Some org policies disable App Passwords/SMTP
+
+*Resend*
+- ✅ **Purpose-built for auth/transactional** — per-email delivery logs +
+  bounce/complaint webhooks (you can *see* if an invite landed)
+- ✅ Sends cleanly **as your domain** out of the box (`noreply@avansa.ai`)
+- ✅ Free tier covers pilots (~3k/month, 100/day); cheap to scale, **no
+  re-config when volume grows**
+- ✅ First-class Supabase SMTP docs
+- ❌ One more vendor account
+- ❌ Free tier 100/day cap (irrelevant at this stage)
+
+**Recommendation: go straight to Resend.** Workspace's only real edge is "already
+paid for," worth ~10 minutes. Against that: (1) you'd likely migrate to Resend
+later anyway and redo both Supabase SMTP config *and* DNS; (2) **delivery
+visibility matters here** — an invite *is* the onboarding step, and Workspace
+gives zero per-message observability; (3) clean domain sending with no From
+rewrite. The only case for Workspace: you need invite email working in the next
+10 minutes for a live demo and can't wait on a new account.
+
 ### 3b. Steps (any provider)
 
 1. Get SMTP creds (host/port/user/pass) from the provider (or Workspace above).
