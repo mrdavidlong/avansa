@@ -545,6 +545,13 @@ function AvailabilityTab({
   const [appointmentGap, setAppointmentGap] = useState(
     String(((initialBusiness?.settings_json ?? {}) as Record<string, unknown>).appointment_gap_min ?? 0)
   );
+  // Whether new Google Calendar bookings get a Google Meet video link. Only
+  // meaningful once Google Calendar is connected (Meet rooms are minted by
+  // Google), so the checkbox is shown under the Calendar connection card.
+  // Defaults to false.
+  const [videoMeetingEnabled, setVideoMeetingEnabled] = useState(
+    Boolean(((initialBusiness?.settings_json ?? {}) as Record<string, unknown>).video_meeting_enabled)
+  );
   const [savingMode, setSavingMode] = useState(false);
   const [modeSaved, setModeSaved] = useState(false);
   const [modeError, setModeError] = useState("");
@@ -614,7 +621,10 @@ function AvailabilityTab({
         booking_mode: bookingMode,
       };
       if (bookingMode === "booking_link") settings_json.booking_link_url = trimmed;
-      if (bookingMode === "calendar") settings_json.appointment_gap_min = gapMin;
+      if (bookingMode === "calendar") {
+        settings_json.appointment_gap_min = gapMin;
+        settings_json.video_meeting_enabled = videoMeetingEnabled;
+      }
       const updated = await api.updateBusiness({ settings_json });
       onBusinessChange(updated);
       // The Vapi assistant exposes a different tool set per mode; resync so the
@@ -824,6 +834,28 @@ function AvailabilityTab({
                             {googleBusy ? "Redirecting…" : "Connect Google Calendar"}
                           </button>
                         ))}
+                      {/* Video meeting toggle — only relevant once Google
+                          Calendar is connected, since Google mints the Meet
+                          room when it creates the event. Saved with the booking
+                          mode via the Save button below. */}
+                      {googleConnected && (
+                        <label className="mt-1 flex items-start gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={videoMeetingEnabled}
+                            onChange={(e) => setVideoMeetingEnabled(e.target.checked)}
+                            disabled={!live}
+                            className="mt-0.5"
+                          />
+                          <span>
+                            <span className="font-medium text-slate-800">Enable video meeting</span>
+                            <span className="block text-slate-500">
+                              Add a Google Meet link to every new booking. The link
+                              appears on the calendar event and the booking details.
+                            </span>
+                          </span>
+                        </label>
+                      )}
                     </div>
                   )}
                 </div>

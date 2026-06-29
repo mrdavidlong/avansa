@@ -147,6 +147,9 @@ export interface Booking {
   external_booking_id: string | null;
   sync_status: string;
   sync_error_reason: string | null;
+  // Google Meet (or other) video-call link when the business has video
+  // meetings enabled and the booking synced to Google Calendar. Null otherwise.
+  meeting_url: string | null;
   owner_approved_at: string | null;
   created_at: string;
   updated_at: string;

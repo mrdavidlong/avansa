@@ -329,6 +329,7 @@ class BookingRead(ORMSchema, BookingBase):
     external_booking_id: str | None
     sync_status: str
     sync_error_reason: str | None = None
+    meeting_url: str | None = None
     owner_approved_at: datetime | None
     created_at: datetime
     updated_at: datetime

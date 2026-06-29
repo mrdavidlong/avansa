@@ -256,6 +256,21 @@ export default async function BookingDetailPage({
                     </dd>
                   </div>
                 )}
+                {booking.meeting_url && booking.status !== "cancelled" && (
+                  <div className="flex justify-between py-2.5">
+                    <dt className="text-slate-500">Video meeting</dt>
+                    <dd>
+                      <a
+                        href={booking.meeting_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-sm font-medium text-blue-600 underline underline-offset-2 hover:text-blue-800"
+                      >
+                        Join video meeting
+                      </a>
+                    </dd>
+                  </div>
+                )}
                 <div className="flex justify-between py-2.5">
                   <dt className="text-slate-500">Sync</dt>
                   <dd>

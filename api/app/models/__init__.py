@@ -115,6 +115,20 @@ def business_appointment_gap_min(business: "Business | None") -> int:
     return int(raw) if raw >= 0 else DEFAULT_APPOINTMENT_GAP_MIN
 
 
+def business_video_meeting_enabled(business: "Business | None") -> bool:
+    """True when bookings should get a Google Meet video link.
+
+    Stored at settings_json.video_meeting_enabled (default False). Only the
+    GoogleCalendarAdapter acts on this — Meet links are minted by Google when
+    the event is created, so it's a no-op for businesses on the native
+    scheduler. Owner opt-in from Settings → Appointment Booking → "Book on a
+    calendar", shown only once Google Calendar is connected.
+    """
+    if business is None:
+        return False
+    return bool((business.settings_json or {}).get("video_meeting_enabled"))
+
+
 def business_booking_link_url(business: "Business | None") -> str | None:
     """The owner's booking link the AI may text, or None when not applicable.
 
@@ -368,6 +382,10 @@ class Booking(Base, UUIDPKMixin, TimestampMixin):
     # Human-readable explanation when sync_status="error" so the UI can show
     # the owner *why* the booking didn't make it to the external calendar.
     sync_error_reason: Mapped[str | None] = mapped_column(Text)
+    # Google Meet (or other) video-call link, set when the business has video
+    # meetings enabled and the booking syncs to Google Calendar. Null for
+    # in-person bookings and for businesses that haven't opted in.
+    meeting_url: Mapped[str | None] = mapped_column(Text)
     owner_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     @property

@@ -8,6 +8,7 @@ a corresponding Google Calendar event is created/updated/deleted.
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -31,7 +32,16 @@ from app.adapters.booking.base import (
 )
 from app.adapters.booking.native import NativeCalendarAdapter
 from app.core.config import settings
-from app.models import Booking, Customer, Integration, Lead, Provider, ServiceCatalogItem
+from app.models import (
+    Booking,
+    Business,
+    Customer,
+    Integration,
+    Lead,
+    Provider,
+    ServiceCatalogItem,
+    business_video_meeting_enabled,
+)
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +81,23 @@ def _build_service(integration: Integration):
 _INTAKE_HEADER_KEYS = {"service_type", "urgency", "address"}
 
 
+def _extract_meeting_url(event: dict) -> str | None:
+    """Pull the video-call link out of a created GCal event.
+
+    Prefers the top-level ``hangoutLink`` (set once Google provisions the Meet
+    room); falls back to the conferenceData video entry point. Returns None when
+    no conference was attached or it's still provisioning.
+    """
+    link = event.get("hangoutLink")
+    if link:
+        return link
+    conference = event.get("conferenceData") or {}
+    for entry in conference.get("entryPoints", []):
+        if entry.get("entryPointType") == "video" and entry.get("uri"):
+            return entry["uri"]
+    return None
+
+
 def _event_body(
     booking: Booking,
     service_name: str | None,
@@ -80,6 +107,7 @@ def _event_body(
     intake_json: dict | None = None,
     conversation_summary: str | None = None,
     provider_name: str | None = None,
+    with_conference: bool = False,
 ) -> dict:
     intake = intake_json or {}
 
@@ -138,6 +166,16 @@ def _event_body(
     }
     if location:
         body["location"] = location
+    if with_conference:
+        # Ask Google to mint a Meet room for this event. requestId must be
+        # unique per create attempt; the link comes back as event["hangoutLink"]
+        # once insert is called with conferenceDataVersion=1.
+        body["conferenceData"] = {
+            "createRequest": {
+                "requestId": str(uuid.uuid4()),
+                "conferenceSolutionKey": {"type": "hangoutsMeet"},
+            }
+        }
     return body
 
 
@@ -189,13 +227,19 @@ class GoogleCalendarAdapter(BookingAdapter):
         await self.session.delete(self.integration)
         await self.session.flush()
 
-    async def _build_event_body_from_db(self, booking: Booking) -> dict:
+    async def _build_event_body_from_db(
+        self, booking: Booking, with_conference: bool = False
+    ) -> dict:
         """Rebuild the event body for an existing booking from current DB state.
 
         Used on both create and post-call re-sync, so the GCal description picks
         up the latest conversation_summary even when it was generated after the
         original booking event was created (the common case for voice calls,
         where transcript messages don't land in the DB until end-of-call).
+
+        ``with_conference`` only matters on create — sync_event_metadata patches
+        title/description/location and never the conferenceData, so a Meet room
+        provisioned at create time is left untouched.
         """
         customer = await self.session.get(Customer, booking.customer_id) if booking.customer_id else None
         svc = await self.session.get(ServiceCatalogItem, booking.service_id) if booking.service_id else None
@@ -210,6 +254,7 @@ class GoogleCalendarAdapter(BookingAdapter):
             intake_json=lead.intake_json if lead else None,
             conversation_summary=lead.conversation_summary if lead else None,
             provider_name=provider.name if provider else None,
+            with_conference=with_conference,
         )
 
     async def create_booking(self, payload: BookingPayload) -> BookingResult:
@@ -224,11 +269,23 @@ class GoogleCalendarAdapter(BookingAdapter):
         booking.external_system = EXTERNAL_SYSTEM
         booking.sync_status = "pending"
 
+        business = await self.session.get(Business, self.business_id)
+        with_conference = business_video_meeting_enabled(business)
+
         try:
             gcal_service = _build_service(self.integration)
-            body = await self._build_event_body_from_db(booking)
-            event = gcal_service.events().insert(calendarId=self._calendar_id, body=body).execute()
+            body = await self._build_event_body_from_db(booking, with_conference=with_conference)
+            # conferenceDataVersion=1 is required for Google to honor the
+            # conferenceData.createRequest and mint a Meet room.
+            insert_kwargs = {"conferenceDataVersion": 1} if with_conference else {}
+            event = (
+                gcal_service.events()
+                .insert(calendarId=self._calendar_id, body=body, **insert_kwargs)
+                .execute()
+            )
             booking.external_booking_id = event["id"]
+            if with_conference:
+                booking.meeting_url = _extract_meeting_url(event)
             booking.sync_status = "synced"
             booking.sync_error_reason = None
         except RefreshError as exc:
