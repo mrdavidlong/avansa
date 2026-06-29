@@ -137,6 +137,83 @@ On successful connection, Avansa automatically creates a push notification subsc
 
 ---
 
+## Video meetings (Google Meet)
+
+When **Book on a calendar** is selected **and** Google Calendar is connected, an
+**Enable video meeting** checkbox appears under the Calendar card in
+**Settings → Appointment Booking**. It is **off by default**.
+
+When enabled, every new booking that syncs to Google Calendar gets a Google
+Meet room (Avansa attaches a `conferenceData.createRequest` to the event). The
+Meet link is:
+
+- attached to the Google Calendar event (visible in the invite), and
+- shown as a **Join video meeting** link on the booking detail page in Avansa
+  (stored on `bookings.meeting_url`).
+
+Notes:
+
+- This only works through Google Calendar — Google mints the Meet room. On the
+  native scheduler (no Google connected) the toggle is hidden and ignored.
+- The link is hidden once a booking is **cancelled** (its event, and the Meet
+  room, are deleted).
+- Toggling the checkbox affects **new** bookings only; existing events are not
+  retro-fitted.
+
+---
+
+## Retry a failed sync
+
+If a booking shows **Sync: error** (for example, the Google refresh token
+expired and the integration auto-disconnected — see Troubleshooting), the
+calendar event was never created. After you **reconnect Google Calendar**, open
+the booking and click **Retry sync** on the booking detail page.
+
+- If the event was never created, Retry sync creates it now (including the Meet
+  link if video meetings are enabled).
+- If the event already exists, Retry sync refreshes its title/description
+  instead of creating a duplicate.
+- Retry sync is blocked for cancelled bookings and returns a clear error if
+  Google Calendar still isn't connected.
+
+Under the hood this is `POST /api/v1/bookings/{id}/resync`.
+
+---
+
+## Publishing the app to production (stops the 7-day token expiry)
+
+While the OAuth consent screen is in **Testing** status, Google issues refresh
+tokens that **expire after 7 days**. When that happens, the next booking sync
+fails with *"Google Calendar disconnected — reconnect to sync this booking to
+your calendar,"* the booking is marked **Sync: error**, and Avansa drops the
+integration (Settings shows "not connected"). Reconnecting fixes it for another
+7 days — then it breaks again. The permanent fix is to publish the app.
+
+1. Go to [console.cloud.google.com](https://console.cloud.google.com) and select
+   the project that holds your Calendar OAuth credentials.
+2. Open **Google Auth Platform → Audience** (in older Console layouts this is
+   **APIs & Services → OAuth consent screen**).
+3. Under **Publishing status** you'll see **Testing**. Click **Publish app**.
+4. Confirm **Push to production** in the dialog. Status changes to **In
+   production**.
+5. **Reconnect Google Calendar once** (Settings → Appointment Booking →
+   Connect Google Calendar). The connection that was made while in Testing still
+   holds a 7-day token; reconnecting after publishing issues a long-lived one.
+
+Caveats:
+
+- The `calendar.events` scope is a **sensitive** scope, so an unverified
+  production app shows a *"Google hasn't verified this app"* warning during
+  consent. For your own / pilot accounts, click **Advanced → Go to Avansa
+  (unsafe)** to proceed — the token issued is still long-lived. Full
+  **verification** (App verification / "Prepare for verification") is only
+  needed to remove that warning for the general public; it is **not** required
+  to stop the 7-day expiry.
+- **Internal** user type (Google Workspace org-only apps) is never subject to
+  the 7-day Testing expiry, so this step is only relevant for **External** apps.
+
+---
+
 ## Activate push subscription for existing integrations
 
 If you connected Google Calendar before `WEBHOOK_URL` was configured, or before push notifications were implemented, run:
@@ -155,6 +232,9 @@ Returns the channel ID and expiry timestamp. No re-authentication needed.
 |---------|-------|-----|
 | OAuth error "redirect_uri_mismatch" | Redirect URI in Cloud Console doesn't match `GOOGLE_REDIRECT_URI` | Add the exact URI to Credentials → Authorized redirect URIs in Cloud Console |
 | "Access blocked: app not verified" | Consent screen in Testing mode and your Google account isn't a test user | Add your account as a test user in OAuth consent screen → Test users |
+| Booking shows **Sync: error** "Google Calendar disconnected"; integration shows not connected | Refresh token expired (7-day Testing-mode limit) or was revoked | Reconnect Google Calendar, then **Publish app** to production so tokens stop expiring (see "Publishing the app"). Use **Retry sync** on the errored booking to push it to the calendar |
+| Sync breaks again ~weekly | Consent screen still in **Testing** status | Publish the app to **In production** (see "Publishing the app to production") |
+| **Enable video meeting** checkbox not visible | Google Calendar not connected, or booking mode isn't "Book on a calendar" | Select Book on a calendar and connect Google Calendar; the toggle appears under the Calendar card |
 | Bookings appear in GCal but GCal edits don't sync back | `WEBHOOK_URL` not set or push subscription not active | Set `WEBHOOK_URL` and call `POST /api/v1/integrations/google/subscribe` |
 | `push_config_json` is null in DB | Integration connected before push subscriptions were added | Call `POST /api/v1/integrations/google/subscribe` |
 | 403 from Google on subscribe | Calendar API not enabled or scope missing | Enable Calendar API in Cloud Console; re-authenticate after adding the `calendar.events` scope |

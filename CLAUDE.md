@@ -71,7 +71,14 @@ Building toward an a16z application on May 17.
        native scheduler, optionally synced to Google Calendar (the GCal
        `Integration` row, managed in Settings → Appointment Booking (under the
        "Book on a calendar" option), is the source of truth for native-vs-Google;
-       the adapter factory auto-selects).
+       the adapter factory auto-selects). When Google is connected, an owner can
+       also flip `settings_json.video_meeting_enabled` ("Enable video meeting")
+       to attach a Google Meet link to each booking (stored on
+       `bookings.meeting_url`); read it via `business_video_meeting_enabled()`.
+       Errored GCal syncs can be retried via `POST /bookings/{id}/resync`
+       ("Retry sync" on the booking detail page) once Google is reconnected.
+       Setup, video meetings, retry sync, and publishing the OAuth app to stop
+       the 7-day token expiry are documented in `docs/google-calendar-setup.md`.
      The mode gates the chat toolset (`get_tools(mode)`), the Vapi schema, and
      the `concierge.j2` branches. `run_vapi_tool_call()` also refuses booking
      tools server-side as defense in depth against a stale Vapi config. The
