@@ -189,8 +189,24 @@ your calendar,"* the booking is marked **Sync: error**, and Avansa drops the
 integration (Settings shows "not connected"). Reconnecting fixes it for another
 7 days — then it breaks again. The permanent fix is to publish the app.
 
+> **Dev and prod are separate Google Cloud projects — publish each one.**
+> Each environment has its own OAuth client (e.g. `avansa-dev` for local dev,
+> `avansa-ai-prod` for production), and publishing status is per-project. So the
+> 7-day expiry must be cleared in **whichever project that environment's
+> `GOOGLE_CLIENT_ID` belongs to**:
+> - **Local dev** uses the dev project's client (`api/.env`) → publish the
+>   **dev** project (`avansa-dev`) to stop the expiry on localhost.
+> - **Production** uses the prod project's client → publish the **prod** project
+>   (`avansa-ai-prod`).
+>
+> Don't point local dev at the prod project's OAuth client to dodge this: it
+> would force a `localhost` redirect URI and the prod client secret onto the
+> production credentials, muddying verification and secret hygiene. Keep one
+> OAuth client per environment and publish each.
+
 1. Go to [console.cloud.google.com](https://console.cloud.google.com) and select
-   the project that holds your Calendar OAuth credentials.
+   the project that holds **that environment's** Calendar OAuth credentials
+   (dev project for localhost, prod project for production).
 2. Open **Google Auth Platform → Audience** (in older Console layouts this is
    **APIs & Services → OAuth consent screen**).
 3. Under **Publishing status** you'll see **Testing**. Click **Publish app**.
@@ -211,6 +227,12 @@ Caveats:
   to stop the 7-day expiry.
 - **Internal** user type (Google Workspace org-only apps) is never subject to
   the 7-day Testing expiry, so this step is only relevant for **External** apps.
+- ⚠️ **Never click "Make internal" on the production project.** If the prod
+  project is under a Google Workspace org, the Console offers a **Make internal**
+  button — using it restricts OAuth to users *inside your org only*, which would
+  **block every customer** from connecting their own Google Calendar. Production
+  must stay **External**. ("Make internal" is greyed out on a personal-gmail dev
+  project, so this footgun only exists on the Workspace-backed prod project.)
 
 ---
 
