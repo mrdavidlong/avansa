@@ -7,7 +7,7 @@ export function ShellMain({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
   if (isBareRoute(pathname)) {
-    return <>{children}</>;
+    return <div className="flex-1">{children}</div>;
   }
 
   return (
