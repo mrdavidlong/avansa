@@ -1,13 +1,12 @@
 "use client";
 
 import { usePathname } from "next/navigation";
+import { isBareRoute } from "@/lib/routes";
 
 export function ShellMain({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isBareRoute =
-    pathname?.startsWith("/widget") || pathname?.startsWith("/login");
 
-  if (isBareRoute) {
+  if (isBareRoute(pathname)) {
     return <>{children}</>;
   }
 

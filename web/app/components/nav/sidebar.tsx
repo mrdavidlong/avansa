@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
 import { BusinessSwitcher } from "./business-switcher";
 import { signOutClient } from "@/lib/supabase";
+import { isBareRoute } from "@/lib/routes";
 
 const navItems = [
   { href: "/overview", label: "Overview", icon: LayoutDashboard },
@@ -37,7 +38,7 @@ export function Sidebar() {
   // (platform_admin) and show the signed-in email. Silently no-ops on failure
   // (e.g. when the dev fallback isn't admin or the request is unauthenticated).
   useEffect(() => {
-    if (pathname.startsWith("/widget") || pathname.startsWith("/login")) return;
+    if (isBareRoute(pathname)) return;
     api
       .getMe()
       .then((me) => {
@@ -47,7 +48,7 @@ export function Sidebar() {
       .catch(() => {});
   }, [pathname]);
 
-  if (pathname.startsWith("/widget") || pathname.startsWith("/login")) return null;
+  if (isBareRoute(pathname)) return null;
 
   async function handleSignOut() {
     await signOutClient();
