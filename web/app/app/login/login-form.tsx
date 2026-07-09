@@ -20,6 +20,21 @@ export default function LoginForm() {
       const activatedEmail = params.get("email") ?? "";
       if (activatedEmail) setEmail(activatedEmail);
       setNotice("Password set. Sign in to continue.");
+      return;
+    }
+
+    // In PKCE flow, Supabase can redirect auth errors (e.g. otp_expired from a
+    // password-reset link) to the site URL instead of the redirectTo URL. The
+    // site URL root bounces unauthenticated users through / → /overview → here,
+    // preserving the hash. Forward those errors to /auth/set-password where the
+    // proper error UI lives, rather than silently showing the sign-in form.
+    const hashParams = new URLSearchParams(
+      window.location.hash.replace(/^#/, ""),
+    );
+    if (hashParams.get("error") || params.get("error")) {
+      window.location.replace(
+        `/auth/set-password${window.location.search}${window.location.hash}`,
+      );
     }
   }, []);
 
