@@ -68,7 +68,7 @@ export default function LoginForm() {
       const supabase = supabaseBrowser();
       const { error: resetError } = await supabase.auth.resetPasswordForEmail(
         email,
-        { redirectTo: `${window.location.origin}/auth/set-password` },
+        { redirectTo: `${window.location.origin}/auth/callback` },
       );
       if (resetError) {
         setError(friendlyResetError(resetError.message));

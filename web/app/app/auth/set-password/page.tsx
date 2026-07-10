@@ -86,21 +86,30 @@ export default function SetPasswordPage() {
         }
         email = data.session?.user.email ?? undefined;
       } else if (code) {
-        // PKCE flow (some reset configurations) arrives as `?code=…`.
+        // PKCE flow: shouldn't reach here — the /auth/callback route handler
+        // exchanges the code server-side and redirects here without ?code=.
+        // Handle it as a fallback in case of a direct deep-link.
         const { data, error: exchangeError } =
           await supabase.auth.exchangeCodeForSession(code);
         if (exchangeError) {
           setStatus("invalid");
-          setError(exchangeError.message);
+          setError(
+            "This reset link has already been used or expired. Please request a new one.",
+          );
           return;
         }
         email = data.session?.user.email ?? undefined;
       } else {
-        // No link material — never operate on a pre-existing session, or we'd
-        // risk changing the password of whoever happens to be logged in here.
-        setStatus("invalid");
-        setError("Open the password link from your email to continue.");
-        return;
+        // No URL tokens — check for a session established server-side by
+        // /auth/callback (PKCE exchange stores the session in cookies).
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData.session?.user.email) {
+          email = sessionData.session.user.email;
+        } else {
+          setStatus("invalid");
+          setError("Open the password link from your email to continue.");
+          return;
+        }
       }
 
       if (!email) {

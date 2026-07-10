@@ -30,13 +30,7 @@ export function isSupabaseConfigured(): boolean {
 }
 
 export function supabaseBrowser() {
-  // Implicit flow: tokens arrive in the URL hash fragment, no PKCE code
-  // verifier needed. PKCE (the @supabase/ssr default) stores the verifier in
-  // localStorage, which breaks when the reset link is opened in a different
-  // browser, WebView, or tab — producing "PKCE code verifier not found".
-  return createBrowserClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-    auth: { flowType: "implicit" },
-  });
+  return createBrowserClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 }
 
 /** Cookie the business switcher uses to pick the acting tenant. */
