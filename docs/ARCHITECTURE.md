@@ -1,6 +1,68 @@
 # Avansa Architecture
 
-**Companion to PRD.md.** Date: 2026-05-10.
+**High-level architecture of the Avansa system.** For internals and code
+walkthroughs see the two companion docs:
+
+- [ARCHITECTURE_DETAILS.md](ARCHITECTURE_DETAILS.md) — deep dives: agent authoring
+  lifecycle, agent runtime, memory, data flows, full field-level data model.
+- [OPERATIONS.md](OPERATIONS.md) — running the system: logs, debugging in dev and
+  production, tracing, and known operational gaps.
+
+Product spec and feature definitions live in [PRD.md](PRD.md); the prioritized
+to-do list lives in [BACKLOG.md](BACKLOG.md). Last updated: 2026-07-18.
+
+> **How the three "what exists / what's next" lists divide up** (one job each, so
+> they don't drift): the **version table below** is the coarse *snapshot* of
+> shipped vs. planned. **[BACKLOG.md](BACKLOG.md)** is the *prioritized* to-do
+> list (order + effort). **[PRD.md](PRD.md)** is where each feature is *defined*
+> and justified.
+
+---
+
+## What Avansa is (one paragraph)
+
+Avansa is an AI receptionist (the "front office") for service businesses —
+home services (HVAC, plumbing, electrical), med spa, salon, massage, legal, and
+other appointment-driven businesses. A customer calls or opens the web chat, and
+an AI agent greets them, answers questions about the business, collects the
+details of their request, and — depending on how the owner set it up — either
+takes a message, shares a booking link, or books a real appointment. The owner
+watches and manages everything from a dashboard. The same product extends to new
+verticals by changing the service list and the agent's instructions — not the
+code.
+
+---
+
+## Version status at a glance
+
+"V1" is what runs today. Later versions (V1.5, V2) are planned, not built. This
+is the quick answer to "what's real vs. aspirational." For *why* and *when*, see
+the linked PRD/BACKLOG sections.
+
+| Capability | Status | What it means / current state |
+|---|---|---|
+| Web chat agent | ✅ V1 | LangGraph agent answers, captures leads, and books |
+| Phone / voice agent (Vapi) | ✅ V1 | Same config and tools, spoken over the phone |
+| Lead capture & intake | ✅ V1 | Collects name/phone/service + free-form details |
+| Appointment booking (native calendar) | ✅ V1 | Built-in availability + booking |
+| Google Calendar two-way sync | ✅ V1 | Opt-in per business |
+| Knowledge base (document search) | ✅ V1 | Owner adds URLs/PDFs/text; agent searches them |
+| Agent authoring (Settings UI) | ✅ V1 | Owner edits tone, instructions, intake, opening line |
+| SMS booking link + STOP opt-out | ✅ V1 | Outbound: texts the booking link. Inbound SMS handles **only** STOP/HELP/START compliance keywords — there is **no chat conversation over SMS** |
+| Owner dashboard (inbox, leads, bookings) | ✅ V1 | Review / edit / cancel |
+| Lead scoring | ⏳ V1.5 | Rank leads (likelihood-to-book / urgency / value) so owners work the hottest first. The `leads.score` column exists but **nothing computes it** yet. (PRD §9) |
+| Dynamic intake per service | ⏳ V1.5 | Ask different intake questions depending on the service, driven by each service's `intake_schema_json` (e.g. Botox asks "pregnant or nursing?"). The column is **seeded but not read** yet — intake is a fixed set today. |
+| Follow-up automation | ⏳ V1.5 | Auto-create and send timed SMS nudges (missed-call recovery, quote follow-up, appointment reminder, review request). The table + review API exist, but **nothing generates or sends** them. (PRD §8.5, §10) |
+| Missed-call recovery | ⏳ V1.5 | If a forwarded call goes unanswered, auto-text the caller within ~60s to save the lead. Designed, **not wired**. (PRD §8.2) |
+| Returning-customer continuity | ⏳ V1.5 | Tie a person to one `customer` by phone across **both** web and phone, and carry their prior lead/booking + a short summary into the next conversation (not a word-for-word replay). Today each conversation is siloed. (BACKLOG) |
+| LangSmith tracing wired into code | ⏳ V1.5 | Works today only if env vars are set; recommended and planned — see §11 |
+| Tool-log viewer (UI/API) | ⏳ V1.5 | Audit rows exist; readable via SQL only. Small build — see §11 + BACKLOG |
+| 7-day transcript auto-delete | ⏳ V1.5 | Stated privacy policy; **no purge job exists** — transcripts are currently kept indefinitely (audio is never stored). See OPERATIONS.md |
+| Housecall Pro integration | ⏳ V1.5 | The booking-adapter interface is ready for it |
+| Human takeover / live call transfer | ⏳ V1.5 | Owner steps into a live conversation. The handoff *message* works; a real call transfer isn't built |
+| Specialized agents (qualification/booking/followup) | ⏳ V1.5+ | Split the one concierge into focused sub-agents. Rows exist; only concierge runs. **Tradeoff:** more agent hops = more latency, so only worth doing if it doesn't slow replies to the customer (great multi-agent showcase *if* kept off the critical path — see [ARCHITECTURE_DETAILS.md](ARCHITECTURE_DETAILS.md#agent-to-agent)) |
+| Boulevard / Mindbody adapters | 🔭 V2 | Other verticals' scheduling systems |
+| Legal conflict-checks | 🔭 V2 | For law firms: before taking a matter, verify the firm doesn't already represent the opposing party (a legal-ethics requirement). Needs conflict fields + checks |
 
 ---
 
@@ -8,125 +70,353 @@
 
 | Layer | Choice | Rationale |
 |---|---|---|
-| Frontend | Next.js 14 (App Router) + Tailwind + shadcn/ui | David has Next.js experience; ships fast; deploys to Vercel |
-| Backend | Python 3.12 + FastAPI | David's strongest stack; great for AI orchestration |
-| Database | Postgres (Supabase for dev, can move to AWS RDS later) | Standard; pgvector extension for RAG embeddings |
-| ORM | SQLAlchemy 2.0 | Async, mature, David has experience |
-| Queue | Inngest (preferred) or Trigger.dev | Durable jobs for follow-ups, sync retries, missed-call recovery; works with Vercel |
-| Voice | Vapi (David has account) | Best abstraction over Twilio + LLM + TTS/STT for V1 |
-| SMS | Twilio | Industry standard for SMS in US; Vapi has Twilio integration |
-| LLM | Anthropic Claude (Sonnet for orchestration, Haiku for cheap tasks) + OpenAI fallback | Provider abstraction layer thin; swap models per task |
-| RAG | pgvector + LangChain document loaders + custom retrieval | Avoids vendor lock; David has LangChain experience |
-| Auth | Supabase Auth (dev) or Clerk (prod) | Owner/staff login only in V1; no complex multi-tenant in V1 |
-| Hosting | Vercel for Next.js, Fly.io or Railway for FastAPI | Simple, cheap, deploys fast |
-| Package manager | uv (Python) + pnpm (Node) | Fast; David has uv experience |
-| Repo | Single repo `avansa` (monorepo): `web/`, `api/`, `agents/`, `shared/` | Easier solo dev; split later if needed |
+| Frontend (dashboard) | Next.js 14 (App Router) + Tailwind + shadcn/ui | Ships fast; deploys to Vercel |
+| Backend (API) | Python 3.12 + FastAPI (async) | Strong fit for AI orchestration; async throughout |
+| Database | Postgres + pgvector | Standard SQL; the `pgvector` extension stores the document-search embeddings |
+| ORM | SQLAlchemy 2.0 (async) | Mature, fully async — no blocking DB calls |
+| Agent framework | LangGraph (`create_react_agent`) over LangChain | Runs the "think → use a tool → read result → repeat" loop for us |
+| LLM (the agent's "brain") | **OpenAI `gpt-4o` by default**; Anthropic Claude as a drop-in alternative | Set `LLM_PROVIDER=openai\|anthropic`. Voice uses a faster, cheaper model (`gpt-4o-mini` / Claude Haiku) |
+| Voice | Vapi | Wraps the phone line + speech-to-text + the LLM + text-to-speech for phone calls |
+| SMS | Twilio (shared number) | Booking-link texts (outbound) and STOP opt-outs (inbound) |
+| Auth | Supabase (login) + a dev fallback user | Real logins in production; local dev auto-signs-in a seeded owner |
+| Background jobs (queue) | Inngest / Trigger.dev | **Chosen but not yet wired** — no worker runs today |
+| Hosting | **Supabase** (Postgres + Auth) · **Railway** (API) · **Vercel** (dashboard + landing) | Deploy-from-GitHub; see [PRODUCTION_SETUP.md](PRODUCTION_SETUP.md) |
+| Package managers | `uv` (Python) + `pnpm` (Node) | Fast installs |
+| Repo | Single repo (`web/`, `api/`, `vapi/`, `docs/`) | Easier solo development |
 
-## 2. System diagram (logical)
+## 2. System diagram (how the pieces connect)
 
 ```
-[Customer]
-  ↓ (web chat, phone call, SMS)
-[Channels Layer: Vapi / Twilio / Web widget]
-  ↓
-[Workflow Engine: Inngest jobs]
-  ↓
-[Agent Runtime: LangGraph orchestration over Claude + tools]
-  ↓
-[Business Objects: Postgres tables for Customer, Lead, Conversation, Booking, FollowUp]
-  ↓
-[Integration Adapters: Google Calendar (V1), Housecall Pro (V1.5), Boulevard (V2)]
+                    [ Customer ]
+             web chat │ phone call │ SMS (STOP/HELP only)
+                      ▼
+        ┌────────────────────────────────────┐
+        │  Channels                          │
+        │  • Web chat widget → FastAPI       │
+        │  • Vapi (phone) → FastAPI webhook  │
+        │  • Twilio (SMS): outbound booking- │
+        │    link texts; inbound = opt-outs  │
+        └───────────────┬────────────────────┘
+                        ▼
+        ┌────────────────────────────────────┐
+        │  Agent runtime                     │
+        │  LangGraph agent over the LLM      │
+        │  + a fixed set of tools            │
+        └───────────────┬────────────────────┘
+             tools read/write │        │ searches
+                              ▼        ▼
+        ┌──────────────────────┐   ┌─────────────────────────┐
+        │  Postgres (business  │   │  Knowledge base         │
+        │  data): customers,   │   │  documents → chunks →   │
+        │  leads, conversations│   │  embeddings (pgvector)  │
+        │  bookings, agents…   │   └─────────────────────────┘
+        └──────────┬───────────┘
+                   ▼
+        ┌────────────────────────────────────┐
+        │  Integrations (adapters)           │
+        │  Google Calendar (V1)              │
+        │  Housecall Pro (V1.5) …            │
+        └────────────────────────────────────┘
 
-[Knowledge: KnowledgeSource → chunked → pgvector → retrieved by Agent Runtime]
-[Observability: ToolLog, ActivityLog, error dashboard]
+  Audit trail: every tool the agent uses is recorded in `tool_logs`.
+  (A log viewer and error dashboard are planned — see OPERATIONS.md.)
 ```
 
 ## 3. Data model (Postgres tables)
 
-| Table | Key fields |
+*(Data model comes before the API surface (§10) on purpose: the endpoints act on
+these nouns — leads, bookings, conversations — so it's easier to read the tables
+first, then the API.)*
+
+Every business-scoped table has a `business_id` foreign key with an index, and
+every query filters by it, so one business can only ever see its own data.
+
+A quick disambiguation, because two tables sound alike: **`users`** are the
+people who *log in to run the business* (the owner and staff). **`customers`**
+are the business's *end customers* — the people who call or chat in. They are
+completely separate.
+
+| Table | What it represents |
 |---|---|
-| `businesses` | id, name, timezone, vertical, business_phone, plan, settings_json |
-| `users` | id, business_id, email, role (owner/staff), auth_provider_id |
-| `customers` | id, business_id, name, phone, email, address, preferences_json, external_ids_json |
-| `conversations` | id, business_id, customer_id, lead_id, channel (chat/phone/sms), status, external_thread_id |
-| `messages` | id, conversation_id, direction (in/out), sender_type (customer/ai/owner), body, timestamp, tool_calls_json |
-| `leads` | id, business_id, customer_id, stage (`new\|qualified\|booked`), service_id, source, intake_json, score, created_at |
-| `service_catalog_items` | id, business_id, name, duration_min, price_range_min, price_range_max, intake_schema_json, resources_required_json |
-| `providers` | id, business_id, name, calendar_external_id, skills_json, home_base_address |
-| `provider_availability` | id, provider_id, weekday, start_time, end_time, exceptions_json |
-| `bookings` | id, business_id, lead_id, customer_id, service_id, provider_id, start_time, end_time, status (`scheduled\|completed\|cancelled\|no_show`), external_system, external_booking_id, sync_status, owner_approved_at |
-| `followups` | id, business_id, lead_id, booking_id, trigger_type, channel, due_at, status, message_template_id |
-| `agents` | id, business_id, type (concierge/qualification/booking/followup), instructions, use_knowledge, tone |
-| `knowledge_sources` | id, business_id, source_type (pdf/url/text), name, status (indexed/pending/failed), source_uri |
-| `knowledge_chunks` | id, source_id, content, embedding (vector), metadata_json |
-| `tool_logs` | id, business_id, tool_name, input_json, output_json, error, created_at |
+| `businesses` | The account/tenant — one row per business. The root every other row hangs off of; holds settings (hours, booking mode, etc.). |
+| `users` | People who log in to operate the business (owner / staff). **Not** the callers. |
+| `customers` | The business's end customers (callers and chatters). De-duplicated by phone number. |
+| `conversations` | One chat or phone thread between a customer and the AI. |
+| `messages` | The individual turns inside a conversation (each customer / AI / owner utterance). |
+| `leads` | A captured service request — the intake record ("customer X wants service Y"). |
+| `service_catalog_items` | The services a business offers (name, price range, duration). |
+| `providers` | The people/resources who do the work (e.g. technicians) and can be booked. |
+| `provider_availability` | Each provider's weekly working hours. |
+| `bookings` | A scheduled appointment — a lead that got a real time on the calendar. |
+| `followups` | A planned outreach (reminder, missed-call recovery). Table + review API exist; automatic sending is not built (V1.5). |
+| `agents` | The AI's configuration for a business (personality, instructions, intake questions). One row per agent type; only `concierge` runs today. |
+| `knowledge_sources` | Documents/URLs the owner added for the agent to reference. |
+| `knowledge_chunks` | Those documents split into small searchable pieces, each with an embedding (a numeric fingerprint used for similarity search). |
+| `integrations` | Connected external accounts (e.g. Google Calendar) with their access tokens. |
+| `tool_logs` | Append-only record of every action the AI took — the audit trail. |
 
-All tables have `business_id` FK and indexed for tenant isolation.
+**How the tables relate** (arrows point from child to the parent it belongs to):
 
-→ Full ER + field notes: [ARCHITECTURE_DETAILS.md — Data Model](ARCHITECTURE_DETAILS.md#data-model)
-
-## 4. Booking integration adapter
-
-One Python ABC interface, multiple implementations. 
-
-**NativeCalendarAdapter (default):** availability and overlap-prevention enforced against `provider_availability` + `bookings` tables. No external dependency. Right for owner-operators who don't use a separate calendar app.
-
-**GoogleCalendarAdapter (V1, opt-in):** creates a Google Calendar event when a booking is created; updates/deletes on reschedule/cancel. Opt-in via Settings → Appointment Booking (the "Book on a calendar" option).
-
-**Adapter selection:** The factory (`api/app/adapters/booking/factory.py`) checks whether the business has an active `Integration` row with `provider = "google_calendar"`. If yes → `GoogleCalendarAdapter`. Otherwise → `NativeCalendarAdapter`. No per-business config in `settings_json` needed — the `Integration` table is the source of truth.
-
-**`Integration` table**: stores per-business OAuth tokens and push-subscription metadata.
 ```
-integrations: id, business_id (FK+idx), provider ("google_calendar"),
-              access_token, refresh_token, token_expiry, calendar_id,
-              push_config_json JSONB,  -- {channel_id, resource_id, expiry_ms, last_sync_at}
-              created_at, updated_at
-              UNIQUE(business_id, provider)
+                        ┌─────────────┐
+                        │  businesses │  ← the tenant root
+                        └─────────────┘
+        ┌───────────┬────────┬───────┴────┬──────────┬─────────────┬───────────┐
+        ▼           ▼        ▼            ▼          ▼             ▼           ▼
+     users      customers  agents   service_    providers   knowledge_   integrations
+                    │        (1 per   catalog_      │          sources         │
+                    │         type)   items         │           │              │
+                    │                   │           ▼           ▼           tool_logs
+                    │                   │      provider_    knowledge_
+                    │                   │      availability   chunks
+                    ▼                   │
+              conversations             │
+                    │  │                │
+       (customer_id)│  │(lead_id)       │
+                    │  ▼                ▼
+                    │ leads ──(service_id)──► service_catalog_items
+                    │  │
+                    ▼  ▼
+                 messages         bookings ──► provider, lead, customer, service
+              (1 conversation      (a lead with a scheduled time)
+               → many messages)
 ```
 
-**Bidirectional sync — how it works:**
+Full column-by-column notes (field meanings, the possible values for
+status/channel/stage fields, and what each JSON column holds) are in
+[ARCHITECTURE_DETAILS.md — Data Model](ARCHITECTURE_DETAILS.md#data-model).
+
+## 4. Agent authoring (how an owner shapes the AI)
+
+This is the heart of the product: an owner doesn't write code or wire up a
+flowchart to configure their receptionist. An **agent is a configuration row**,
+not a program. The owner edits a handful of plain-English settings, and those
+settings become the AI's instructions on the very next conversation.
+
+**What an owner can change** (in Settings → Concierge Agent), all stored on the
+business's row in the `agents` table
+([`api/app/models/__init__.py:455`](../api/app/models/__init__.py#L455)):
+
+- **Tone** — a preset personality (`friendly_concise`, `professional`, `warm`).
+- **Instructions** — free-form guidance appended verbatim ("we don't service
+  rentals", "always mention the summer tune-up special").
+- **Intake questions** — optional custom questions that replace the default set.
+- **Opening message** — the first thing the AI says.
+- **Uses knowledge base?** — whether the agent may search the owner's documents.
+- **Voice agent on/off** — whether the phone line is answered by the AI.
+
+Separately, on Settings → Appointment Booking, the owner picks a **booking
+mode** (`none` / `preferred_time` / `booking_link` / `calendar`) that decides how
+far the AI goes on scheduling — from "just take a message" to "book a real slot."
+
+**The authoring flow — one glance:**
+
+```
+  Owner edits Settings ▸ Concierge Agent
+          │  PATCH /api/v1/agents/{id}          agents.py:62
+          ▼
+  agents table row  ← single source of truth
+          │  loaded together with the business + its service list
+          ▼  _load_config()                      agent_config_service.py:76
+  ONE prompt template: concierge.j2
+          │
+    ┌─────┴───────────────────────────┐
+    ▼                                  ▼
+  render_system_prompt()          render_vapi_assistant()
+  (agent_config_service.py:114)   (agent_config_service.py:169)
+    │                                  │
+    ▼                                  ▼
+  Web chat: LangGraph agent       Phone: config pushed to Vapi
+  gets a freshly rendered         (deploy_to_vapi, :672). A save
+  prompt on EVERY turn            re-syncs voice automatically.
+```
+
+Code: [`PATCH /agents/{id}`](../api/app/api/v1/agents.py#L62) ·
+[`_load_config`](../api/app/agents/config/agent_config_service.py#L76) ·
+[`render_system_prompt`](../api/app/agents/config/agent_config_service.py#L114) ·
+[`render_vapi_assistant`](../api/app/agents/config/agent_config_service.py#L169) ·
+[`deploy_to_vapi`](../api/app/agents/config/agent_config_service.py#L672) ·
+[`concierge.j2`](../api/app/agents/config/templates/concierge.j2)
+
+**One template, two render paths (not two separate prompts).** Chat and voice
+are driven by the *same* template (`concierge.j2`) and the *same* configuration.
+They differ only through a single "is this voice?" flag plus a voice-only
+wrapper. We do it this way for two reasons:
+
+1. **One source of truth.** The owner configures once, and chat and phone agree
+   on services, prices, hours, booking mode, tone, and instructions. There's no
+   second prompt to keep in sync and drift out of alignment.
+2. **The channels genuinely differ.** Voice keeps replies short for low latency,
+   reads the SMS-consent wording out loud word-for-word, *texts* the booking
+   link (chat just pastes it), and needs its date resolved fresh on every call.
+   The single flag lets one template honor those differences without a fork.
+
+**Nice touch for authoring:** two preview endpoints
+([`GET /api/v1/agents/preview/system-prompt` and `/preview/vapi-assistant`](../api/app/api/v1/agents.py#L202))
+render exactly what the live agent will use, so the effect of a settings change
+can be seen without starting a conversation.
+
+Full lifecycle — where the defaults come from, how `concierge.j2` is structured,
+how tone maps to prompt text, and the exact deploy-to-Vapi mechanics — is in
+[ARCHITECTURE_DETAILS.md — Agent Authoring Lifecycle](ARCHITECTURE_DETAILS.md#agent-authoring).
+
+## 5. Agent runtime (how a conversation actually runs)
+
+**Pattern: one LangGraph "ReAct" agent per conversation**
+([`api/app/agents/graph.py`](../api/app/agents/graph.py)). ReAct just means the
+loop *reason → use a tool → read the result → repeat* until the agent has an
+answer. LangGraph runs that loop for us; the LLM decides which tool to call.
+
+Each web-chat turn ([`run_chat_turn`](../api/app/agents/graph.py#L339)):
+1. Load the conversation's prior `messages` from Postgres and convert them to the
+   LLM's message format
+   ([`_db_messages_to_langchain`](../api/app/agents/graph.py#L241)).
+2. Render the system prompt fresh from the `agents` + `businesses` +
+   `service_catalog_items` rows (see §4).
+3. Build the agent for this turn and run its loop, calling tools as needed.
+4. Save the AI's final reply back to `messages`.
+
+The core wiring is deliberately tiny — one call builds the whole graph
+([`graph.py:399`](../api/app/agents/graph.py#L399)):
+
+```python
+mode = business_booking_mode(business)      # e.g. "calendar" or "none"
+
+agent = create_react_agent(
+    model=_build_llm(),                     # OpenAI gpt-4o by default; Claude if configured
+    tools=get_tools(mode=mode),             # only the tools this booking mode allows
+    prompt=system_prompt,                   # rendered fresh from DB config this turn
+)
+
+lc_messages = _db_messages_to_langchain(prior_messages)   # replay full history
+lc_messages.append(HumanMessage(content=user_message))
+result = await agent.ainvoke({"messages": lc_messages})
+```
+
+There is **no separate memory store and no checkpoint store** — the agent's
+memory *is* the Postgres conversation. State is rebuilt from the `messages` rows
+every turn, which keeps V1 simple. Within a conversation the agent sees the
+**entire** history; across conversations, durable facts live on the `customers`
+and `leads` records rather than by replaying old transcripts.
+
+**Tools** ([`api/app/agents/tools/`](../api/app/agents/tools)) — the fixed set of
+actions the agent can take. Which tools are available depends on the booking
+mode; every call is recorded in `tool_logs`.
+
+| Tool | What it does |
+|---|---|
+| [`search_knowledge`](../api/app/agents/tools/search_knowledge.py) | Searches the owner's documents (see §8) |
+| [`create_lead`](../api/app/agents/tools/lead_tools.py#L16) | Creates the customer + lead record |
+| [`update_lead_intake`](../api/app/agents/tools/lead_tools.py) | Saves extra intake details + a short conversation summary |
+| [`update_lead_change_request`](../api/app/agents/tools/lead_tools.py#L324) | **Non-calendar modes only.** When a customer wants to reschedule or cancel but the business isn't on the built-in calendar, the AI can't touch a real appointment — so this flags their existing lead as a change/cancel request for the owner to action. *(The name is opaque; a rename to something like `record_reschedule_or_cancel_request` is in BACKLOG — it's a code change touching the tool registry, the prompt, and the Vapi schema.)* |
+| [`send_booking_link`](../api/app/agents/tools/messaging.py) | Shares the owner's scheduling link (texts it on phone, pastes it in chat) |
+| [`get_availability`](../api/app/agents/tools/booking_tools.py) | **Calendar mode.** Returns open slots |
+| [`create_booking`](../api/app/agents/tools/booking_tools.py) / `reschedule_booking` / `cancel_booking` | **Calendar mode.** Books/moves/cancels a real appointment |
+| [`handoff_to_human`](../api/app/agents/tools/messaging.py#L25) | Escalates to a person: logs the escalation and returns a message for the agent to deliver. In V1 this does **not** transfer the call — the agent just says a human will follow up |
+
+Deep dive (the tool-selection mechanism, the ContextVar trick that lets
+module-level tools reach the DB, the full memory model, and the phone vs. chat
+differences): [ARCHITECTURE_DETAILS.md — Agent Runtime](ARCHITECTURE_DETAILS.md#agent-runtime).
+
+## 6. Booking integration adapter
+
+One Python interface, several implementations, so the agent's booking tools
+don't care whether appointments live in our own tables or in Google Calendar.
+
+**NativeCalendarAdapter (default):** availability and double-booking prevention
+are enforced against our own `provider_availability` + `bookings` tables. No
+external dependency — right for owner-operators who don't run a separate calendar
+app.
+
+**GoogleCalendarAdapter (V1, opt-in):** creates/updates/deletes a Google Calendar
+event as bookings change, and listens for changes made in Google to keep both
+sides in sync. Opt-in via Settings → Appointment Booking.
+
+**Which adapter runs** is decided by a factory
+([`api/app/adapters/booking/factory.py`](../api/app/adapters/booking/factory.py)):
+if the business has an active `integrations` row for `google_calendar`, use
+Google; otherwise use native. The `integrations` table is the single source of
+truth — there's no separate flag to keep consistent.
+
+**Two-way Google Calendar sync (how it works):**
 
 ```
  AVANSA                                    GOOGLE CALENDAR
  ──────                                    ───────────────
+ create_booking()  ── events().insert() ──────────────►  new event
+ reschedule()      ── events().patch()  ──────────────►  updated event
+ cancel()          ── events().delete() ──────────────►  event deleted
 
- create_booking()  ──── events().insert() ──────────────► new event
- reschedule()      ──── events().patch()  ──────────────► updated event
- cancel()          ──── events().delete() ──────────────► event deleted
-        (GoogleCalendarAdapter — api/app/adapters/booking/google_calendar.py)
-
-                                 ┌──────────────────────────────────────────┐
- OAuth connect                   │ events().watch() subscription             │
- ──────────────────────────────► │ channel_id stored in push_config_json     │
-                                 └──────────────────────────────────────────┘
-
- POST /integrations/google/       notification: "something changed"
- calendar-webhook  ◄─────────────────────────────────────── Google push
-        │
-        ├─ fetch events().list(updatedMin=last_sync_at, showDeleted=True)
-        │
-        ├─ match event["id"] → Booking.external_booking_id
-        │
-        ├─ event.status == "cancelled"  →  booking.status = "cancelled"
-        ├─ event times changed          →  booking.start_time / end_time updated
-        │                                  (direct DB write — no re-push to GCal)
-        │
-        └─ expiry < 2 days?  →  renew subscription (auto, no cron needed)
+ On OAuth connect, we ask Google to notify us of changes (events().watch()).
+ POST /integrations/google/calendar-webhook  ◄── "something changed" ── Google
+   ├─ fetch the changed events since last sync
+   ├─ match event id → bookings.external_booking_id
+   ├─ event cancelled  → booking.status = "cancelled"
+   ├─ event time moved → booking.start_time / end_time updated
+   └─ notification channel nearly expired → renew it (see below)
 ```
 
-**Sync-loop prevention:** The webhook handler writes directly to the DB and never calls `GoogleCalendarAdapter`. If it did, the adapter would push the change back to GCal, which would fire another webhook, and so on indefinitely.
+**Loop prevention:** the webhook writes directly to our DB and never calls the
+adapter — otherwise our own change would push back to Google, which would notify
+us again, forever.
 
-**Subscription lifecycle:** GCal subscriptions expire after ≤ 7 days. The webhook handler checks the expiry on every notification and renews automatically when less than 2 days remain. No external cron job required.
+**The "notification channel" and what expires.** When we connect, we call
+`events().watch()`, which registers a *notification channel* — we're telling
+Google "ping our webhook whenever this calendar changes." Google only honors that
+registration for a limited time (**at most 7 days for a calendar**), then drops
+the channel and stops pinging us. So what expires is the standing **subscription**
+(the Google→Avansa push), not any single message. On each incoming ping we check
+the channel's remaining life and, if under 2 days, ask Google for a fresh one — so
+under normal calendar traffic it renews itself indefinitely, no cron job needed.
 
-**WEBHOOK_URL requirement:** The GCal → Avansa direction requires `WEBHOOK_URL` to be a publicly reachable HTTPS URL (the same one used by Vapi). In local dev, run `ngrok http 8000` and set `WEBHOOK_URL=https://<your-id>.ngrok-free.app`. If `WEBHOOK_URL` is not set, the OAuth callback skips the subscription silently — Avansa → GCal still works.
+> **Known limitation (V1) — inbound sync can silently lapse.** Renewal only runs
+> *inside the webhook handler*, i.e. only when a ping arrives. Two consequences:
+> (1) if a change happens while our webhook is down, Google retries for a while
+> then gives up, so that notification can be lost — but the *next* successful ping
+> re-pulls everything changed since the last sync (`updatedMin=last_sync_at`), so
+> we catch up as long as the channel is still alive. (2) If the channel expires
+> while we're down (or the calendar is quiet for over 7 days), no ping arrives, so
+> the "renew when <2 days left" logic never fires and the subscription stays dead
+> — Google won't call us again until something re-subscribes (the owner reconnects
+> Google, or a manual `POST /integrations/google/subscribe`). Throughout, the
+> Avansa→Google direction keeps working; only Google→Avansa stops. The V1.5 fix is
+> a small scheduled job that re-subscribes proactively instead of relying on
+> incoming pings (see BACKLOG).
 
-**Transition behavior (Google Calendar connect/disconnect):**
+**Reachability:** the Google→Avansa direction needs a public HTTPS `WEBHOOK_URL`
+(in local dev, an `ngrok` tunnel); if it isn't set, Avansa→Google still works and
+inbound sync is silently skipped.
 
-*Connecting:* Forward-only. Existing `native` bookings are not back-synced. From the moment of OAuth completion, new bookings go to `GoogleCalendarAdapter` and a push-notification subscription is registered. The Settings UI makes this explicit. V1.5: add an optional one-time "Export upcoming bookings to Google Calendar" action post-connect (user-triggered, not automatic).
+**Connect/disconnect behavior:** connecting is forward-only (existing native
+bookings aren't back-filled). Disconnecting stops the subscription, re-labels
+upcoming bookings back to native, and leaves the Google events in place (Avansa
+just stops managing them).
 
-*Disconnecting:* The push-notification channel is stopped. Upcoming bookings are re-labeled (`external_system → "native"`, `sync_status → "synced"`, `external_booking_id → NULL`). Past bookings keep their original labels for audit history. Google Calendar events are **not deleted** — they remain in the owner's calendar but Avansa stops managing them.
+**Design decision — one Google Calendar per business (not one per provider).**
+Today `Integration` is business-scoped (`UNIQUE(business_id, provider)`), and the
+adapter writes every booking to that one calendar. A business with three
+technicians shares one Google calendar; the per-provider hook
+(`providers.calendar_external_id`) exists but is unused. We chose this for V1 and
+will make **per-provider calendars an opt-in V1.5+**, because:
 
-V1.5: `HousecallProAdapter`. V2: `BoulevardAdapter`, `MindbodyAdapter`.
+- **For:** the target customer is an owner-operator with 1–3 people who usually
+  already runs one shared calendar; one calendar means one OAuth grant, one token,
+  and **one** watch subscription to renew (the lapse problem above is bad enough
+  once, not ×3); and multi-provider *assignment* already works internally via
+  `provider_availability` + native bookings.
+- **Against:** we can't see a technician's *personal* Google calendar, so a
+  conflict they block there is invisible to us (same root cause as the free/busy
+  gap noted in §7) — a real but bounded double-booking risk when the owner runs one
+  shared calendar.
+- **Per-provider (deferred):** accurate per-person free/busy and each tech's own
+  calendar, at the cost of 3× the OAuth/subscription/onboarding complexity and a
+  provider-scoped `Integration` rewrite — not worth it until a customer actually
+  has multiple techs on separate calendars. A lighter **hybrid** (keep writing to
+  one business calendar, but *read* each provider's free/busy read-only for
+  conflict-checking) captures most of the correctness benefit; both are in BACKLOG.
+
+The shared interface (V1.5 adds `HousecallProAdapter`; V2 adds
+`Boulevard`/`Mindbody`):
 
 ```python
 class BookingAdapter(ABC):
@@ -139,205 +429,202 @@ class BookingAdapter(ABC):
     def handle_webhook(self, event: dict) -> WebhookResult: ...
 ```
 
-V1: `GoogleCalendarAdapter`. V1.5: `HousecallProAdapter`. V2: `BoulevardAdapter`, `MindbodyAdapter`.
+→ Algorithm walkthrough + code:
+[ARCHITECTURE_DETAILS.md — Availability Algorithm](ARCHITECTURE_DETAILS.md#availability-algorithm)
 
-→ Algorithm walkthrough + code: [ARCHITECTURE_DETAILS.md — Availability Algorithm](ARCHITECTURE_DETAILS.md#availability-algorithm)
+## 7. Scheduling logic (V1)
 
-## 5. Scheduling logic (V1)
+Deterministic, no optimization. A time slot is bookable if it: has no calendar
+overlap, fits inside business hours, and respects a gap padded around each
+existing booking. Inputs:
 
-Deterministic, no optimization. Inputs:
-- Service duration
-- Desired date range
-- Provider's Google Calendar busy blocks (via Calendar API freebusy query)
-- Gap padded around each booking — per-business, owner-set in Settings → Appointment Booking (`settings_json.appointment_gap_min`, default 0; field-service businesses set e.g. 20–30 min)
-- Business hours from `businesses.settings_json`
+- Service duration (from the service catalog)
+- The date range the customer asked about
+- Each provider's working hours and existing bookings
+- A per-business gap around appointments (owner-set,
+  `settings_json.appointment_gap_min`, default 0; field-service businesses set
+  ~20–30 min for travel)
 
-A slot is bookable if: no calendar overlap, fits within business hours, respects the appointment gap from prior booking.
+V1.5: real drive-time gaps via the Google Maps Distance Matrix API, and a
+minimum lead time so a slot can't be booked *right now* (see BACKLOG).
 
-V1.5: real drive-time gaps via Google Maps Distance Matrix API.
+**What blocks a slot — and what doesn't (important).** Availability is computed
+**per provider**, entirely from our own `bookings` + `provider_availability`
+tables ([`native.py:63`](../api/app/adapters/booking/native.py#L63)):
 
-## 6. Agent runtime (implemented 2026-05-12)
+- **A booking blocks only its own provider.** Each booking's busy window is keyed
+  by `provider_id`, and the overlap check only looks at *that* provider's windows.
+  So booking Provider A for 9am Sunday leaves Provider B **still bookable at 9am** —
+  providers don't block each other. (A booking with no assigned provider blocks no
+  one.)
+- **A time block placed directly on the Google calendar does *not* block Avansa.**
+  Even when Google Calendar is connected, `GoogleCalendarAdapter` delegates
+  availability to the native computation and **never reads Google's free/busy**
+  ([`google_calendar.py:196`](../api/app/adapters/booking/google_calendar.py#L196)).
+  And the inbound webhook only syncs events that match an existing Avansa booking —
+  a foreign event (personal appointment, PTO, a manually added block) is skipped,
+  not imported. **Consequence:** the AI can book over a Google-calendar block it
+  can't see. This is a known V1 double-booking risk; the V1.5 fix is to cross-check
+  Google free/busy during availability (see BACKLOG). For now, the guidance is:
+  put real appointments through Avansa (or as events Avansa created), not as
+  side-blocks on the shared Google calendar.
 
-**Pattern: Concierge with LangGraph ReAct agent** (`langgraph.prebuilt.create_react_agent`).
+## 8. Knowledge base (document search / "RAG")
 
-One LangGraph agent handles the full conversation. Each turn:
-1. Load prior `Message` rows from DB → convert to LangChain message format.
-2. Render system prompt from `agents` table + `businesses` + `service_catalog_items` via Jinja2 template (`api/app/agents/config/templates/concierge.j2`).
-3. Run `create_react_agent` with Claude Sonnet 4.6 and all tools — agent calls tools as needed, loops until `end_turn`.
-4. Persist final AI reply to `messages` table.
+**Status: Implemented.** "RAG" (retrieval-augmented generation) just means: before
+answering, the agent searches the business's own documents and pastes the most
+relevant snippets into its context, so it answers from the owner's real content
+instead of guessing.
 
-No LangGraph checkpointer: state is reconstructed from DB messages each turn (V1 simplicity).
+**Adding documents**
+([`api/app/services/knowledge_ingestion.py`](../api/app/services/knowledge_ingestion.py)):
+the owner pastes a URL, uploads a PDF, or types text in Settings → Knowledge. We
+extract the text and split it into ~500-character chunks. Each chunk is turned
+into an **embedding** — a list of 1536 numbers that captures the chunk's meaning,
+so that two pieces of text about the same topic end up with similar number lists
+even if they use different words. (We use OpenAI `text-embedding-3-small`.) The
+embeddings are stored in `knowledge_chunks` using `pgvector`. If no OpenAI key is
+set in local dev, chunks are stored without embeddings and search degrades
+gracefully.
 
-**Memory model.** The agent's memory *is* the Postgres conversation record — there's no separate memory store, Redis, or vector memory index. Working memory = the append-only `messages` rows; both chat and phone share the same tables. Within a conversation the agent always sees the **full** history (no window/truncation in V1 — every turn replays from the first message). Across conversations, durable facts are carried by the `customers` (matched by phone) and `leads` records (`intake_json` + a 2–4 sentence `conversation_summary`), not by replaying old transcripts. Mid-conversation scratch state (offered slots) lives in `conversations.state_json`. **Chat** persists each turn immediately; **phone (Vapi)** holds the live transcript in Vapi's runtime and writes it all to `messages` at `end-of-call-report`. Note the web widget keeps its `conversation_id` in **browser memory only** (React state — no `localStorage`/cookie), so a page reload, a new tab/window, or a reboot starts a fresh conversation even though the old `messages` still exist server-side. Full deep-dive (where stored, critical code lines, how far back, retention): [ARCHITECTURE_DETAILS.md — Conversation State & Agent Memory](ARCHITECTURE_DETAILS.md#conversation-state).
+**Answering**
+([`api/app/agents/tools/search_knowledge.py`](../api/app/agents/tools/search_knowledge.py)):
+turn the customer's question into an embedding too, find the chunks whose
+embeddings are closest (most similar in meaning), and return the top few for the
+agent to use.
 
-**Tools** (`api/app/agents/tools/`):
-- `search_knowledge(query)` — pgvector cosine search on `knowledge_chunks`, falls back gracefully if no embeddings
-- `create_lead(customer_name, phone, service_type, urgency, address, preferred_time?)` — creates `Customer` + `Lead`, links to conversation. When `preferred_time` is set (`preferred_time` / `booking_link` modes), the lead is also flagged with `requires_booking_followup=true` for dashboard surfacing.
-- `update_lead_intake(lead_id, intake_details, conversation_summary?)` — merges additional intake fields and a summary into the existing lead
-- `update_lead_change_request(request_type, note, preferred_time?, customer_name?, customer_phone?, service_type?)` — **non-calendar modes only.** Updates the conversation's existing lead with `change_request=true` or `cancellation_request=true`; creates a new tagged lead as fallback if no prior lead is linked.
-- `send_booking_link(customer_phone?)` — **`booking_link` mode only.** Texts the owner's booking URL to the caller via `app.services.sms.send_sms`, logs the outbound `Message`, and records SMS consent.
-- `get_availability(service_type, date_preference)` — **`calendar` mode only.** Calls the booking adapter, returns formatted slot list
-- `create_booking(lead_id, provider_id, service_type, start_time)` — **`calendar` mode only.** Confirms booking via adapter, advances lead stage to "booked"
-- `reschedule_booking(lead_id, new_start_time)` / `cancel_booking(lead_id, reason?)` — **`calendar` mode only.**
-- `handoff_to_human(reason)` — logs escalation to `tool_logs`, returns standard message for agent to deliver
+**What the knowledge base is *not* for.** Structured facts — service names,
+prices, durations, business hours — come from database tables (the service
+catalog and settings), not from document search. The knowledge base is for the
+things that don't have a structured home: FAQs, policies, service-area details,
+warranties, past projects. When the two ever disagree, the structured data wins.
+(There's no hard code-level enforcement of that today — the prompt strongly steers
+it — so the rule is: keep prices and hours only in Settings, not in a document.)
 
-**Per-business tool filtering — `booking_mode`:** how the AI schedules is a single per-business mode in `settings_json.booking_mode` — one of `none` | `preferred_time` | `booking_link` | `calendar` (single source of truth: `app.models.business_booking_mode()`, defaulting to `none`; `business_booking_enabled()` and `business_booking_link_url()` are derived accessors). `get_tools(mode)` returns the right toolset, `run_chat_turn()` reads the mode and filters accordingly, and the same mode drives the Vapi assistant tool list and the conditional branches in `concierge.j2` (intake step 5, tool descriptions, style rules). `run_vapi_tool_call()` also refuses booking tools on the server side as defense in depth against a stale Vapi assistant config. (The earlier `booking_enabled` / `sms_booking_link_enabled` booleans were collapsed into `booking_mode` via an Alembic backfill migration.)
+## 9. Voice and telephony (Vapi)
 
-Every tool call writes to `tool_logs` via `write_tool_log()`.
+Vapi answers the phone, converts speech to text, runs the LLM, and speaks the
+reply — calling our webhook whenever the agent needs a tool.
 
-**DB and business_id injection**: Tools are module-level (required by LangGraph's `@tool`). `ContextVar` objects (`db_session`, `current_business_id`, `current_conversation_id`) are set in `run_chat_turn()` before agent invocation and reset in a `finally` block. Coroutine-safe.
+**How a business's existing number reaches the AI (V1).** Avansa provisions a
+Vapi phone number (the "AI line"). Businesses rarely want to change their number,
+so the connection is done with **carrier call forwarding**, configured on the
+owner's side — not with app code (which is why there's no "forwarding" logic in
+the backend):
 
-**Agent config → Vapi**: `AgentConfigService` (`api/app/agents/config/agent_config_service.py`) renders both the LangGraph system prompt and the Vapi assistant JSON from the same DB config. `POST /api/v1/agents/deploy` pushes to Vapi Management API on explicit owner action (not on every config save). The returned `vapi_assistant_id` is stored in `business.settings_json` for future PATCH deploys.
-
-**Entry points**:
-- Chat widget → `run_chat_turn()` in `api/app/agents/graph.py`
-- Vapi tool calls → `run_vapi_tool_call()` in `api/app/agents/graph.py`, dispatched from `POST /api/v1/vapi/webhook`
-
-**Multi-agent story**: Four independently-configurable agent types in the `agents` table (concierge, qualification, booking, followup). The concierge config is active for all live conversations. Other types are loaded by their respective nodes in future iterations (V1.5+) or background Inngest jobs (followup agent).
-
-→ Deep-dive: [ARCHITECTURE_DETAILS.md — Agent Runtime](ARCHITECTURE_DETAILS.md#agent-runtime)
-
-## 7. RAG and knowledge
-
-**Status: Implemented (May 2026)**
-
-### Ingestion pipeline
-
-`api/app/services/knowledge_ingestion.py`
-
-1. Owner adds a source (URL, text paste, or PDF) via Settings → Knowledge tab or `POST /api/v1/knowledge`
-2. Source is saved with `status="pending"` and ingestion runs as a FastAPI `BackgroundTask`
-3. Text extraction:
-   - `url` → `httpx.get` → `html2text` → plain text
-   - `text` → content stored in `source_uri` (Text column, no migration needed)
-   - `pdf` → `pdfplumber` text extraction
-4. Chunking: ~500 chars, 50-char overlap, breaks at paragraph/sentence/word boundaries
-5. Embedding: OpenAI `text-embedding-3-small` (1536 dims), stored in `knowledge_chunks.embedding` (pgvector Vector column)
-6. Source `status` → `"indexed"` on success, `"failed"` on error
-
-If `OPENAI_API_KEY` is not set (local dev), chunks are stored without embeddings — the search tool falls back gracefully.
-
-### Retrieval
-
-`api/app/agents/tools/search_knowledge.py`
-
-- Embed query → cosine similarity search (`<=>` operator) on `knowledge_chunks`
-- Filter by `business_id` via join on `knowledge_sources`
-- Return top-5 chunks, injected into agent context
-
-### API endpoints
-
-`api/app/api/v1/knowledge.py`
-
-- `GET /api/v1/knowledge` — list sources with chunk count
-- `POST /api/v1/knowledge` — create source, triggers background ingestion
-- `GET /api/v1/knowledge/{id}` — get status (used for polling in the UI)
-- `DELETE /api/v1/knowledge/{id}` — delete source + all chunks (cascade)
-
-### Settings UI
-
-Settings → Knowledge tab (`web/app/app/settings/settings-tabs.tsx`)
-- List view with type badge, status chip (indexed ✓ / pending ⏳ / failed ✗), chunk count
-- Add URL or text; status chip updates live via 3s polling
-
-### Information priority model
-
-The agent draws facts from three tiers, in this order:
-
-| Tier | Source | What lives here | Why it wins |
-|---|---|---|---|
-| **1 — System prompt (authoritative)** | DB tables rendered into `concierge.j2` at conversation start | Service names, price ranges, business hours, timezone, business description | Always in context; rendered fresh from DB on every turn; owner-managed via Settings UI |
-| **2 — Knowledge base (supplementary)** | `knowledge_chunks` fetched via `search_knowledge` tool call | Detailed FAQs, project case studies, service-area detail, policies, equipment guides | Called on-demand when question needs depth the system prompt doesn't cover |
-| **3 — LLM general knowledge (never for business facts)** | Model weights | Nothing business-specific | Style rule forbids guessing: agent says "I'll check with the team and follow up" |
-
-**How the agent knows to respect this order:**
-
-- **System prompt data always wins by position.** The system prompt is injected before any user messages. The LLM sees services, hours, and pricing as ground truth before the conversation begins. When the knowledge base returns a conflicting price, the system-prompt value dominates by context position.
-- **Style rule reinforces it.** `concierge.j2` includes: *"When a customer asks about service areas, locations, specific projects, pricing specifics, or any factual business detail, always call search_knowledge first — even if the system prompt has some information. The knowledge base has the authoritative and complete answer."* This pushes the agent to search for depth without overriding structured data.
-- **Tool description scopes the knowledge base correctly.** `search_knowledge` is described as handling projects, case studies, FAQs, and location detail — not as a source for price ranges or hours. The LLM infers the knowledge base supplements rather than replaces structured config.
-
-**Known limitation — no hard enforcement.** If a knowledge base document contains pricing that contradicts the service catalog, there is no code-level enforcement that picks the system prompt value. The LLM resolves the conflict by heuristic (system prompt data usually wins by position). To avoid confusion: keep pricing and hours exclusively in Settings → Services and Settings → Hours; use the knowledge base only for content that has no structured equivalent.
-
-### Rules
-
-- **Critical:** structured business data (hours, availability, provider skills, durations) does NOT come from RAG. It comes from DB tables. RAG is for FAQs, pricing guides, policies, service descriptions, and case studies.
-- Low retrieval confidence → agent asks clarifying question rather than guessing.
-- One shared knowledge base per business; chunk_count displayed in Settings.
-
-## 8. Voice and telephony (Vapi)
-
-V1 modes:
-
-| Mode | Trigger | Implementation |
+| Mode | How it's set up | Status |
 |---|---|---|
-| AI-first | Always answer with Vapi | Phone rings → Vapi answers → conducts call → calls Avansa webhook for tool calls |
-| Human-first with fallback | Ring owner N seconds, then Vapi | Twilio dial-flow rings owner; on no-answer transfers to Vapi |
-| Missed-call recovery | Owner declined or didn't pick up | Vapi/Twilio webhook fires "missed call" event → Avansa queues SMS recovery job |
-| Human takeover mid-call | Conversation flag set | Vapi transfers call to owner; conversation thread continues |
+| **AI-first** | Owner forwards *all* calls to the AI line (or hands out the AI line directly). Vapi always answers. | ✅ V1 |
+| **Human-first with fallback** | Owner sets **conditional** forwarding on their carrier — ring the owner first, and only roll over to the AI line on no-answer/busy. The customer gets a human when the owner is free, the AI otherwise. Setup is per-carrier star-codes; Avansa gives a guide at onboarding. (PRD §8.8) | ✅ V1 (telephony config, not app code) |
+| **Missed-call recovery** | If a forwarded call is missed, auto-text the caller to win the lead back. | ⏳ V1.5 (not wired) |
+| **Human takeover mid-call** | Transfer a live call to the owner. | ⏳ V1.5 (not built) |
 
-V1 phone number: Vapi-provisioned via `POST /api/v1/agents/provision-phone` (uses `numberDesiredAreaCode` param if owner specifies one). Number is stored as E.164 (`+14255551234`) in `business.settings_json.vapi_phone_number`; UI formats to `(425) 555-1234` for display only. V1.5: port owner's existing business number.
+V1 phone number: provisioned through Vapi
+([`POST /api/v1/agents/provision-phone`](../api/app/api/v1/agents.py#L114)),
+stored in the business settings and formatted for display. Full number port-in:
+V1.1.
 
-→ Webhook flow + sequence diagrams: [ARCHITECTURE_DETAILS.md — Vapi Webhook Flow](ARCHITECTURE_DETAILS.md#vapi-webhook-flow)
+→ Webhook flow + sequence diagrams:
+[ARCHITECTURE_DETAILS.md — Vapi Webhook Flow](ARCHITECTURE_DETAILS.md#vapi-webhook-flow)
 
-## 9. API surface (FastAPI)
+## 10. API surface (FastAPI, all under `/api/v1`)
 
-| Group | Endpoints |
+| Group | Endpoints (with a note where the name isn't self-evident) |
 |---|---|
-| Auth | `POST /auth/login`, `GET /auth/me` |
-| Business | `GET /business`, `PATCH /business`, `GET /business/settings` |
-| Inbox | `GET /conversations`, `GET /conversations/{id}`, `POST /conversations/{id}/messages` |
+| Overview | `GET /overview` — dashboard counts |
+| Business | `GET /business`, `PATCH /business` |
+| Inbox | `GET /conversations`, `GET /conversations/{id}` |
 | Leads | `GET /leads`, `POST /leads`, `PATCH /leads/{id}` |
-| Bookings | `GET /bookings`, `POST /bookings`, `GET /bookings/{id}`, `PATCH /bookings/{id}`, `POST /bookings/{id}/cancel`, `POST /bookings/{id}/reschedule` |
-| Followups | `GET /followups`, `POST /followups/{id}/send`, `PATCH /followups/{id}` |
-| Knowledge | `POST /knowledge-sources`, `GET /knowledge-sources`, `POST /knowledge-sources/{id}/reindex` |
-| Integrations | `POST /integrations/google-calendar/connect`, `POST /webhooks/{provider}` |
-| Voice | `POST /api/v1/vapi/webhook` — single handler dispatches on Vapi message type. Branches today: `assistant-request`, `tool-calls`, `end-of-call-report`, `status-update`. `hang` is subscribed in `serverMessages` but currently falls through to a no-op 200; `speech-update` is `clientMessages`-only and never reaches the server. Auth via shared secret (`Authorization: Bearer` or `X-Vapi-Secret`) or HMAC (`X-Vapi-Signature: sha256=…`); see `docs/vapi-setup.md` → Webhook authentication. |
-| Agent | `POST /agents/{id}/chat` (web chat widget endpoint) |
+| Bookings | `GET /bookings`, `POST /bookings`, `POST /bookings/{id}/cancel` · `/reschedule` · `/resync` (retry a failed Google sync) |
+| Availability | `GET /availability` — open slots for a service + date range |
+| Followups | `GET /followups`, `POST /followups/{id}/approve` · `/dismiss` · `/mark-sent` |
+| Chat (web widget) | `GET /chat/config` — public widget config (the greeting/opening message shown before the visitor types); `POST /chat/message` — one chat turn |
+| Agents (authoring) | `GET /agents`, `PATCH /agents/{id}`, `POST /agents/deploy`, `/provision-phone`; `GET /agents/preview/system-prompt` and `/preview/vapi-assistant` (the `*` = those two — they render the exact chat prompt / voice-assistant config without any external call) |
+| Services / Providers | `GET`/`POST`/`PATCH /services`, `/providers` |
+| Knowledge | `GET`/`POST /knowledge` (list / add one source), `DELETE /knowledge/{id}`; `POST /knowledge/discover` — crawl a site to *preview* the sub-pages it would ingest (no data saved), then `POST /knowledge/crawl-batch` ingests the selected pages |
+| Integrations | `GET /integrations/google/auth-url` — returns the Google sign-in (OAuth consent) URL that starts the Calendar connect flow; `GET /integrations/google/callback` (OAuth return); `POST /integrations/google/calendar-webhook` (Google change notifications); `DELETE /integrations/google` (disconnect) |
+| Voice (Vapi) | `POST /vapi/webhook` — one handler routes on Vapi's message type (assistant-request, tool-calls, end-of-call-report, status-update). Auth via shared secret or HMAC signature; see [vapi-setup.md](vapi-setup.md) |
+| SMS (Twilio) | `POST /sms/inbound` — STOP/HELP/START compliance keywords only (no agent conversation) |
+| Me | `GET /me` — the currently logged-in user + their business ("who am I / my session") |
+| Team | `GET /team/users` (list staff), `POST /team/users` (invite), `DELETE /team/users/{id}` (remove) |
+| Admin (Avansa platform staff) | `GET /admin/businesses` (list all), `POST /admin/businesses` (create), `POST /admin/businesses/{id}/invite-owner` — cross-tenant tools for us, not for business owners |
 
-## 10. Engineering milestones (May 10 → May 17)
+## 11. Security, privacy, observability & evaluation
 
-| Day | Milestone | Exit criteria |
-|---|---|---|
-| Sun May 10 | Repo + landing on production | `avansa.ai` live on Vercel from GitHub repo; Tally form integrated |
-| Mon May 11 | Vapi voice demo on landing page | Click-to-call demos for 3 verticals (HVAC, med spa, law office) working from `avansa.ai` |
-| Tue May 12 | Backend skeleton + DB | FastAPI bootstrapped, Postgres schema migrated, seed data; auth working |
-| Wed May 13 | Chat widget + agent runtime | Embeddable chat widget, agent answers from RAG, creates leads |
-| Thu May 14 | Booking flow + Google Calendar | Lead → availability check → booking → Google Calendar sync |
-| Fri May 15 | Missed-call recovery + Vapi inbound | Real phone number, missed call → SMS, SMS conversation books appointment |
-| Sat May 16 | Owner dashboard + polish | All 7 IA tabs functional, owner can review/edit/cancel |
-| Sun May 17 | a16z application + demo recording | Updated app submitted, 5-minute Loom of full flow, customer conversation notes |
+### Security & privacy
+- **Tenant isolation** by `business_id` on every table and every query.
+- **Encrypted secrets** for integrations (Vapi, Twilio, Google OAuth tokens) via
+  Railway/Vercel environment variables and Supabase.
+- **Transcript retention:** the policy is to keep only text transcripts (never raw
+  call audio) and delete them after 7 days. Audio is already never stored; the
+  **7-day auto-delete job is not yet built** (V1.5), so transcripts are currently
+  kept indefinitely — see [OPERATIONS.md](OPERATIONS.md).
+- **No HIPAA scope in V1** — healthcare verticals are out until a compliance mode
+  exists. Legal verticals (V2) add conflict-check fields and disclaimers.
 
-## 11. Security and privacy
+### Observability (what we can see today)
+- **Audit trail:** every tool the agent uses is recorded in `tool_logs`
+  (name, inputs, outputs, error). This is the durable record of what the AI did.
+  There is **no viewer UI yet** — logs are read via SQL. Building one is small
+  (one read endpoint + one dashboard page, since the data already exists — roughly
+  1–2 days) and high-value for debugging and demos, so it's near the top of
+  [BACKLOG.md](BACKLOG.md).
+- **Application logs:** structured logs to the terminal in dev and to Railway in
+  production. Full details, plus a "how to debug a bad conversation" runbook, are
+  in [OPERATIONS.md](OPERATIONS.md).
 
-- Tenant isolation by `business_id` on every table and every query (enforce via row-level policies in Supabase or middleware in FastAPI)
-- Encrypted secrets for integrations (Vapi key, Twilio key, Google OAuth tokens) — use Vercel env vars + Supabase secrets
-- Log every tool call and every external mutation
-- Don't store raw call audio long-term; transcripts only after 7 days
-- No HIPAA scope in V1 — refuse to onboard healthcare verticals until compliance mode is built
-- For legal verticals (V2): add conflict-check fields and disclaimers
-- Observability. Agent runs are traced to LangSmith (LANGCHAIN_PROJECT=avansa-{env}). Every tool call also writes to tool_logs as a durable audit trail. Platform admins (Avansa staff) can view any business's data through the admin business-switcher; all admin views are logged with actor_type=platform_admin for accountability.
+### Tracing — recommendation: start with LangSmith
+Right now there's no step-by-step trace of the agent's reasoning beyond the audit
+log. The plan (to enable immediately after this docs pass):
+
+- **Choice: LangSmith**, because we're already on LangChain/LangGraph, so it's
+  near-zero effort — set three environment variables
+  (`LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT`) and chat-agent
+  runs show up with the full "reason → tool → result" loop visible. A small
+  follow-up (~10–20 lines) tags each trace with `business_id`/`conversation_id`
+  so we can filter by customer.
+- **Caveat:** voice runs the model *inside Vapi*, so LangSmith would trace the
+  **web-chat** runs and the tool-call webhooks — not the spoken reasoning (that
+  stays in Vapi's own dashboards).
+- **If data-ownership or cost ever matter more than convenience → Langfuse**
+  (open-source, self-hostable) is the fallback; our tools are plain functions, so
+  switching later is cheap.
+
+### Testing & evaluation — the stance
+We test the deterministic layers well (tool logic, prompt rendering, API — 328
+tests), but there is **no golden-conversation set and no automated quality
+eval yet** — that's the known gap. The direction: **golden multi-turn
+conversations** (assert the right tools fire and the right outcome is reached) as
+the first step, then **LLM-as-judge** scoring for tone/accuracy/rule-following,
+then **outcome metrics** from `tool_logs`. The full layered plan (what exists vs.
+planned, fixtures, tooling) lives in
+[OPERATIONS.md §4](OPERATIONS.md) — testing/eval is a quality-process concern, so
+its detail belongs there.
 
 ## 12. Cost estimates (per active business, monthly)
 
 | Item | Cost |
 |---|---|
-| Vapi calls (50 calls/mo avg, 3 min each) | $15–30 |
-| Twilio SMS (200 messages/mo) | $2 |
-| Claude API (orchestration + intake) | $5–10 |
-| Embedding + pgvector | $0.50 |
-| Hosting share (Vercel + Fly.io + Postgres) | $5 |
+| Vapi calls (~50/mo, 3 min each) | $15–30 |
+| Twilio SMS (~200/mo) | $2 |
+| LLM API (chat + intake) | $5–10 |
+| Embeddings + pgvector | ~$0.50 |
+| Hosting share (Railway + Vercel + Supabase) | ~$5 |
 | **Total cost per business** | **~$30–50** |
 | **Price at Starter tier** | **$199** |
 | **Margin** | **~75%** |
 
 ## 13. What we are explicitly NOT building in V1 (architectural restraint)
 
-- Generic agent builder UI
-- Workflow designer with drag-drop
-- Multi-tenant admin console
+- Generic agent-builder UI or drag-drop workflow designer
+- Multi-tenant admin console beyond the current platform-admin tools
 - Real-time collaboration features
-- Custom field engine (CRM-style)
+- CRM-style custom field engine
 - Marketing automation (campaigns, drip sequences beyond simple follow-ups)
 - Website builder
 - Payment processing
-- Per-user permissions on knowledge base
+- Per-user permissions on the knowledge base
+
+We are a focused front office — not a generic agent platform (yet), not a CRM
+replacement, and not a website builder. When in doubt, PRD §18 (non-goals) and
+§11 (trust/fallback) keep scope honest.

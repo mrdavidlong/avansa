@@ -87,13 +87,27 @@ pnpm install
 
 ### Daily dev loop
 
-Open three terminal tabs:
+**Postgres first.** It's installed as a `brew services` daemon, so it starts
+automatically on login — after a reboot it should already be running, nothing
+to do. To confirm (or start it if it isn't):
+
+```bash
+brew services list                    # postgresql@18 should show "started"
+brew services start postgresql@18     # start it if it's not
+```
+
+Then open the terminal tabs:
 
 | Tab | Command | URL |
 |-----|---------|-----|
 | 1 — API | `cd api && make dev` | <http://localhost:8000/docs> |
 | 2 — Dashboard | `cd web/app && pnpm dev` | <http://localhost:3000> |
-| 3 — Landing *(optional)* | `cd web/landing && python -m http.server 8080` | <http://localhost:8080> |
+| 3 — Webhook tunnel *(optional)* | `ngrok http 8000` | forwards a public URL → the API |
+| 4 — Landing *(optional)* | `cd web/landing && python -m http.server 8080` | <http://localhost:8080> |
+
+The **webhook tunnel** is only needed when an external service has to reach
+your local API — e.g. Vapi voice calls or Twilio inbound SMS. Copy the public
+`https://…ngrok…` URL it prints into the provider's webhook config.
 
 **To stop:** `Ctrl-C` in each tab. Postgres keeps running in the background;
 stop it with `brew services stop postgresql@18` if you need to free resources.

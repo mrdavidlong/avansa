@@ -1,3 +1,102 @@
+# Backlog (prioritized)
+
+This is the single prioritized to-do list. Coarse "shipped vs planned" status
+lives in `docs/ARCHITECTURE.md` → "Version status at a glance"; feature
+definitions live in `docs/PRD.md`.
+
+## Next up — Group A: agent capability, quality & observability
+
+The highest-leverage AI-agent work — these deepen the core product *and* are the
+strongest demonstrations of agent engineering (evaluation, observability, memory,
+config-driven authoring, RAG, orchestration).
+
+1. **Enable LangSmith tracing (observability).** Near-zero effort. Set
+   `LANGCHAIN_TRACING_V2` / `LANGCHAIN_API_KEY` / `LANGCHAIN_PROJECT` (already in
+   `.env.example`) in dev and prod so chat-agent runs are traceable, then pass
+   `config={"metadata": {"business_id","conversation_id"}, "run_name": ...}` into
+   `agent.ainvoke(...)` in `api/app/agents/graph.py` so traces filter by tenant.
+   Voice runs inside Vapi and won't be traced. Rationale + Langfuse fallback in
+   `docs/ARCHITECTURE.md` §11.
+2. **Agent golden-conversation set + eval harness (quality).** No conversation-
+   level tests or quality evals exist today (only deterministic tool/prompt tests).
+   Build in order: (a) `api/tests/golden/` fixtures of representative multi-turn
+   scripts (happy-path booking, reschedule, cancel, out-of-scope→handoff,
+   `booking_link` mode, `none` mode, knowledge question), each asserting the
+   expected tool sequence + outcome via `run_chat_turn` — deterministic `FakeAgent`
+   in CI plus a key-gated real-model nightly run; (b) LLM-as-judge scoring
+   (tone/accuracy/rule-following) tracked in Braintrust or Phoenix; (c) outcome
+   metrics (booking-completion, handoff rate) from `tool_logs`. Detail in
+   `docs/OPERATIONS.md` §4.
+3. **Dynamic intake from `intake_schema_json` (config-driven authoring).** Make the
+   agent ask *per-service* intake questions driven by each service's
+   `service_catalog_items.intake_schema_json` (seeded today but read by nothing).
+   Full design — the label/key/type model, question-first-with-auto-key UX, how it
+   merges with the agent-level `intake_instructions`, and a GoHighLevel comparison —
+   is in `docs/design-dynamic-intake.md`. **Not a small change (~3–6 days,
+   high-blast-radius on the core prompt); do NOT attempt right before a demo.** The
+   design doc has the effort/risk breakdown and a safe additive rollout.
+4. **Tool-use viewer (UI + API) (observability).** Small build (~1–2 days), high
+   value for debugging and demos since `tool_logs` already holds everything. API: a
+   business-scoped `GET /tool-logs` (paginate; filter by conversation + tool_name).
+   UI: a dashboard page listing recent tool calls (name, time, inputs, output,
+   error), linkable from a conversation. No data-model change.
+5. **Long-thread memory management (context management).** Today every turn replays
+   the *entire* message history (`chat.py:118` → `graph.py:241`) — fine for short
+   chats, but unbounded for long ones. Add a sliding window + recursive
+   summarization: keep the last N turns verbatim and fold older turns into a running
+   summary injected into the prompt. Demonstrates context-window management, a core
+   agent concern. See `docs/ARCHITECTURE_DETAILS.md` §3.
+6. **Returning-customer cross-session memory (identity + memory).** Phone number as
+   the durable identity key across web and phone; link a returning customer's open
+   lead + active booking onto the new conversation so reschedule/cancel work across
+   sessions (gated by a name-on-file check). Hybrid memory: full replay within a
+   session, summary + lead/booking state across sessions. Full plan in the
+   "Returning-customer continuity" entry below and `docs/ARCHITECTURE_DETAILS.md` §3.
+7. **RAG quality upgrades (retrieval depth).** Today retrieval is top-5 cosine with
+   no reranking or confidence gate. Add (a) a reranking step and/or hybrid
+   (keyword + vector) search, and (b) a confidence threshold so low-similarity hits
+   trigger a clarifying question instead of a guess (the trust/fallback stance in
+   PRD §11). Touch points: `search_knowledge.py`, `knowledge_ingestion.py`.
+8. **Multi-agent background follow-up agent (orchestration).** Build the parked
+   follow-up pipeline as a *background* agent (off the live conversation path, so no
+   latency cost) that reads `leads`/`followups` and drafts/sends nudges. The clean
+   showcase of multi-agent done right — see `docs/ARCHITECTURE_DETAILS.md` §9 and
+   the parked patch `docs/parked/sms_followups_pipeline.patch`.
+
+## Next up — Group B: reliability & correctness
+
+9. **Booking minimum lead time (padding from "now")** — a slot shouldn't be
+   bookable if it starts within the business's gap/travel-time window from the
+   current moment. Today the gap only pads *between existing bookings*, not between
+   *now* and the next slot. Touch points: the availability walk in
+   `api/app/adapters/booking/native.py` (skip candidates where
+   `start_time < now + appointment_gap`) and the re-verify in `create_booking`. Add
+   a regression test in `api/tests/agents/test_booking_tools.py`.
+10. **Rename `update_lead_change_request`** → e.g. `record_reschedule_or_cancel_request`.
+    Opaque name. Code change across the tool registry (`api/app/agents/tools/`), the
+    Vapi tool schema in `agent_config_service.py`, `concierge.j2`, and tests.
+11. **Proactively renew the Google Calendar watch subscription** — renewal only
+    happens inside the webhook handler (`integrations.py:409`), so if the channel
+    expires while the service is down (or the calendar is quiet >7 days), inbound
+    sync silently stops until reconnect. Add a scheduled job that re-subscribes any
+    integration whose `push_config_json.expiry_ms` is within the renewal window.
+    See `docs/ARCHITECTURE.md` §6 "Known limitation."
+12. **Respect Google-calendar blocks in availability (free/busy cross-check)** —
+    availability is computed only from our `bookings` table
+    (`google_calendar.py:196` delegates to native, never reads Google free/busy),
+    so a block/PTO placed directly on the connected calendar doesn't stop the AI
+    from booking over it. Fix: query `freebusy` for the window and subtract busy
+    ranges before offering slots (and re-check in `create_booking`).
+    See `docs/ARCHITECTURE.md` §7.
+13. **Per-provider calendars (opt-in) + hybrid free/busy** — move `Integration` from
+    business-scoped to optionally provider-scoped so each tech connects their own
+    Google calendar. Lighter interim: keep writing to one business calendar but read
+    each provider's free/busy read-only for conflict-checking. Only when a customer
+    has multiple techs on separate calendars. See `docs/ARCHITECTURE.md` §6
+    "Design decision — calendar scope."
+
+## Original build list (mostly done)
+
 Chat Widget (DONE)
 Agent Runtime (DONE)
 Lead Page (DONE)

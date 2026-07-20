@@ -1,31 +1,157 @@
 # Avansa Architecture — Deep Dive
 
-**Interview prep companion to [ARCHITECTURE.md](ARCHITECTURE.md).** Covers agentic AI internals, state management, data flows, and exact code locations.
+**Companion to [ARCHITECTURE.md](ARCHITECTURE.md).** Internals of the agent
+system: how an agent is authored, how a conversation runs, how memory works, the
+data flows, and the exact code locations. For running/debugging the system see
+[OPERATIONS.md](OPERATIONS.md).
 
 ---
 
 ## Table of Contents
 
-1. [Agent Runtime — LangGraph ReAct](#agent-runtime)
-2. [Conversation State & Agent Memory](#conversation-state)
-3. [DB → System Prompt: How Config Becomes Context](#db-to-system-prompt)
-4. [Tool Injection — ContextVar Pattern](#tool-injection)
-5. [The Five Tools](#five-tools)
-6. [Availability Algorithm](#availability-algorithm)
-7. [Data Flows](#data-flows)
-8. [Agent-to-Agent Communication](#agent-to-agent)
-9. [Vapi vs. Chat: Same Tools, Different Runtime](#vapi-vs-chat)
-10. [Vapi Webhook Flow](#vapi-webhook-flow)
-11. [Data Model — Full ER Notes](#data-model)
-12. [Key File Index](#file-index)
+1. [Agent Authoring Lifecycle](#agent-authoring)
+2. [Agent Runtime — LangGraph ReAct](#agent-runtime)
+3. [Conversation State & Agent Memory](#conversation-state)
+4. [DB → System Prompt: how config becomes context](#db-to-system-prompt)
+5. [Tool Injection — the ContextVar pattern](#tool-injection)
+6. [The Tools](#tools)
+7. [Availability Algorithm](#availability-algorithm)
+8. [Data Flows](#data-flows)
+9. [Multi-agent: today and the latency tradeoff](#agent-to-agent)
+10. [Vapi vs. Chat: same tools, different runtime](#vapi-vs-chat)
+11. [Vapi Webhook Flow](#vapi-webhook-flow)
+12. [Data Model — full field notes](#data-model)
+13. [Key File Index](#file-index)
+
+Line references point at the code as of this writing; if one is off by a few
+lines, search for the named function.
 
 ---
 
-## 1. Agent Runtime — LangGraph ReAct {#agent-runtime}
+## 1. Agent Authoring Lifecycle {#agent-authoring}
 
-**Q: What kind of LangGraph graph do we use?**
+An **agent is a configuration row, not a program.** Everything an owner changes
+about their receptionist is a handful of columns on the `agents` table, and those
+columns become the AI's instructions on the very next conversation — no deploy,
+no code.
 
-We use the prebuilt `create_react_agent` from `langgraph.prebuilt` — **not** a custom `StateGraph`. Internally it wires a 3-node graph automatically:
+### What's stored
+
+One row per `(business_id, type)` — [`Agent` model, `models/__init__.py:455`](../api/app/models/__init__.py#L455).
+The editable fields (exposed via `AgentUpdate` in `schemas/__init__.py`):
+
+| Column | Meaning |
+|---|---|
+| `tone` | A preset personality key: `friendly_concise` (default), `professional`, `warm`. The actual prose lives server-side in `_TONE_BLOCKS`, not in the DB |
+| `instructions` | Free-form owner guidance, appended verbatim at the end of the prompt |
+| `intake_instructions` | Optional custom intake questions that *replace* the default intake block |
+| `opening_message` | The first thing the agent says (Vapi `firstMessage` / chat greeting) |
+| `use_knowledge` | Whether the `search_knowledge` tool is included |
+| `voice_agent_enabled` | Whether the phone line is answered by the AI |
+
+There is **no** `voice` or `temperature` column — voice defaults live in
+`_VAPI_VOICE_DEFAULTS` (overridable via `business.settings_json.vapi_voice`), and
+temperature is set in code. Booking behavior is *not* on this row — it's the
+business-level `settings_json.booking_mode` (`none` / `preferred_time` /
+`booking_link` / `calendar`), edited on a separate Settings tab.
+
+### Where the defaults come from
+
+New businesses get their agent rows from
+[`ensure_default_agents()`, `scripts/seed.py:205`](../api/scripts/seed.py#L205),
+which creates **all four** types (`concierge`, `qualification`, `booking`,
+`followup`) but only `concierge` is ever rendered or deployed. It's idempotent
+(the `uq_agents_business_type` unique constraint + a skip-if-exists check), so
+re-seeding never duplicates.
+
+> **Nuance worth knowing:** the model column default is `voice_agent_enabled=False`
+> ([`models/__init__.py`](../api/app/models/__init__.py#L455)), but the seed sets
+> it `True`. So a seeded demo business answers the phone by default, while a row
+> created straight from the model default would not — a small inconsistency.
+
+### The authoring loop
+
+```
+  Owner edits Settings ▸ Concierge Agent   web/app/app/settings/settings-tabs.tsx
+          │  PATCH /api/v1/agents/{id}      agents.py:62  (tenant-checked)
+          ▼
+  agents table row  ── single source of truth ──┐
+          │                                       │ (+ businesses + service_catalog_items)
+          ▼  _load_config()                       agent_config_service.py:76
+  ONE prompt template: concierge.j2
+          │
+    ┌─────┴─────────────────────────────┐
+    ▼                                    ▼
+  render_system_prompt()            render_vapi_assistant()
+  agent_config_service.py:114       agent_config_service.py:169
+    │  (for_vapi=False)                  │  (calls render_system_prompt(for_vapi=True),
+    ▼                                    ▼   then wraps it in the assistant JSON)
+  Web chat: LangGraph builds a       Phone: assistant JSON is either returned live
+  fresh prompt EVERY turn            on Vapi's assistant-request, or pushed to Vapi
+  (graph.py:357)                     via deploy_to_vapi (agent_config_service.py:672)
+```
+
+The dashboard also runs a **debounced sync**: after any settings save (services,
+hours, profile, or the agent tab), the UI waits ~2 seconds for edits to settle,
+then makes a single `POST /api/v1/agents/deploy` call — so a burst of edits
+becomes one Vapi update instead of one per keystroke.
+
+Two **preview endpoints** render exactly what will run, with no external calls —
+handy for seeing the effect of a change:
+[`GET /agents/preview/system-prompt`](../api/app/api/v1/agents.py#L202) and
+`/preview/vapi-assistant`.
+
+### One template, two render paths (not two prompts)
+
+`_load_config` ([`:76`](../api/app/agents/config/agent_config_service.py#L76))
+loads the business, the freshest `concierge` agent row, and the service catalog
+in one shot; `render_system_prompt` ([`:114`](../api/app/agents/config/agent_config_service.py#L114))
+resolves the tone block, hours text, and today's date, then renders
+`concierge.j2`. Voice calls the *same* method with `for_vapi=True` and wraps the
+result. The only differences flow from one flag (`is_voice`/`for_vapi`):
+
+| | Web chat (`for_vapi=False`) | Voice (`for_vapi=True`) |
+|---|---|---|
+| Date | live `today` string injected per turn ([`:141`](../api/app/agents/config/agent_config_service.py#L141)) | `today=None`; a Vapi Liquid `{{ "now" \| date }}` expression resolves per call so it never goes stale |
+| Length | `max_tokens=1024` ([`graph.py:228`](../api/app/agents/graph.py#L228)) | `maxTokens: 300` ([`:577`](../api/app/agents/config/agent_config_service.py#L577)) for latency |
+| Booking link | pasted into the chat | texted, after a verbatim SMS-consent line |
+| If voice disabled | n/a | prompt replaced with a "paused" message and **zero tools** |
+| Extra payload | none | full assistant spec: voice, Deepgram transcriber, tool JSON-schemas, metadata |
+
+**Why one template:** the owner authors once and both channels agree on services,
+prices, hours, booking mode, tone, and instructions — there's no second prompt to
+drift out of sync. The flag only handles the genuine channel differences above.
+
+### `concierge.j2` structure
+
+The template ([`config/templates/concierge.j2`](../api/app/agents/config/templates/concierge.j2))
+is one file with these sections, several of which branch on `booking_mode`:
+
+identity → about the business → persona (the tone block) → services offered →
+business hours → source priority (structured data beats the knowledge base) →
+**intake** (uses `intake_instructions` if set, else a default whose time-step
+branches on booking mode) → **tools available** (descriptions vary by booking
+mode) → **style rules** (one question at a time, 1–3 sentences, never leak
+internal terms like "lead"; large per-mode branches) → owner's additional
+guidance appended verbatim.
+
+### Deploy-to-Vapi mechanics
+
+[`deploy_to_vapi`, `agent_config_service.py:672`](../api/app/agents/config/agent_config_service.py#L672):
+1. Requires `settings.vapi_api_key`.
+2. `SELECT business … FOR UPDATE` — a row lock that serializes concurrent deploys for the same business (so two saves can't race).
+3. `render_vapi_assistant()` builds the JSON.
+4. If no `vapi_assistant_id` is stored yet, list Vapi's assistants and adopt any already stamped with this `business_id` in metadata (prevents duplicates after drift).
+5. `PATCH` the existing assistant if known, else `POST` a new one.
+6. Store the returned id + timestamp in `business.settings_json` so future deploys patch.
+
+---
+
+## 2. Agent Runtime — LangGraph ReAct {#agent-runtime}
+
+We use the prebuilt `create_react_agent` from `langgraph.prebuilt` — **not** a
+custom `StateGraph`. "ReAct" = the loop *reason → act (call a tool) → observe
+(read the result) → repeat*. Internally it wires a small graph:
 
 ```
 ┌──────────────────────────────────────────────────────┐
@@ -40,80 +166,87 @@ We use the prebuilt `create_react_agent` from `langgraph.prebuilt` — **not** a
 └──────────────────────────────────────────────────────┘
 ```
 
-- **`agent_node`**: Calls the LLM with the current message list. If the LLM returns tool_call blocks in the AIMessage, execution flows to `tools_node`. If no tool calls, the graph terminates.
-- **`tools_node`**: Executes all tool calls from the latest AIMessage in parallel. Appends a `ToolMessage` per call. Loops back to `agent_node`.
-- The loop repeats until `agent_node` produces an AIMessage with no tool calls.
+- **`agent_node`** calls the LLM with the current message list. If the reply
+  contains tool calls, control flows to `tools_node`; if not, the graph ends.
+- **`tools_node`** runs the requested tools (in parallel if several), appends a
+  `ToolMessage` per call, and loops back.
 
-**Wiring code** — `api/app/agents/graph.py:204`:
+**Wiring** — [`graph.py:399`](../api/app/agents/graph.py#L399):
 ```python
+mode = business_booking_mode(business)      # which tools this business gets
 agent = create_react_agent(
-    model=_build_llm(),
-    tools=get_tools(booking_enabled=booking_on),   # graph.py:206 — per-business toolset
+    model=_build_llm(),                     # OpenAI gpt-4o by default; Claude if configured
+    tools=get_tools(mode=mode),
     prompt=system_prompt,
 )
-lc_messages = _db_messages_to_langchain(prior_messages)   # graph.py:211
+lc_messages = _db_messages_to_langchain(prior_messages)   # replay full history
 lc_messages.append(HumanMessage(content=user_message))
-result = await agent.ainvoke({"messages": lc_messages})   # graph.py:214
+result = await agent.ainvoke({"messages": lc_messages})
 ```
 
-**No LangGraph checkpointer.** State is reconstructed from PostgreSQL on every turn (`graph.py:156-159` docstring; reconstruction at `graph.py:211`). This keeps V1 simple: no Redis or external checkpoint store required.
+**No LangGraph checkpointer.** State is reconstructed from Postgres every turn
+(see §3), so there's no Redis or external checkpoint store to run in V1.
 
----
+### How the agent decides *which* tool to call
 
-**Q: How does the tool-use loop work — how does the agent decide *which* tool to call?**
+We never parse text to guess intent — tool selection is native LLM function
+calling, and LangGraph routes on a structured field:
 
-We never parse text to guess intent. Tool selection is **native function calling** handled inside the LLM, and the loop is driven by LangGraph inspecting structured fields on the model's response:
+1. **Bind + advertise.** `create_react_agent` calls `model.bind_tools(tools)`.
+   Each `@tool` function's signature and docstring become a JSON-schema tool
+   definition sent to the model every request. **The docstrings are the selection
+   instructions** — e.g. `create_lead`'s docstring tells the model to call it once
+   it has name, phone, and service.
+2. **Model emits tool calls.** When it wants a tool it returns an `AIMessage` whose
+   `.tool_calls` is a populated list of `{name, args, id}`; when done, an
+   `AIMessage` with empty `.tool_calls` and plain text.
+3. **LangGraph routes on that field** — non-empty `.tool_calls` → `tools_node`;
+   empty → `__end__`. That boolean is the entire "which path" decision; no regex
+   in our code.
+4. **`tools_node` executes + appends** a `ToolMessage` (tagged with the matching
+   `tool_call_id`) and loops back so the model sees the results.
+5. **Repeat** until a tool-call-free reply; we read `result["messages"][-1]` and
+   unwrap any Anthropic content-block list with
+   [`_extract_text`, `graph.py:253`](../api/app/agents/graph.py#L253).
 
-1. **Bind + advertise.** `create_react_agent` calls `model.bind_tools(tools)` under the hood. Each `@tool`-decorated function's signature and docstring become a JSON-schema tool definition sent to the LLM on every request. The docstrings *are* the selection instructions — e.g. `create_lead`'s docstring says "Call this after collecting the customer's name, phone number, and the service they need" (`tools/lead_tools.py:27`).
-2. **Model emits tool calls.** When the LLM decides a tool is needed, it returns an `AIMessage` whose `.tool_calls` is a populated list of `{name, args, id}` objects (OpenAI `tool_calls` / Anthropic `tool_use` blocks, normalized by LangChain). When it's done, it returns an `AIMessage` with an empty `.tool_calls` and plain text content.
-3. **LangGraph routes on that field.** The prebuilt graph's conditional edge (`tools_condition`) checks `last_message.tool_calls`: non-empty → go to `tools_node`; empty → go to `__end__`. *That boolean is the entire "which path" decision* — no regex, no manual JSON parsing in our code.
-4. **`tools_node` executes + appends.** It runs each requested tool (in parallel if the model emitted several), wraps each return value in a `ToolMessage` tagged with the matching `tool_call_id`, and appends them to the message list. Control loops back to `agent_node`, which calls the LLM again — now with the tool results in context.
-5. **Repeat until settled.** The cycle runs until the model emits a tool-call-free `AIMessage`. We pull the final reply out of `result["messages"][-1]` and unwrap any Anthropic content-block list with `_extract_text` (`graph.py:66`).
-
-So our code's only jobs are: define the tools, bind them, kick off `agent.ainvoke`, and read the last message. The ReAct "reason → act → observe → repeat" loop is owned by LangGraph; tool *choice* is owned by the model.
-
-**LLM selection** — `api/app/agents/graph.py:29`:
+**LLM selection** — [`_build_llm`, `graph.py:216`](../api/app/agents/graph.py#L216):
 ```python
 def _build_llm() -> BaseChatModel:
     if settings.llm_provider == "anthropic":
         return ChatAnthropic(model=settings.chat_model, temperature=0.5, max_tokens=1024)
-    return ChatOpenAI(model=settings.chat_model, temperature=0.5, max_tokens=1024)
+    return ChatOpenAI(model=settings.chat_model, temperature=0.5, max_tokens=1024)   # default
 ```
-Controlled by `LLM_PROVIDER` env var (`openai` default, `anthropic` optional). `settings.chat_model` resolves to `openai_chat_model` or `anthropic_chat_model` per provider — distinct from `voice_model` (used by Vapi-rendered assistants in `agent_config_service.py`) so chat and voice can be tuned independently.
+Controlled by `LLM_PROVIDER` (`openai` default). `settings.chat_model` resolves to
+`openai_chat_model` (`gpt-4o`) or `anthropic_chat_model` (`claude-sonnet-4-6`),
+distinct from `voice_model` so chat and voice tune independently.
 
-**How many agents?**
+### How many agents run
 
-| Agent type | Active | Where |
-|-----------|--------|-------|
-| `concierge` | **Yes** — runs LangGraph ReAct per chat turn | `graph.py:141` |
-| `qualification` | No (V1.5) | `agents` table only |
-| `booking` | No (V1.5) | `agents` table only |
-| `followup` | No (V1.5, Inngest job) | `agents` table only |
+| Agent type | Runs today? | Where |
+|---|---|---|
+| `concierge` | **Yes** — LangGraph ReAct per chat turn / Vapi per call | [`graph.py:339`](../api/app/agents/graph.py#L339) |
+| `qualification`, `booking`, `followup` | No (V1.5) | `agents` table rows only |
 
-The `agents` table supports multiple types per business, but in V1 only the concierge row drives a live graph.
+See §9 for the multi-agent plan and its latency tradeoff.
 
 ---
 
-## 2. Conversation State & Agent Memory {#conversation-state}
+## 3. Conversation State & Agent Memory {#conversation-state}
 
-**Q: Where is the agent's memory stored?**
+There is **no separate "memory store."** Memory *is* the Postgres conversation —
+no Redis, no in-memory cache, no vector "memory" index, no checkpointer. Chat and
+phone read/write the same tables. Memory lives in tiers:
 
-There is **no separate "memory store."** Memory *is* the PostgreSQL conversation
-record. No Redis, no in-memory cache, no vector "memory" index, no LangGraph
-checkpointer. Both the chat agent and the phone agent read and write the same
-tables. Memory lives in five tiers:
+| Tier | Column / Table | What's stored | When updated | Lifetime |
+|---|---|---|---|---|
+| **Working memory** (dialogue) | `messages` rows (FK → `conversations`) | Every customer ↔ AI turn as ordered, append-only rows | After each turn (chat); all at once at end-of-call (voice) | Lives with the conversation |
+| **Scratch / slot memory** | `conversations.state_json → last_offered_slots` | Up to 6 slots: `{label, service_name, provider_id, start_time}` | When `get_availability` runs | Overwritten each availability lookup |
+| **Prompt snapshot** | `conversations.system_prompt` | The exact prompt the model saw (audit/debug) | Start of each chat turn; from transcript at end-of-call | Last write wins |
+| **Long-term / cross-conversation** | `leads.intake_json`, `leads.conversation_summary`, `customers` | Structured intake facts, a 2–4 sentence recap, and customer identity | When `create_lead` / `update_lead_intake` run, and at end-of-call | Persists across separate conversations |
+| **Audit memory** | `tool_logs` rows | Every tool call: name, inputs, output, error | Every tool invocation | Append-only |
 
-| Memory tier | Column / Table | What's stored | When updated | Lifetime |
-|-----------|---------------|---------------|--------------|----------|
-| **Working memory** (turn-by-turn dialogue) | `messages` rows (FK → `conversations`) | Every customer ↔ AI utterance as ordered, append-only rows (`sender_type`, `body`, `created_at`) | After each turn (chat) or all at once at end-of-call (voice) | Lives with the conversation |
-| **Scratch / slot memory** | `conversations.state_json → last_offered_slots` | Up to 6 slot objects: `{label, service_name, provider_id, start_time}` | When `get_availability` tool runs | Overwritten each availability lookup |
-| **Prompt snapshot** | `conversations.system_prompt` | The exact prompt string the model saw this turn (audit/debug) | Start of each chat turn; from transcript at end-of-call | Last write wins |
-| **Long-term / cross-conversation memory** | `leads.intake_json`, `leads.conversation_summary`, `customers` | Structured intake facts, a 2–4 sentence call summary, and the customer identity (name/phone/address) | When `create_lead` / `update_lead_intake` tools run, and at end-of-call | Persists across separate conversations |
-| **Audit memory** | `tool_logs` rows | Every tool call: name, inputs, output, error | On every tool invocation (`write_tool_log`) | Append-only |
-| Lead / customer links | `conversations.lead_id`, `.customer_id` | UUID FKs joining a conversation to its lead + customer | When `create_lead` tool runs | — |
-| Channel + status | `conversations.channel`, `.status` | `"chat"` / `"phone"`, `"open"` / `"closed"` | On create and on end-of-call | — |
-
-**State reconstruction per turn** — `api/app/agents/graph.py:54`:
+**State reconstruction per turn** —
+[`_db_messages_to_langchain`, `graph.py:241`](../api/app/agents/graph.py#L241):
 ```python
 def _db_messages_to_langchain(db_messages: list[Message]) -> list[BaseMessage]:
     for msg in db_messages:
@@ -124,230 +257,140 @@ def _db_messages_to_langchain(db_messages: list[Message]) -> list[BaseMessage]:
     # tool/system messages live in tool_logs, not injected here
 ```
 
-Called from `run_chat_turn` at `graph.py:211`:
+**Why `state_json` for slots?** Vapi dispatches each tool call as a separate HTTP
+request — it doesn't replay prior tool results. When the caller says "I'll take
+option 2", Vapi calls `create_booking` with no memory of what was offered. So
+`get_availability` parks the offered slots in `state_json`, and
+[`_build_conversation_state_prompt`, `graph.py:267`](../api/app/agents/graph.py#L267)
+reads them back (slots at [`:317`](../api/app/agents/graph.py#L317)) and injects
+them into the next turn's prompt, so "option 2" resolves to a concrete
+`provider_id` + `start_time`.
+
+### How far back the agent remembers
+
+**Within one conversation: the entire history — no window, no truncation, no
+rolling summary in V1.** Every chat turn rebuilds the full message list from the
+first message and hands all of it to the model —
+[`chat.py:118`](../api/app/api/v1/chat.py#L118):
 ```python
-lc_messages = _db_messages_to_langchain(prior_messages)
-lc_messages.append(HumanMessage(content=user_message))
-result = await agent.ainvoke({"messages": lc_messages})
-```
-
-**`state_json` structure** (written by `get_availability`, read by `_build_conversation_state_prompt`):
-```json
-{
-  "last_offered_slots": [
-    {
-      "label": "Thursday May 15 at 10:00 AM",
-      "service_name": "AC Tune-Up",
-      "provider_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-      "start_time": "2026-05-15T17:00:00+00:00"
-    },
-    { "label": "Friday May 16 at 2:00 PM", "..." : "..." }
-  ]
-}
-```
-
-**Why `state_json` for slots?** Vapi dispatches each tool call as a separate HTTP request — it doesn't replay prior tool results in the next tool call. When the customer says "I'll take option 2", Vapi calls `create_booking` with no context of what options were offered. The slots are read from `state_json` at the start of the next turn and injected into the system prompt so the agent knows `"option 2" → provider_id=X, start_time=Y`. See `_build_conversation_state_prompt` at `graph.py:80` (slot read at `graph.py:130`).
-
----
-
-**Q: How far back does the agent remember? Is there a context window or truncation?**
-
-**Within one conversation: the agent remembers the entire history — there is no
-window, no truncation, and no rolling summary in V1.** Every chat turn rebuilds
-the *full* message list from the first message onward and hands all of it to the
-model:
-
-```python
-# api/app/api/v1/chat.py:97 — load EVERY prior message, oldest-first
 prior_result = await db.execute(
     select(Message)
     .where(Message.conversation_id == conversation.id)
     .order_by(Message.created_at)          # no LIMIT, no offset
 )
-prior_messages = prior_result.scalars().all()
 ```
+So "how far back" = back to the first turn, every time. The ceiling is the model's
+context window, not any app-level cutoff. A sliding window / recursive summary is
+a V1.5 task for very long threads.
 
-Those rows are converted to LangChain messages and replayed in full on each turn
-(`graph.py:211`). So "how far back" = **back to the very first turn of the
-conversation, every time.** The practical ceiling is the model's context window
-(and our `max_tokens=1024` *output* cap), not any application-level cutoff. A
-sliding window or recursive summarization is a known V1.5 task for very long
-threads — deliberately deferred to keep behavior predictable for the pilot.
+**Across conversations: selective, through the lead/customer records — not the raw
+transcript.** A returning *phone* caller is matched by phone number in `create_lead`,
+reusing the existing `Customer`; durable facts live in `leads.intake_json` and the
+2–4 sentence `leads.conversation_summary`. A brand-new conversation starts with an
+empty message list and does **not** replay an old transcript.
 
-**Across conversations: memory is selective and goes through the lead/customer
-records, not the raw transcript.** A returning caller is matched by phone number
-in `create_lead` (`tools/lead_tools.py:83`), which reuses the existing
-`Customer` row. Durable facts about them live in `leads.intake_json` and the
-`leads.conversation_summary` (a 2–4 sentence past-tense recap). A brand-new
-conversation does **not** automatically replay an old conversation's messages
-into the prompt — it starts with an empty message list and pulls long-term
-context only via tools and the `_build_conversation_state_prompt` injection.
+### Web chat — what survives a reload / new tab / reboot
 
----
+Server-side a conversation lives forever (just Postgres rows). Whether the *agent*
+keeps remembering depends on whether the **browser still holds the
+`conversation_id`**. In V1 the widget keeps it in **React in-memory state only** —
+no `localStorage`, `sessionStorage`, or cookie (`web/app/app/widget/page.tsx`):
 
-**Q: Web chat — how long does the agent keep "remembering" in the browser? What
-survives a new tab, a new window, or a laptop reboot?**
-
-Server-side a conversation lives forever (it's just Postgres rows). The thing
-that decides whether the *agent* keeps remembering is whether the **browser still
-holds the `conversation_id`** to send back. In V1 the widget keeps that id in
-**React in-memory state only** — there is **no `localStorage`, no
-`sessionStorage`, and no cookie** (`web/app/app/widget/page.tsx:49`):
-
-```ts
-const [conversationId, setConversationId] = useState<string | null>(null);
-```
-
-Flow: the first `POST /chat/message` is sent with `conversation_id: null`, so
-the server creates a fresh `Conversation` (`chat.py:86`) and returns its id; the
-widget stores that id and includes it on every subsequent message
-(`page.tsx:121`), which makes the server reload the **full** prior history
-(`chat.py:97`). The moment that in-memory id is lost, the next message starts a
-brand-new conversation with empty history.
-
-| Scenario | Agent remembers? | Why |
+| Scenario | Remembers? | Why |
 |---|---|---|
-| Same tab, keep chatting | ✅ Full history | `conversationId` stays in React state; server replays all prior `messages` each turn |
-| Minimize/close the widget bubble and reopen (same page) | ✅ Yes | The open/close toggle is just UI visibility (`open` state) — the conversation state is untouched |
-| Refresh / reload the page | ❌ Fresh start | React state is wiped → `conversationId` resets to `null` → next message creates a new `Conversation` |
-| Open a **new tab** | ❌ No | Separate document, separate JS context, its own `null` state — nothing is shared |
-| Open a **new window** | ❌ No | Same as a new tab |
-| Turn the laptop off and back on | ❌ No | The page is gone; a fresh load = a brand-new conversation |
+| Same tab, keep chatting | ✅ | `conversationId` stays in React state; server replays all prior messages |
+| Close/reopen the widget bubble (same page) | ✅ | Open/close is just UI visibility |
+| Refresh / reload | ❌ | React state wiped → id resets to `null` → next message creates a new conversation |
+| New tab / new window / reboot | ❌ | Separate JS context (or gone) — nothing shared |
 
-**Key consequence:** the old conversation's `messages` are never deleted on the
-server, but the widget has **no mechanism to reconnect** to a previous
-`conversation_id` once the browser drops it — so from the visitor's perspective
-that history is orphaned. (The greeting that re-appears on reload is rendered
-client-side from `GET /chat/config` and is **not** persisted as a `Message`, so
-it never becomes part of the replayed history either.)
+The old `messages` are never deleted, but the widget has no way to reconnect to a
+dropped `conversation_id`, so that history is orphaned. Web chat has no phone
+number to match on, so a returning web visitor is effectively anonymous — not
+re-linked to their prior `Customer`/`Lead`. Persisting the id in `localStorage`
+(and folding web into the identity layer) is the V1.5 fix — see BACKLOG.
 
-Unlike phone, web chat has no phone number to match on, so a refreshed/return
-web visitor is effectively anonymous — they are **not** re-linked to their prior
-`Customer`/`Lead`, and none of the cross-conversation memory above applies. If we
-later want web sessions to survive a reload or a return visit, the fix is to
-persist `conversation_id` in `localStorage` (and, for cross-device continuity,
-fold it into the lead/customer identity layer) — a deliberate V1.5 item.
+### Chat vs. phone — where "live" memory sits during a conversation
 
----
-
-**Q: Chat vs. phone — where does the "live" memory of an in-progress call live?**
-
-| | **Chat agent** | **Phone agent (Vapi)** |
+| | Chat | Phone (Vapi) |
 |---|---|---|
-| Who holds working memory *during* the conversation | Our DB. Each `POST /chat/message` persists the inbound row, runs the agent, persists the outbound row (`chat.py:104–131`). | **Vapi's runtime**, in-memory, for the duration of the call. Vapi runs the LLM loop and only calls our server when a *tool* fires (`run_vapi_tool_call`, `graph.py:237`). |
-| When the transcript hits our DB | Immediately, turn by turn. | **All at once at `end-of-call-report`** (`vapi.py:400`), which writes every utterance as `Message` rows and snapshots the system prompt. |
-| Mid-call cross-tool memory | `state_json` + DB messages between turns. | `conversations.state_json` only — Vapi gives each tool call a fresh HTTP request with no prior tool output, so anything one tool needs to tell the next (e.g. offered slots) is parked in `state_json` and re-injected via the system prompt. |
+| Who holds working memory *during* it | Our DB — each `POST /chat/message` persists in, runs, persists out | **Vapi's runtime**, in-memory, for the call. Our server is called only when a *tool* fires ([`run_vapi_tool_call`, `graph.py:479`](../api/app/agents/graph.py#L479)) |
+| When the transcript hits our DB | Immediately, turn by turn | **All at once at `end-of-call-report`** ([`vapi.py:400`](../api/app/api/v1/vapi.py#L400)) |
+| Mid-call cross-tool memory | `state_json` + DB messages | `state_json` only (each Vapi tool call is a fresh request) |
 
-The consequence worth knowing for interviews: during a voice call, if you query
-our DB you will see **zero `messages` until the call ends** — the live memory is
-inside Vapi. That's also why `ensure_lead_summary(..., force=True)` runs in the
-end-of-call handler (`vapi.py:469`): it's the first moment the full transcript is
+So during a voice call our DB shows **zero `messages` until the call ends** — the
+live memory is inside Vapi. That's why
+[`ensure_lead_summary(..., force=True)`, `vapi.py:469`](../api/app/api/v1/vapi.py#L469)
+runs in the end-of-call handler: it's the first moment the full transcript is
 canonical on our side.
 
----
+### Retention
 
-**Q: How long is memory retained?**
+- **`messages`, `tool_logs`, `leads`, `customers`:** kept for the life of the
+  business record in Postgres. **There is no purge job** — the 7-day
+  transcript-deletion policy in [ARCHITECTURE.md §11](ARCHITECTURE.md) is a stated
+  commitment **not yet enforced by code**, so transcripts are currently retained
+  indefinitely (dev and prod). See [OPERATIONS.md](OPERATIONS.md) for the full
+  retention table.
+- **Raw call audio:** never stored — text transcript only.
 
-- **`messages`, `tool_logs`, `leads`, `customers`:** retained for the life of
-  the business record in Postgres. In V1 there is **no automatic purge job** —
-  the 7-day transcript-deletion policy described in
-  [ARCHITECTURE.md §11](ARCHITECTURE.md#11-security-and-privacy) is a stated
-  privacy commitment that is **not yet enforced by code**. (A scheduled
-  Inngest/cron purge of `messages` older than 7 days is the planned
-  implementation; flagged here so the doc doesn't overstate current behavior.)
-- **Raw call audio:** never stored. We persist Vapi's text transcript only.
-- **Application logs:** rotated after `LOG_RETENTION_DAYS` (default 30,
-  `core/config.py:32`) — separate from conversation memory.
+### Returning-customer continuity (V1.5)
 
----
-
-**Q: Planned — how will a returning customer keep continuity (e.g. reschedule/cancel
-across sessions)? (V1.5 TODO)**
-
-Today a returning customer in a *new* conversation cannot reschedule or cancel, because
-reschedule/cancel and the booking-state injection all key off `conversation.lead_id`
-(`booking_tools.py` reschedule/cancel fall back to it; `_build_conversation_state_prompt`
-at `graph.py:87` only loads the booking for the current conversation's lead). On a fresh
-conversation that field is `null`.
-
-**Agreed direction:** make the **phone number** the durable, channel-symmetric identity key
-(it already matches the `Customer` row in `create_lead`, `lead_tools.py:82`). When the agent
-has the caller's phone — auto-supplied via caller ID on **phone**, asked for in-chat on
-**webchat** — look up the business-scoped customer's most recent open lead + active booking
-and link them onto the current conversation, so the existing reschedule/cancel paths work.
-This intentionally yields **many conversations → one lead/booking**. Memory load is hybrid:
-full thread replay within one live session (already happens), summary + structured
-lead/booking state for a phone-identified returning customer (not a verbatim replay).
-Browser `localStorage` conversation-resume is a separate, optional same-device nicety —
-*not* the backbone, and not required for reschedule/cancel. Because phone-only lookup is
-weak auth, a lightweight verification step (e.g. name-on-file match) gates exposing or
-modifying a booking (CLAUDE.md §3 trust/fallback P0). Full plan, file touch-points, and
-verification steps live in `docs/BACKLOG.md` → "Returning-customer continuity."
+Today a returning customer in a *new* conversation can't reschedule/cancel, because
+those paths and the booking-state injection key off `conversation.lead_id`, which
+is `null` on a fresh conversation. Agreed direction: make the **phone number** the
+durable identity key across web and phone, look up the customer's open
+lead + active booking, and link them onto the current conversation — gated by a
+lightweight name-on-file check since phone-only lookup is weak auth. Full plan in
+[BACKLOG.md](BACKLOG.md).
 
 ---
 
-## 3. DB → System Prompt: How Config Becomes Context {#db-to-system-prompt}
-
-**Q: How does data from the database get ingested into the agent's system prompt?**
+## 4. DB → System Prompt: how config becomes context {#db-to-system-prompt}
 
 Two-layer pipeline, executed fresh on every chat turn:
 
 ```
 PostgreSQL
-  ├─ businesses (name, timezone, settings_json → address, description, hours)
-  ├─ agents     (tone, instructions, opening_message, voice_agent_enabled)
+  ├─ businesses (name, timezone, settings_json → address, description, hours, booking_mode)
+  ├─ agents     (tone, instructions, intake_instructions, opening_message, use_knowledge)
   └─ service_catalog_items (name, duration_min, price_range_min/max)
           │
-          ▼ _load_config()                    agent_config_service.py:68
-          │
-          ▼ render_system_prompt()            agent_config_service.py:106
-   • business.name, timezone, vertical
-   • settings_json → location, description
+          ▼ _load_config()                    agent_config_service.py:76
+          ▼ render_system_prompt()            agent_config_service.py:114
+   • business name/timezone/vertical; settings_json → location, description
    • business hours → human-readable string (_hours_text)
-   • tone → one of 3 tone_block strings      agent_config_service.py:35
+   • tone → one of 3 _TONE_BLOCKS strings    agent_config_service.py:43
    • service catalog → name + price + duration
-   • agent.instructions → "Additional guidance from the owner"
-   • today's date (tz-aware, skipped for Vapi deploys)
+   • intake_instructions / instructions from the agent row
+   • today's date (tz-aware; None for Vapi — Liquid handles it)
           │
-          ▼ Jinja2 template render            templates/concierge.j2:1
-          │
+          ▼ Jinja2 render                     templates/concierge.j2
      base_system_prompt (string)
           │
-          ▼ _build_conversation_state_prompt()  graph.py:77
-   • existing booking (if lead already has a booking) → prevents re-booking
-   • last_offered_slots from conversations.state_json → agent can confirm slot
+          ▼ _build_conversation_state_prompt()  graph.py:267
+   • existing booking (if the lead has one) → prevents re-booking
+   • last_offered_slots from state_json → agent can confirm a picked slot
           │
-          ▼ combined if state exists            graph.py:172
-     final_system_prompt
-          │
-          ▼ stored on conversation              graph.py:182
+          ▼ combined, then stored on the conversation (graph.py:380)
      conversations.system_prompt = final_system_prompt
           │
-          ▼ injected as `prompt` arg            graph.py:195
-     create_react_agent(model, tools, prompt=final_system_prompt)
+          ▼ passed as `prompt=` to create_react_agent   graph.py:399
 ```
 
-**Tone blocks** (`agent_config_service.py:35`):
-
-| `agent.tone` | Behavior |
-|-------------|---------|
-| `friendly_concise` | Competent dispatcher, contractions, short sentences (default) |
-| `professional` | Clear, respectful, minimal small talk |
-| `warm` | Empathetic, conversational |
-
-**Vapi vs. chat system prompt** (`agent_config_service.py:125`):
-- Chat: `today` date injected live per turn (fresh every message)
-- Vapi deploy: `today=None` — a Liquid template expression `{{ "now" | date: "...", "tz" }}` is baked into the assistant JSON instead, so Vapi resolves the date fresh on every call without a re-deploy
+**Tone blocks** — [`_TONE_BLOCKS`, `agent_config_service.py:43`](../api/app/agents/config/agent_config_service.py#L43):
+`friendly_concise` (competent dispatcher, contractions, short — default) ·
+`professional` (clear, minimal small talk) · `warm` (empathetic, conversational).
 
 ---
 
-## 4. Tool Injection — ContextVar Pattern {#tool-injection}
+## 5. Tool Injection — the ContextVar pattern {#tool-injection}
 
-**Q: How do module-level tool functions access the DB session?**
+LangGraph's `@tool` decorator requires **module-level** functions (not instance
+methods), so they can't take a DB session as an argument. The fix is a Python
+`ContextVar` — a per-async-task context (like thread-local storage, but for
+asyncio), so concurrent requests never see each other's values.
 
-LangGraph's `@tool` decorator requires functions to be module-level (not instance methods). This means they can't accept a DB session as an argument at call time. The solution: Python `ContextVar` — an async-coroutine-safe per-task context, similar to thread-local storage but for asyncio tasks.
-
-**Definition** — `api/app/agents/context.py:26`:
+**Definitions** — [`context.py:26`](../api/app/agents/context.py#L26):
 ```python
 db_session:              ContextVar[AsyncSession] = ContextVar("agent_db_session")
 current_business_id:     ContextVar[str]          = ContextVar("agent_business_id")
@@ -355,397 +398,372 @@ current_conversation_id: ContextVar[str]          = ContextVar("agent_conversati
 current_source:          ContextVar[str]          = ContextVar("agent_source", default="web_chat")
 ```
 
-**Set/reset pattern** — `api/app/agents/graph.py:185`:
+**Set/reset** around the agent run — [`graph.py:384`](../api/app/agents/graph.py#L384):
 ```python
-token_db   = db_session.set(db)
-token_biz  = current_business_id.set(business_id)
-token_conv = current_conversation_id.set(conversation_id)
+token_db = db_session.set(db)
+# ... business_id, conversation_id set too
 try:
     result = await agent.ainvoke({"messages": lc_messages})
 finally:
-    db_session.reset(token_db)          # always clean up, even on error
-    current_business_id.reset(token_biz)
-    current_conversation_id.reset(token_conv)
+    db_session.reset(token_db)          # always clean up, even on error (graph.py:474)
 ```
 
-**Inside a tool** (e.g. `lead_tools.py`):
-```python
-db   = db_session.get()
-biz  = UUID(current_business_id.get())
-conv = current_conversation_id.get()
-```
-
-Each concurrent HTTP request runs in its own asyncio task with its own ContextVar frame. Two simultaneous calls for different businesses never see each other's sessions.
-
-The same pattern is used in `run_vapi_tool_call` (`graph.py:259`) — Vapi tool calls are also scoped this way, adding `current_source.set("vapi_inbound")` so tools know which channel they're running on.
+Inside a tool: `db = db_session.get()`, `biz = UUID(current_business_id.get())`.
+[`run_vapi_tool_call`, `graph.py:479`](../api/app/agents/graph.py#L479) uses the
+same pattern, additionally setting `current_source` to `"vapi_inbound"` so tools
+can tag `tool_logs` and `leads.source` with the channel.
 
 ---
 
-## 5. The Five Tools {#five-tools}
+## 6. The Tools {#tools}
 
-**Registry** — `api/app/agents/tools/__init__.py`:
+**The toolset is chosen per business by booking mode**, not a fixed list —
+[`get_tools(mode)`, `tools/__init__.py:12`](../api/app/agents/tools/__init__.py#L12):
+
 ```python
-ALL_TOOLS = [search_knowledge, create_lead, get_availability, create_booking, handoff_to_human]
+def get_tools(mode: str = "calendar") -> list:
+    base = [search_knowledge, create_lead, update_lead_intake, update_customer_contact,
+            handoff_to_human]
+    if mode == "calendar":     return base + [get_availability, create_booking,
+                                              reschedule_booking, cancel_booking]
+    if mode == "booking_link": return base + [send_booking_link, update_lead_change_request]
+    return base + [update_lead_change_request]          # none / preferred_time
 ```
 
-Every tool wraps its core logic in a `try/finally` that calls `write_tool_log()` → `tool_logs` table (`tools/tool_logger.py`). This creates a durable audit trail for every LLM tool invocation.
+Every tool wraps its logic in a `try/finally` that calls
+[`write_tool_log()`, `tools/tool_logger.py:16`](../api/app/agents/tools/tool_logger.py#L16)
+→ `tool_logs`, a durable audit trail of every invocation.
 
-### `search_knowledge` — `tools/search_knowledge.py:35`
+### `search_knowledge` — [`search_knowledge.py:41`](../api/app/agents/tools/search_knowledge.py#L41)
+`query → embedding → cosine-distance search on knowledge_chunks → top-5 chunks →
+joined text`. Falls back to returning any chunks if no embeddings exist yet.
+Read-only. Included only when `agent.use_knowledge` is on.
 
-Queries `knowledge_chunks` using pgvector cosine similarity.
-
+### `create_lead` — [`lead_tools.py:50`](../api/app/agents/tools/lead_tools.py#L50)
+Required: `customer_name`, `customer_phone`, `service_type`; optional `urgency`,
+`address`, `preferred_time`.
 ```
-query → OpenAI embedding → cosine distance search on knowledge_chunks.embedding
-      → top-5 chunks by similarity
-      → fallback: return any chunks if no embeddings exist yet
-      → return joined text
-```
-
-Writes: nothing (read-only). Used before answering questions about policies, pricing, FAQs. The `agent.use_knowledge` flag controls whether this tool is included.
-
-### `create_lead` — `tools/lead_tools.py:16`
-
-Inputs: `customer_name`, `customer_phone`, `service_type` (required); `urgency`, `address` (optional).
-
-```
-1. Guard: if conversation.lead_id already set → return existing lead (idempotent)
-2. Customer lookup by phone (same business)
-   ├─ Found: update name if changed
-   └─ Not found: INSERT Customer
+1. Guard: if conversation.lead_id already set → return it (idempotent)
+2. Customer lookup by phone (same business) → update name, or INSERT
 3. ServiceCatalogItem lookup by ilike(service_type) → may be null
-4. INSERT Lead(stage="new", source=current_source, intake_json={...})
-5. UPDATE conversations SET lead_id=..., customer_id=...
-6. write_tool_log()
-7. Return: "Lead created. lead_id=<uuid> ..."
+4. INSERT Lead(stage="new", source=current_source, intake_json={service_type,urgency,address,…})
+5. UPDATE conversations SET lead_id, customer_id
+6. write_tool_log(); return "Lead created. lead_id=<uuid>"
 ```
 
-### `get_availability` — `tools/booking_tools.py:126`
+### `update_lead_intake` — [`lead_tools.py:525`](../api/app/agents/tools/lead_tools.py#L525)
+Shallow-merges an **arbitrary, LLM-supplied** dict of intake details (e.g.
+`{"furnace_age_years": 10, "symptom": "no heat"}`) into `leads.intake_json`, and
+writes `conversation_summary` (+ its `_updated_at`). This is where `intake_json`
+gets its dynamic, per-conversation keys — independent of any per-service
+`intake_schema_json` (which is unused in V1; see ARCHITECTURE version table).
 
-Inputs: `service_type`, `date_preference` (natural language: "tomorrow", "next week", "this week", day names, ISO dates).
+### `update_lead_change_request` — [`lead_tools.py:324`](../api/app/agents/tools/lead_tools.py#L324)
+**Non-calendar modes only.** When a customer wants to reschedule/cancel but the
+business isn't on the built-in calendar, the agent can't touch a real appointment —
+so this **annotates the lead** for the owner. It writes flags onto the existing
+lead's `intake_json` (or creates a new tagged `Customer`+`Lead` if none is linked):
 
+| key in `leads.intake_json` | value |
+|---|---|
+| `change_request` **or** `cancellation_request` | `true` (per `request_type`) |
+| `change_note` **or** `cancellation_note` | the customer's note |
+| `preferred_time` | new desired time, customer's words (change only) |
+| `requires_booking_followup` | `true` — **drives the dashboard badge** |
+
+It does *not* create a booking or change `lead.stage`. **UI:** the leads list shows
+an amber pill ("Change request" / "Cancel request" / "Needs booking") plus a
+"Prefers: …" line ([`leads-table.tsx:169`](../web/app/app/leads/leads-table.tsx#L169));
+the lead detail shows a follow-up banner + note ([`[id]/page.tsx:147`](../web/app/app/leads/[id]/page.tsx#L147)).
+The agent never claims the change is done. *(Opaque name — rename queued in [BACKLOG.md](BACKLOG.md).)*
+
+### `send_booking_link` — [`messaging.py:61`](../api/app/agents/tools/messaging.py#L61)
+**`booking_link` mode only.** On phone, texts the owner's scheduling URL (with SMS
+consent) via `app.services.sms.send_sms`; in chat, the URL is pasted from the
+prompt instead. Records SMS consent; respects `sms_opt_out`.
+
+### `get_availability` — [`booking_tools.py:493`](../api/app/agents/tools/booking_tools.py#L493)
+**`calendar` mode.** Inputs: `service_type`, `date_preference` (natural language).
 ```
-1. Parse date_preference → (start_date, end_date) via _parse_date_preference()
-2. ServiceCatalogItem lookup
-3. NativeCalendarAdapter.get_availability(AvailabilityRequest)  ← adapters/booking/native.py:57
-4. Deduplicate slots by time (multiple providers same window → show once to customer)
-5. Cap at MAX_AVAILABILITY_SLOTS = 6
-6. Save all offered slots to conversations.state_json["last_offered_slots"]
-7. Return formatted slot list:
-   "1. Thursday May 15 at 10:00 AM | provider_id=X | start_time=2026-05-15T17:00:00+00:00"
+1. Parse date_preference → (start, end)
+2. adapter.get_availability(AvailabilityRequest)   ← native.py:63
+3. Deduplicate slots by time (multiple providers, same window → show once)
+4. Cap at MAX_AVAILABILITY_SLOTS = 6  (booking_tools.py:14)
+5. Save all offered slots to conversations.state_json["last_offered_slots"]
+6. Return "1. Thu May 15 10:00 AM | provider_id=X | start_time=…"
 ```
+The template instructs the agent to copy `provider_id` and `start_time`
+**exactly** into `create_booking` — no interpretation.
 
-The agent is instructed (in the template at `concierge.j2:46`) to pass `provider_id` and `start_time` **exactly** to `create_booking` — no interpretation.
-
-### `create_booking` — `tools/booking_tools.py:266`
-
-Inputs: `lead_id`, `provider_id`, `service_type`, `start_time` (ISO 8601).
-
+### `create_booking` — [`booking_tools.py:876`](../api/app/agents/tools/booking_tools.py#L876)
+**`calendar` mode.** Inputs: `lead_id`, `provider_id`, `service_type`, `start_time`.
 ```
-1. UUID extraction + validation (strip extra text agents sometimes add)
-2. Fallback: if lead_id invalid, try conversation.lead_id
-3. ServiceCatalogItem → duration_min → end_time = start_time + duration
-4. Re-verify slot availability via adapter.get_availability() for that date
-5. NativeCalendarAdapter.create_booking(BookingPayload)  ← adapters/booking/native.py:169
-   ├─ _raise_if_overlap() — 20-min buffer check
-   ├─ INSERT Booking(status="scheduled", external_system="native", sync_status="synced")
-   └─ Returns BookingResult(booking_id)
-6. UPDATE leads SET stage="booked"
-7. write_tool_log()
-8. Return: "Booking confirmed. booking_id=<uuid>, appointment: <local time>"
+1. Extract/validate UUIDs (strip stray text); fall back to conversation.lead_id
+2. ServiceCatalogItem → duration → end_time
+3. Re-verify availability via adapter for that date (catches races)
+4. adapter.create_booking() → _raise_if_overlap (gap buffer) → INSERT Booking
+5. UPDATE leads SET stage="booked"; write_tool_log()
 ```
+`reschedule_booking` ([`:1194`](../api/app/agents/tools/booking_tools.py#L1194)) and
+`cancel_booking` ([`:1372`](../api/app/agents/tools/booking_tools.py#L1372)) are the
+calendar-mode change paths.
 
-### `handoff_to_human` — `tools/messaging.py:14`
-
-Inputs: `reason`.
-
-```
-1. write_tool_log(tool_name="handoff_to_human", input={reason})
-2. Return: instruction string for agent to read aloud to customer
-```
-
-No actual call transfer in V1 — the agent delivers the message and Vapi ends the call normally. Transfer logic is V1.5.
+### `handoff_to_human` — [`messaging.py:25`](../api/app/agents/tools/messaging.py#L25)
+Logs the escalation to `tool_logs` and returns a message for the agent to deliver.
+**No actual call transfer in V1** — the agent just says a human will follow up.
 
 ---
 
-## 6. Availability Algorithm {#availability-algorithm}
+## 7. Availability Algorithm {#availability-algorithm}
 
-**File:** `api/app/adapters/booking/native.py`
+**File:** [`adapters/booking/native.py`](../api/app/adapters/booking/native.py).
+The Google adapter delegates availability to this same code (it does *not* read
+Google free/busy in V1 — see ARCHITECTURE.md §7).
 
-**Constants** (lines 33, 38):
-- `appointment_gap_min` (per-business, `settings_json`, default 0) — gap added to both sides of every existing booking, read via `business_appointment_gap_min()`
-- `SLOT_INCREMENT_MIN = 30` — candidate slots generated every 30 minutes within a provider's window
+**Constants:** `appointment_gap_min` (per-business, default 0; padded on both sides
+of every existing booking, via `business_appointment_gap_min()`) ·
+`SLOT_INCREMENT_MIN = 30` ([`native.py:44`](../api/app/adapters/booking/native.py#L44)).
 
-**`get_availability` walkthrough** — `native.py:57`:
-
+**Walkthrough** — [`get_availability`, `native.py:63`](../api/app/adapters/booking/native.py#L63):
 ```
-1. Load providers (all for business, or filtered by provider_id if specified)
-2. Load ProviderAvailability rows
-   → index: { provider_id: { weekday(0-6): [(start_time, end_time)] } }
-3. Load Bookings in date range (status != "cancelled")
-4. Build busy intervals per provider:
-   busy[provider_id] = [(booking.start - 20min, booking.end + 20min), ...]
-5. Walk each date in range:
-   for cur_date in date_range:
-     weekday = cur_date.weekday()
-     for provider in providers:
-       for (win_start, win_end) in avail_index[provider.id][weekday]:
-         candidate = window_start  # datetime in business timezone
-         while candidate + service_duration <= window_end:
-           slot_end = candidate + duration
-           skip if: slot is in the past
-           skip if: outside the requested date range
-           skip if: overlaps any busy interval for this provider
-           else: append Slot(provider_id, candidate → UTC, slot_end → UTC)
-           candidate += timedelta(minutes=30)
-6. Sort by (start_time, provider_id)
-7. Return all slots
-   (tool layer in booking_tools.py deduplicates by time and caps at 6)
+1. Load providers (all, or one if provider_id given)
+2. Load ProviderAvailability → { provider_id: { weekday: [(start,end)] } }
+3. Load Bookings in range (status != "cancelled")
+4. Build busy intervals PER PROVIDER:
+     busy[provider_id] = [(booking.start - gap, booking.end + gap), …]
+5. Walk each date × provider × availability window, stepping every 30 min:
+     skip if: in the past, outside the requested range,
+              or overlaps THIS provider's busy intervals
+     else append Slot(provider_id, start→UTC, end→UTC)
+6. Sort by (start_time, provider_id); tool layer dedupes + caps at 6
 ```
 
-**Overlap check for `create_booking`** — `_raise_if_overlap`, `native.py:246`:
-Same 20-min buffer, but uses a live DB query rather than in-memory state — catches any bookings created since `get_availability` ran and prevents double-booking under concurrent requests.
+Two consequences documented in ARCHITECTURE.md §7: busy intervals are **keyed by
+provider**, so one provider's booking never blocks another; and only *our*
+bookings are considered, so a block placed directly on a connected Google calendar
+is invisible here.
+
+**Overlap check for `create_booking`** —
+[`_raise_if_overlap`, `native.py:251`](../api/app/adapters/booking/native.py#L251):
+the same gap buffer, but via a live DB query, so it catches bookings created since
+`get_availability` ran and prevents double-booking under concurrency.
 
 ---
 
-## 7. Data Flows {#data-flows}
+## 8. Data Flows {#data-flows}
 
-### 7a. Web Chat → Lead → Booking
-
+### 8a. Web chat → lead → booking
 ```
-[Browser chat widget]
-    │  POST /api/v1/chat/message
-    │  { business_id, conversation_id?, message }
-    ▼
-[api/app/api/v1/chat.py:59]  chat_message()
-    │  validate business_id
-    │  get-or-create Conversation(channel="chat", status="open")
-    │  load prior Message rows (ordered by created_at)
-    │  INSERT Message(direction="in", sender_type="customer", body=message)
-    ▼
-[api/app/agents/graph.py:141]  run_chat_turn()
-    │  AgentConfigService.render_system_prompt()   → base prompt
-    │  _build_conversation_state_prompt()          → state layer
-    │  combine → final_system_prompt
-    │  conversations.system_prompt = final_system_prompt
-    │  set ContextVars (db_session, business_id, conversation_id)
-    │  create_react_agent(llm, ALL_TOOLS, prompt)
-    │  ainvoke({ messages: [prior history + HumanMessage(user_message)] })
-    │
-    │  ┌─ Agent ReAct loop ──────────────────────────────────────────┐
-    │  │  agent_node: LLM decides to call create_lead               │
-    │  │  tools_node: create_lead() → INSERT Customer + Lead        │
-    │  │  agent_node: LLM decides to call get_availability          │
-    │  │  tools_node: get_availability() → slots, state_json saved  │
-    │  │  agent_node: LLM decides to call create_booking            │
-    │  │  tools_node: create_booking() → INSERT Booking             │
-    │  │  agent_node: LLM produces final reply (no tool calls)      │
-    │  └────────────────────────────────────────────────────────────┘
-    │
-    │  extract reply text (_extract_text, graph.py:63)
-    ▼
-[chat.py:123]  INSERT Message(direction="out", sender_type="ai", body=reply)
-    ▼
-[Browser]  { reply: "...", conversation_id: "..." }
+[Browser widget]  POST /api/v1/chat/message  { business_id, conversation_id?, message }
+    ▼  chat.py:68  chat_message()
+    │  get-or-create Conversation(channel="chat")   (create at chat.py:95)
+    │  load prior Message rows (chat.py:118); INSERT inbound Message (chat.py:130)
+    ▼  graph.py:339  run_chat_turn()
+    │  render_system_prompt() + _build_conversation_state_prompt() → final prompt
+    │  set ContextVars; create_react_agent(llm, get_tools(mode), prompt)
+    │  ainvoke({ messages: prior history + HumanMessage })
+    │     ┌─ ReAct loop ───────────────────────────────────────────────┐
+    │     │ create_lead → INSERT Customer+Lead                          │
+    │     │ get_availability → slots saved to state_json                │
+    │     │ create_booking → INSERT Booking; lead.stage="booked"        │
+    │     │ final AIMessage (no tool calls)                             │
+    │     └────────────────────────────────────────────────────────────┘
+    ▼  chat.py:149  INSERT outbound Message
+    ▼  [Browser]  { reply, conversation_id }
 ```
 
-### 7b. Voice Call (Vapi) → Lead → Booking
-
+### 8b. Voice call (Vapi) → lead → booking
 ```
-[Customer dials Vapi phone number]
-    │
-    │  Vapi → POST /api/v1/vapi/webhook
-    │          { type: "assistant-request", call: { metadata: { business_id } } }
-    ▼
-[api/app/api/v1/vapi.py:196]
-    │  extract business_id from call.metadata
-    │  AgentConfigService.render_vapi_assistant() → full assistant JSON
-    │  Return 200 { assistant: { model, voice, tools, firstMessage, ... } }
-    ▼
-[Vapi manages the live LLM conversation with the caller]
-[Vapi's LLM is the same model (OpenAI/Anthropic) — Vapi hosts the context]
-    │
-    │  Vapi LLM decides to call a tool:
-    │  Vapi → POST /api/v1/vapi/webhook
-    │          { type: "tool-calls", toolCallList: [{ name, arguments }] }
-    ▼
-[vapi.py:220]
-    │  _get_or_create_conversation(call_id, channel="phone")  ← vapi.py:133
-    │  for each tool_call:
-    │    run_vapi_tool_call(business_id, conversation_id, tool_name, inputs)
-    ▼
-[graph.py:225]  run_vapi_tool_call()
-    │  set ContextVars (db, business_id, conversation_id, source="vapi_inbound")
-    │  tool_map[tool_name].ainvoke(inputs)
-    │  return str(result)
-    ▼
-[vapi.py]  Return 200 { results: [{ toolCallId, result }] }
-    ▼
-[Vapi delivers result to its LLM, conversation continues]
-    │
+[Caller dials Vapi number]
+    ▼  Vapi → POST /vapi/webhook  { type: "assistant-request", call.metadata.business_id }
+    ▼  vapi.py:235  render_vapi_assistant() → return { assistant: {...} }
+    ▼  [Vapi hosts the live LLM conversation with the same model]
+    │  Vapi → POST /vapi/webhook  { type: "tool-calls", toolCallList }
+    ▼  vapi.py:259  _get_or_create_conversation(call_id, channel="phone") (vapi.py:163)
+    │              for each call: run_vapi_tool_call(...)  (graph.py:479)
+    ▼  Return { results: [{ toolCallId, result }] }
     │  Call ends:
-    │  Vapi → POST /api/v1/vapi/webhook
-    │          { type: "end-of-call-report", artifact: { transcript, messages } }
-    ▼
-[vapi.py:361]
-    │  find Conversation by external_thread_id = call_id
-    │  conversation.status = "closed"
-    │  for each message in transcript:
-    │    role == "system"    → conversation.system_prompt = content
-    │    role == "user"      → INSERT Message(direction="in", sender_type="customer")
-    │    role == "assistant" → INSERT Message(direction="out", sender_type="ai")
+    │  Vapi → POST /vapi/webhook  { type: "end-of-call-report", artifact.transcript }
+    ▼  vapi.py:400  find Conversation by external_thread_id == call_id; status="closed"
+    │              persist each transcript turn as a Message (vapi.py:438)
+    │              ensure_lead_summary(force=True)  (vapi.py:469)
 ```
 
 ---
 
-## 8. Agent-to-Agent Communication {#agent-to-agent}
+## 9. Multi-agent: today and the latency tradeoff {#agent-to-agent}
 
-**V1: none.** There is exactly one LangGraph graph running in V1 — the concierge ReAct agent. The four agent types in the `agents` table (`concierge`, `qualification`, `booking`, `followup`) represent future specialization, not current multi-agent routing.
-
-**How "agents" share state in the current design:**
+**V1: a single agent.** Only the concierge ReAct graph runs. The four `agents`
+rows (`concierge`, `qualification`, `booking`, `followup`) represent *future*
+specialization, not current routing. They don't call each other — they'd share
+state through DB rows:
 
 ```
-concierge agent   ──► tool calls ──► PostgreSQL DB ◄── (future) followup job
-                                          │
-                                   shared: leads, bookings,
-                                   customers, conversations, tool_logs
+concierge agent ──► tool calls ──► PostgreSQL ◄── (future) followup job
+                                        shared: leads, bookings, customers,
+                                        conversations, tool_logs
 ```
 
-They don't call each other — they share state via DB rows. The followup agent (V1.5) is planned as an Inngest background job that reads `leads` and `followups` tables, not a conversational LangGraph graph. No inter-graph messaging protocol needed.
+**Should we split into specialized agents?** It's a genuine tradeoff:
+
+- **Cost.** Every handoff to another agent is another model round-trip. On a live
+  phone or chat turn, extra hops add **latency the customer feels** — the opposite
+  of what a real-time receptionist needs.
+- **When it's worth it.** Specialization pays off **off the critical path**. The
+  natural first candidate is the **follow-up agent as a background job** (planned
+  on the queue) — it reads `leads`/`followups` and sends nudges with no customer
+  waiting on it, so it can be as deliberate as it likes. That's a real multi-agent
+  showcase without hurting response time.
+- **What to avoid.** Splitting the *live* concierge into qualification→booking
+  sub-agents that hand off mid-conversation would multiply latency for little gain,
+  since one ReAct agent with the right tools already handles the whole flow.
+
+So the direction is: keep one agent on the live path; add specialized agents only
+where they run in the background.
 
 ---
 
-## 9. Vapi vs. Chat: Same Tools, Different Runtime {#vapi-vs-chat}
+## 10. Vapi vs. Chat: same tools, different runtime {#vapi-vs-chat}
 
-| Aspect | Web Chat | Vapi Voice |
-|--------|----------|------------|
-| LLM host | Our FastAPI server via LangGraph | Vapi's infrastructure |
-| Tool execution | LangGraph `tools_node` (within `ainvoke`) | HTTP webhook per tool call to our server |
-| Message persistence | After each turn in `chat.py` | Batch at `end-of-call-report` |
-| Conversation creation | `chat.py:75` | `vapi.py:133` (`_get_or_create_conversation`) |
-| System prompt | Rendered fresh every turn (live date) | Rendered at deploy time + Liquid `{{ "now" | date }}` for date |
-| `last_offered_slots` | Written by tool turn N, read turn N+1 via `state_json` | Written when tool-calls webhook fires, read when next tool-calls webhook fires |
-| History reconstruction | DB messages → LangChain objects on every turn | Vapi maintains its own in-memory history; transcript persisted at end |
-| Max tokens | 1024 (`graph.py:38`) | 300 (`agent_config_service.py:295`) — shorter for latency |
+| Aspect | Web chat | Vapi voice |
+|---|---|---|
+| LLM host | Our server via LangGraph | Vapi's infrastructure |
+| Tool execution | LangGraph `tools_node` (in `ainvoke`) | HTTP webhook per tool call |
+| Message persistence | After each turn (`chat.py`) | Batch at `end-of-call-report` |
+| Conversation creation | [`chat.py:95`](../api/app/api/v1/chat.py#L95) | [`vapi.py:163`](../api/app/api/v1/vapi.py#L163) |
+| System prompt | Rendered fresh every turn (live date) | Rendered per call/deploy + Liquid date |
+| Max tokens | 1024 ([`graph.py:228`](../api/app/agents/graph.py#L228)) | 300 ([`:577`](../api/app/agents/config/agent_config_service.py#L577)) for latency |
+| History | DB messages → LangChain objects each turn | Vapi holds it in-memory; transcript persisted at end |
 
-The single tool implementation (`tools/booking_tools.py`, etc.) runs identically for both surfaces. The `current_source` ContextVar (`"web_chat"` vs `"vapi_inbound"`) lets tools tag `tool_logs` and `leads.source` with the originating channel.
-
----
-
-## 10. Vapi Webhook Flow {#vapi-webhook-flow}
-
-**Endpoint:** `POST /api/v1/vapi/webhook` — `api/app/api/v1/vapi.py:159`
-
-**Security** (`vapi.py:117`): HMAC-SHA256 signature verification via `X-Vapi-Signature` header against `settings.vapi_webhook_secret`. Skipped in `ENV=dev`.
-
-**Message type routing:**
-
-| `message.type` | Handler line | Action |
-|---------------|-------------|--------|
-| `assistant-request` | 196 | Render & return assistant JSON inline |
-| `tool-calls` | 220 | Execute each tool, return results array |
-| `end-of-call-report` | 361 | Persist transcript, close conversation |
-| `status-update` | 423 | Update `conversation.status` |
-| `hang`, `speech-update`, other | 450 | Return `{}` 200 OK |
-
-**`assistant-request` detail (`vapi.py:196`):**
-
-Vapi sends this when a call comes in and needs to know which assistant to use. We return the full assistant JSON on-the-fly (not a stored assistant ID) so settings changes take effect on the next call without a re-deploy:
-```python
-business_id = _business_id_for_vapi_message(message, db)  # vapi.py:73
-assistant   = await _config_svc.render_vapi_assistant(business_id, db)
-return {"assistant": assistant}
-```
-
-**`deploy_to_vapi` vs. on-the-fly `assistant-request` — two modes:**
-1. `POST /api/v1/agents/deploy` → `AgentConfigService.deploy_to_vapi()` (`agent_config_service.py:343`) — pushes a named assistant to Vapi Management API; stores `vapi_assistant_id` in `business.settings_json`. Used for Vapi-provisioned phone numbers where Vapi needs a stable assistant reference.
-2. On-the-fly `assistant-request` — returns full JSON inline per call. No stored assistant needed. Used for testing and dynamic routing.
+The single tool implementation runs identically for both; the `current_source`
+ContextVar (`web_chat` vs `vapi_inbound`) tags `tool_logs` and `leads.source`.
 
 ---
 
-## 11. Data Model — Full ER Notes {#data-model}
+## 11. Vapi Webhook Flow {#vapi-webhook-flow}
 
-All tables have `business_id` FK + index for tenant isolation.
+**Endpoint:** [`POST /api/v1/vapi/webhook`, `vapi.py:190`](../api/app/api/v1/vapi.py#L190).
+**Security:** shared-secret or HMAC-SHA256 signature via `X-Vapi-Signature`
+([`_verify_vapi_signature`, `vapi.py:118`](../api/app/api/v1/vapi.py#L118)) — HMAC
+means we recompute a SHA-256 hash of the body with a shared secret and compare, so
+a forged request without the secret is rejected. Skipped in `ENV=dev`.
+
+| `message.type` | Handler | Action |
+|---|---|---|
+| `assistant-request` | [`vapi.py:235`](../api/app/api/v1/vapi.py#L235) | Render & return assistant JSON inline |
+| `tool-calls` | [`vapi.py:259`](../api/app/api/v1/vapi.py#L259) | Execute each tool, return results |
+| `end-of-call-report` | [`vapi.py:400`](../api/app/api/v1/vapi.py#L400) | Persist transcript, close conversation |
+| `status-update` | [`vapi.py:511`](../api/app/api/v1/vapi.py#L511) | Update `conversation.status` |
+| other | — | `{}` 200 OK |
+
+**Two ways an assistant reaches Vapi:** (1) **on-the-fly** — on `assistant-request`
+we render and return the full JSON per call, so a settings change takes effect on
+the next call with no redeploy; (2) **deploy** — `POST /agents/deploy` pushes a
+named assistant and stores its id (needed for a Vapi-provisioned phone number that
+references a stable assistant). Both render from the same config.
+
+---
+
+## 12. Data Model — full field notes {#data-model}
+
+Every business-scoped table has a `business_id` FK + index (tenant isolation). All
+tables inherit `id` (UUID PK) + `created_at`/`updated_at`. Enum-like columns are
+plain strings; their allowed values are listed below.
 
 ```
-Business (22222222-...)
- ├── settings_json: { address, description, hours, booking_adapter,
- │                    vapi_assistant_id, vapi_deployed_at, vapi_voice,
- │                    vapi_phone_number (E.164), vapi_phone_number_id }
- ├── Users  (role: owner | staff)
- ├── Agents (type: concierge | qualification | booking | followup)
- │    └── tone, instructions, opening_message, voice_agent_enabled, use_knowledge
- ├── ServiceCatalogItems
- │    └── duration_min, price_range_min/max, intake_schema_json
- ├── Providers
- │    ├── calendar_external_id (Google Calendar)
- │    └── ProviderAvailability (weekday 0-6, start_time, end_time, exceptions_json)
- ├── Customers  (deduped by phone per business)
- ├── Conversations  (channel: chat | phone)
- │    ├── external_thread_id  (Vapi call_id for phone channel)
- │    ├── system_prompt       (snapshot of rendered prompt for this turn)
- │    ├── state_json          { last_offered_slots: [...] }
- │    ├── lead_id FK  → Leads
- │    ├── customer_id FK → Customers
- │    └── Messages  (direction: in|out, sender_type: customer|ai|owner)
- ├── Leads  (stage: new | qualified | booked; source: phone | web_chat)
- │    ├── intake_json  { service_type, urgency, address }
- │    └── Bookings  (status: scheduled | completed | cancelled | no_show)
+Business
+ ├── settings_json: { hours, booking_mode(none|preferred_time|booking_link|calendar),
+ │                    appointment_gap_min, video_meeting_enabled, booking_link_url,
+ │                    address, description, vapi_assistant_id, vapi_phone_number(E.164)… }
+ ├── Users            role: owner | staff; platform_admin: bool
+ ├── Agents           type: concierge | qualification | booking | followup (one per type)
+ │                    tone, instructions, intake_instructions, opening_message,
+ │                    use_knowledge, voice_agent_enabled
+ ├── ServiceCatalogItems  duration_min, price_range_min/max, intake_schema_json (unused V1)
+ ├── Providers            calendar_external_id (per-provider GCal — unused V1)
+ │    └── ProviderAvailability  weekday 0=Mon..6=Sun, start_time, end_time, exceptions_json
+ ├── Customers           deduped by phone; preferences_json (sms_opt_out), external_ids_json
+ ├── Conversations       channel: chat | phone | sms;  status: open (→ closed at end-of-call)
+ │    ├── external_thread_id   Vapi call_id for phone; how end-of-call matches the convo
+ │    ├── system_prompt        snapshot of the rendered prompt (audit/debug)
+ │    ├── state_json           { last_offered_slots: [...] } — the only mutable mid-convo JSON
+ │    ├── lead_id, customer_id  FKs
+ │    └── Messages       direction: in | out;  sender_type: customer | ai | owner;
+ │                        tool_calls_json (raw LLM tool blocks, for debug — not re-executed)
+ ├── Leads              stage: new | qualified | booked;  source: web_chat | phone | sms
+ │    ├── intake_json         fixed keys (service_type, urgency, address) + booking-flow
+ │    │                        flags + LLM-supplied ad-hoc keys (see §6)
+ │    ├── conversation_summary (+ _updated_at)   2–4 sentence recap
+ │    ├── score               int, nullable — UNUSED (no scoring logic in V1)
+ │    └── Bookings      status: scheduled | completed | cancelled | no_show
  │         ├── external_system: native | google_calendar
- │         └── sync_status: pending | synced | error
- ├── KnowledgeSources  (pdf | url | text; status: indexed | pending | failed)
- │    └── KnowledgeChunks  (content, embedding vector(1536), metadata_json)
- └── ToolLogs  (tool_name, input_json, output_json, error)  — append-only audit
+ │         ├── sync_status: pending | synced | error; sync_error_reason; meeting_url
+ │         └── start_time / end_time (timestamptz)
+ ├── KnowledgeSources   source_type: pdf | url | text;
+ │    │                  status: pending | indexing | indexed | failed | crawling;
+ │    │                  crawl_mode: exact | path | domain
+ │    └── KnowledgeChunks  content, embedding vector(1536), metadata_json
+ ├── Integrations       provider: google_calendar; access/refresh_token, token_expiry,
+ │                       calendar_id, push_config_json {channel_id, resource_id, expiry_ms, last_sync_at}
+ └── ToolLogs           tool_name, input_json, output_json, error — append-only audit
 ```
 
-**Key design decisions:**
-- `Conversation.state_json` is the only mutable mid-conversation JSONB — everything else is append-only rows.
-- `messages.tool_calls_json` stores raw tool call blobs from the LLM (for replay/debug) but tools are not re-executed from it.
-- `Booking.external_system = "native"` distinguishes our DB from future Google Calendar / Housecall Pro bookings.
-- `Lead.stage` is the primary funnel metric: `new → booked` is the V1 conversion event.
-- `ToolLog` is append-only — never update or delete rows. It's the audit trail.
+**Field call-outs the diagram can't fully show:**
+- `conversations.external_thread_id` — for phone, the Vapi `call_id`. Set when the
+  conversation is created on the first tool-call, and matched again at
+  `end-of-call-report` to attach the transcript.
+- `conversations.state_json` — mid-conversation scratch; today only
+  `last_offered_slots`. The one row that's mutated in place; everything else is
+  append-only.
+- `leads.intake_json` — a fixed core (`service_type`, `urgency`, `address`) plus
+  booking-flow flags (`preferred_time`, `requires_booking_followup`,
+  `change_request`/`cancellation_request`) plus free-form keys the model adds via
+  `update_lead_intake`. Not validated against `service_catalog_items.intake_schema_json`.
+- `service_catalog_items.intake_schema_json` — seeded `{"questions":[…]}` but read
+  by nothing in V1 (the hook for dynamic per-service intake).
+- `leads.score` — a real column, settable via API and seeded for demos, shown in
+  the UI, but never computed or used for ranking (placeholder).
+- `providers.calendar_external_id` — per-provider Google calendar id; unused (see
+  the calendar-scope decision in ARCHITECTURE.md §6).
+
+**Design decisions:** `Booking.external_system="native"` distinguishes our rows
+from Google/Housecall bookings · `Lead.stage: new → booked` is the V1 conversion
+metric · `ToolLog` is append-only, never updated or deleted.
 
 ---
 
-## 12. Key File Index {#file-index}
+## 13. Key File Index {#file-index}
 
-| What | File | Line |
-|------|------|------|
-| LangGraph agent wiring | `api/app/agents/graph.py` | 204 |
-| `run_chat_turn` entry point | `api/app/agents/graph.py` | 144 |
-| `run_vapi_tool_call` entry point | `api/app/agents/graph.py` | 237 |
-| **Memory: full-history reload (chat)** | `api/app/api/v1/chat.py` | 97 |
-| **Memory: DB messages → LangChain replay** | `api/app/agents/graph.py` | 54 |
-| **Memory: conversation-state prompt builder** | `api/app/agents/graph.py` | 80 |
-| **Memory: voice transcript persisted at end-of-call** | `api/app/api/v1/vapi.py` | 400 |
-| **Long-term memory: lead summary generator** | `api/app/agents/summarize.py` | 43 / 133 |
-| `_build_llm` (LLM selection) | `api/app/agents/graph.py` | 29 |
-| ContextVar definitions | `api/app/agents/context.py` | 26 |
-| `get_tools(booking_enabled)` toolset | `api/app/agents/tools/__init__.py` | 7 |
-| `create_lead` tool | `api/app/agents/tools/lead_tools.py` | 19 |
-| `update_lead_intake` tool | `api/app/agents/tools/lead_tools.py` | 429 |
-| `get_availability` tool | `api/app/agents/tools/booking_tools.py` | 253 |
-| `create_booking` tool | `api/app/agents/tools/booking_tools.py` | 486 |
-| `handoff_to_human` tool | `api/app/agents/tools/messaging.py` | 15 |
-| `search_knowledge` tool | `api/app/agents/tools/search_knowledge.py` | 41 |
-| Tool logger (audit memory) | `api/app/agents/tools/tool_logger.py` | 16 |
-| `AgentConfigService` class | `api/app/agents/config/agent_config_service.py` | 71 |
-| `render_system_prompt` | `api/app/agents/config/agent_config_service.py` | 106 |
-| `render_vapi_assistant` | `api/app/agents/config/agent_config_service.py` | 145 |
-| `deploy_to_vapi` | `api/app/agents/config/agent_config_service.py` | 343 |
-| Tone block strings | `api/app/agents/config/agent_config_service.py` | 35 |
-| Jinja2 concierge template | `api/app/agents/config/templates/concierge.j2` | 1 |
-| `NativeCalendarAdapter` class | `api/app/adapters/booking/native.py` | 48 |
-| `get_availability` algorithm | `api/app/adapters/booking/native.py` | 57 |
-| `create_booking` (adapter) | `api/app/adapters/booking/native.py` | 169 |
-| `business_appointment_gap_min()` | `api/app/models/__init__.py` | 104 |
-| `SLOT_INCREMENT_MIN = 30` | `api/app/adapters/booking/native.py` | 38 |
-| `_raise_if_overlap` | `api/app/adapters/booking/native.py` | 246 |
-| `BookingAdapter` ABC | `api/app/adapters/booking/base.py` | top |
-| Vapi webhook handler | `api/app/api/v1/vapi.py` | 159 |
-| `assistant-request` handler | `api/app/api/v1/vapi.py` | 196 |
-| `tool-calls` handler | `api/app/api/v1/vapi.py` | 220 |
-| `end-of-call-report` handler | `api/app/api/v1/vapi.py` | 361 |
-| `_get_or_create_conversation` | `api/app/api/v1/vapi.py` | 133 |
-| `chat_config` endpoint | `api/app/api/v1/chat.py` | 26 |
-| `chat_message` endpoint | `api/app/api/v1/chat.py` | 59 |
-| All DB models | `api/app/models/__init__.py` | top |
+| What | File:line |
+|---|---|
+| `run_chat_turn` entry point | [`graph.py:339`](../api/app/agents/graph.py#L339) |
+| `create_react_agent` wiring | [`graph.py:399`](../api/app/agents/graph.py#L399) |
+| `run_vapi_tool_call` entry point | [`graph.py:479`](../api/app/agents/graph.py#L479) |
+| `_build_llm` (LLM selection) | [`graph.py:216`](../api/app/agents/graph.py#L216) |
+| DB messages → LangChain replay | [`graph.py:241`](../api/app/agents/graph.py#L241) |
+| Conversation-state prompt builder | [`graph.py:267`](../api/app/agents/graph.py#L267) |
+| Full-history reload (chat) | [`chat.py:118`](../api/app/api/v1/chat.py#L118) |
+| Voice transcript persisted at end-of-call | [`vapi.py:400`](../api/app/api/v1/vapi.py#L400) |
+| Lead summary generator | [`summarize.py:133`](../api/app/agents/summarize.py#L133) |
+| ContextVar definitions | [`context.py:26`](../api/app/agents/context.py#L26) |
+| `get_tools(mode)` toolset | [`tools/__init__.py:12`](../api/app/agents/tools/__init__.py#L12) |
+| `create_lead` | [`lead_tools.py:50`](../api/app/agents/tools/lead_tools.py#L50) |
+| `update_lead_intake` | [`lead_tools.py:525`](../api/app/agents/tools/lead_tools.py#L525) |
+| `update_lead_change_request` | [`lead_tools.py:324`](../api/app/agents/tools/lead_tools.py#L324) |
+| `get_availability` (tool) | [`booking_tools.py:493`](../api/app/agents/tools/booking_tools.py#L493) |
+| `create_booking` (tool) | [`booking_tools.py:876`](../api/app/agents/tools/booking_tools.py#L876) |
+| `handoff_to_human` / `send_booking_link` | [`messaging.py:25`](../api/app/agents/tools/messaging.py#L25) / [`:61`](../api/app/agents/tools/messaging.py#L61) |
+| `search_knowledge` | [`search_knowledge.py:41`](../api/app/agents/tools/search_knowledge.py#L41) |
+| Tool logger (audit) | [`tool_logger.py:16`](../api/app/agents/tools/tool_logger.py#L16) |
+| `AgentConfigService` | [`agent_config_service.py:73`](../api/app/agents/config/agent_config_service.py#L73) |
+| `render_system_prompt` / `render_vapi_assistant` | [`:114`](../api/app/agents/config/agent_config_service.py#L114) / [`:169`](../api/app/agents/config/agent_config_service.py#L169) |
+| `deploy_to_vapi` | [`agent_config_service.py:672`](../api/app/agents/config/agent_config_service.py#L672) |
+| Tone blocks | [`agent_config_service.py:43`](../api/app/agents/config/agent_config_service.py#L43) |
+| Concierge template | [`concierge.j2`](../api/app/agents/config/templates/concierge.j2) |
+| Default agents (seed) | [`seed.py:205`](../api/scripts/seed.py#L205) |
+| `NativeCalendarAdapter.get_availability` | [`native.py:63`](../api/app/adapters/booking/native.py#L63) |
+| `create_booking` (adapter) / `_raise_if_overlap` | [`native.py:175`](../api/app/adapters/booking/native.py#L175) / [`:251`](../api/app/adapters/booking/native.py#L251) |
+| Vapi webhook handler | [`vapi.py:190`](../api/app/api/v1/vapi.py#L190) |
+| `_get_or_create_conversation` | [`vapi.py:163`](../api/app/api/v1/vapi.py#L163) |
+| `chat_config` / `chat_message` | [`chat.py:50`](../api/app/api/v1/chat.py#L50) / [`:68`](../api/app/api/v1/chat.py#L68) |
+| All DB models | [`models/__init__.py`](../api/app/models/__init__.py) |
