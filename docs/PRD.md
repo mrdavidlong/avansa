@@ -291,6 +291,45 @@ Port-in (full number takeover) deferred to V1.1.
 - Lead scoring
 - Per-document agent permissions (one shared knowledge base, simple on/off toggle)
 
+> **Intended scope vs. what's actually shipped.** This section describes the V1
+> *product intent*. For the live implementation status of every capability (some
+> items above are designed but not yet wired), the source of truth is
+> `docs/ARCHITECTURE.md` → "Version status at a glance."
+
+### 9b. Post-V1 feature definitions (glossary)
+
+Short definitions for roadmap terms used across the docs, so their meaning is in
+one place:
+
+- **Lead scoring** — rank leads by how worth-it they are to pursue (likelihood to
+  book, urgency, and job value) so the owner works the hottest leads first. A
+  `leads.score` column exists but nothing computes it yet.
+- **Dynamic intake per service** — ask *different* intake questions depending on
+  the service requested, driven by each service's `intake_schema_json` (e.g. a
+  furnace repair asks "system age?"; Botox asks "pregnant or nursing?"). Today
+  intake is a fixed set of questions regardless of service; the per-service schema
+  column is seeded but not yet read by the agent.
+- **Follow-up automation** — automatically create and send timed SMS nudges:
+  missed-call recovery, quote follow-up (24h/72h/7d), appointment reminder (24h
+  before), and review request (24h after completion). See §8.5 / §10; today the
+  table and review API exist but no job creates or sends them.
+- **Missed-call recovery** — when a forwarded call goes unanswered, auto-text the
+  caller within ~60s to recover the lead. See §8.2.
+- **Returning-customer continuity** — recognize a repeat customer by phone number
+  across *both* web and phone, and carry their prior lead/booking plus a short
+  summary into the new conversation (so they can reschedule/cancel across
+  sessions) — not a word-for-word replay of the old transcript. Today each
+  conversation is siloed; this is a V1.5 item (see `docs/BACKLOG.md`).
+- **Specialized agents** — instead of one concierge agent doing everything, split
+  the work into focused sub-agents (qualification, booking, follow-up). The
+  `agents` table already has rows per type, but only `concierge` runs. Tradeoff:
+  each extra agent hop adds latency, so it's only worth doing where it doesn't
+  slow the customer's reply (e.g. the follow-up agent runs in the background, off
+  the live conversation).
+- **Legal conflict-check (V2)** — for law firms: before taking on a matter, verify
+  the firm doesn't already represent the opposing party. It's a professional-ethics
+  requirement, and needs dedicated conflict fields + a check step.
+
 ## 10. V1 requirements (P0 = must ship, P1 = nice-to-have)
 
 | Area | Requirement | Priority |
