@@ -161,7 +161,7 @@ async def test_get_availability_lists_unavailable_weekend_day(
         db_session.reset(token_db)
         current_business_id.reset(token_biz)
 
-    assert "Only the slots listed below are currently bookable" in result
+    assert "Only offer or book times this tool has returned" in result
     assert "Saturday" in result
     assert "Friday" not in result
     assert f"No slots are available on {sunday.strftime('%A %B %-d')}" not in result
@@ -551,7 +551,8 @@ async def test_get_availability_uses_last_offered_slots_as_more_times_cursor(
     assert "8:00 AM" not in result
     assert "10:30 AM" not in result
     assert "11:00 AM" in result
-    assert "11:30 AM" in result
+    # Second option is spread across what's left of the day, not the next 30 minutes.
+    assert "2:00 PM" in result
 
 
 async def test_get_availability_does_not_cursor_without_more_times_intent(
@@ -883,9 +884,13 @@ async def test_get_availability_default_date_request_returns_two_options(
         if line.strip().startswith(("1.", "2.", "3."))
     ]
     assert len(slot_lines) == 2
+    # Earliest first, then an option from a different part of the day. Two adjacent
+    # 30-minute starts would imply the rest of the day is taken.
     assert "8:00 AM to 9:30 AM" in result
-    assert "8:30 AM to 10:00 AM" in result
-    assert "9:00 AM to 10:30 AM" not in result
+    assert "8:30 AM to 10:00 AM" not in result
+    assert "12:30 PM to 2:00 PM" in result
+    # ...and the response has to own up to the times it isn't showing.
+    assert "Showing 2 of 18 open times" in result
 
 
 async def test_get_availability_pending_morning_window_carries_to_next_date(
@@ -971,7 +976,8 @@ async def test_get_availability_pending_morning_window_carries_to_next_date(
     ]
     assert len(slot_lines) == 2
     assert "8:00 AM to 9:30 AM" in result
-    assert "8:30 AM to 10:00 AM" in result
+    assert "10:00 AM to 11:30 AM" in result
+    # The carried-over morning window still holds — nothing from the afternoon.
     assert "12:00 PM" not in result
 
 

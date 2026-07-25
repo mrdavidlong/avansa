@@ -77,6 +77,89 @@ def _balanced_near_slots(slots, anchor_time, local_tz, *, limit: int = 3):
 
 
 
+def _local_day_label(slot, local_tz) -> str:
+    """Human day label for a slot in business-local time, e.g. "Monday July 27"."""
+    return slot.start.astimezone(local_tz).strftime("%A %B %-d")
+
+
+def _spread_slots(slots, limit: int, local_tz):
+    """Pick `limit` options spread across the day rather than the first `limit` in a row.
+
+    Consecutive 30-minute starts ("8:00 or 8:30?") read as if the day is nearly full,
+    and the two options waste the customer's second choice. The earliest slot always
+    leads — most customers want the soonest — and the remaining picks are sampled at
+    even fractions of the list, so a wide-open day is offered as e.g. 8:00 AM or
+    12:30 PM. Mirrors the "spread across the window" rule in the system prompt.
+
+    Spreading stays inside the soonest day when that day has enough openings: someone
+    asking for the next available appointment wants two choices on the first day we
+    can come out, not one on Monday and one on Thursday.
+
+    Args:
+        slots: Bookable slots for the request, ordered by start time.
+        limit: How many to surface (2 normally, 3 for around/close-to requests).
+        local_tz: Business timezone, used to group slots by calendar day.
+
+    Returns:
+        At most `limit` slots, still ordered by start time.
+    """
+    if len(slots) <= limit:
+        return list(slots)
+
+    first_day = _local_day_label(slots[0], local_tz)
+    same_day = [slot for slot in slots if _local_day_label(slot, local_tz) == first_day]
+    pool = same_day if len(same_day) >= limit else slots
+
+    indexes = [0] + [round(len(pool) * step / limit) for step in range(1, limit)]
+    return [pool[index] for index in sorted(set(indexes))]
+
+
+def _coverage_note(offered_slots, visible_slots, local_tz, *, complete: bool) -> str | None:
+    """Tell the model how much of the day the listed slots actually represent.
+
+    Without this the model treats the two options it was handed as the entire day and
+    tells customers a day is full when it isn't. Only emitted when every shown slot
+    falls on one local day, so the count and time range are unambiguous.
+
+    Args:
+        offered_slots: Every bookable slot the lookup found for the request.
+        visible_slots: The subset being shown to the customer.
+        local_tz: Business timezone, for day/time labels.
+        complete: Whether the lookup was uncapped, i.e. offered_slots really is every
+            open time matching the request (see lookup_limit).
+
+    Returns:
+        A sentence for the tool response, or None when the shown slots span days.
+    """
+    if not visible_slots:
+        return None
+
+    day_labels = {_local_day_label(slot, local_tz) for slot in visible_slots}
+    if len(day_labels) != 1:
+        return None
+    day_label = day_labels.pop()
+
+    if not complete:
+        return (
+            f"More times may be open on {day_label} beyond those listed — call "
+            "get_availability again with that day plus a time of day to see them."
+        )
+
+    same_day = [slot for slot in offered_slots if _local_day_label(slot, local_tz) == day_label]
+    if len(same_day) <= len(visible_slots):
+        return f"That is every open time on {day_label}."
+
+    first = same_day[0].start.astimezone(local_tz).strftime("%-I:%M %p")
+    last = same_day[-1].start.astimezone(local_tz).strftime("%-I:%M %p")
+    return (
+        f"Showing {len(visible_slots)} of {len(same_day)} open times on {day_label} "
+        f"({first} to {last}). Do not describe the day as full or as having only these "
+        "times. If the customer wants a different part of the day, call get_availability "
+        f'again with that day plus the time of day (e.g. "{day_label} morning", '
+        f'"{day_label} afternoon").'
+    )
+
+
 def _time_preference_bounds(preference: str) -> tuple[int | None, int | None]:
     """Return local-hour bounds for broad time-of-day phrases."""
     preference_lower = preference.lower()
@@ -670,9 +753,20 @@ async def get_availability(
             )
         relative_anchor_time = local_start_time if relative_direction else None
         exact_local_start_time = None if relative_anchor_time else local_start_time
+        # Cap the lookup only for open-ended multi-day scans ("this week"). When the
+        # customer named a single day we enumerate every open time on it, because the
+        # response reports how many there are: showing the first two of a capped list
+        # is what let the agent tell a customer a wide-open Monday had nothing after
+        # 8:30 AM. A day is at most ~20 candidate starts per provider, so the extra
+        # work is negligible.
         lookup_limit = (
             None
-            if wants_earliest_time or wants_latest_time or relative_anchor_time
+            if (
+                wants_earliest_time
+                or wants_latest_time
+                or relative_anchor_time
+                or date_start == date_end
+            )
             else MAX_AVAILABILITY_SLOTS
         )
         raw_slots = await adapter.get_availability(
@@ -784,6 +878,18 @@ async def get_availability(
 
         offered_slots = slots or fallback_slots
         response_slot_limit = 3 if relative_direction == "near" and relative_anchor_time else 2
+        # Earliest/latest/around-a-clock-time requests are already narrowed to the
+        # times the customer asked for — taking anything but the head of that list
+        # would answer a different question. Everything else is a broad "what have
+        # you got" and should show the day, not its first half hour.
+        narrowed_to_requested_times = bool(
+            relative_anchor_time or wants_earliest_time or wants_latest_time
+        )
+        visible_slots = (
+            offered_slots[:response_slot_limit]
+            if narrowed_to_requested_times
+            else _spread_slots(offered_slots, response_slot_limit, local_tz)
+        )
         await write_tool_log(
             db=db,
             business_id=business_id,
@@ -802,7 +908,8 @@ async def get_availability(
                 "fallback_date_end": str(fallback_date_end) if fallback_date_end else None,
                 "fallback_slots_found": len(fallback_slots),
                 "fallback_provider_options_found": len(fallback_raw_slots),
-                "slots_returned": min(len(offered_slots), response_slot_limit),
+                "slots_returned": len(visible_slots),
+                "slots_offered_total": len(offered_slots),
                 "slot_labels": [
                     {
                         "label": slot.label(),
@@ -810,7 +917,7 @@ async def get_availability(
                         "provider_id": slot.provider_id,
                         "start_time": slot.start.isoformat(),
                     }
-                    for slot in offered_slots[:response_slot_limit]
+                    for slot in visible_slots
                 ],
             },
         )
@@ -831,7 +938,6 @@ async def get_availability(
             )
             return f"No open slots found for {service.name} {date_preference}. Try a different time range or let the customer know you'll call back to schedule."
 
-        visible_slots = offered_slots[:response_slot_limit]
         await _save_last_offered_slots(
             conversation_id=current_conversation_id.get(None),
             service_name=service.name,
@@ -848,9 +954,13 @@ async def get_availability(
 
         # Include provider_id and ISO start_time so the agent can pass them
         # directly to create_booking without having to guess or invent values.
+        # Never claim the listed slots are the only bookable ones: the list is capped
+        # for the customer's benefit, not because the rest of the day is taken. Keep
+        # the anti-hallucination guard (book only what the tool returned) and let the
+        # coverage note below say how much of the day these two represent.
         lines = [
             f"Available slots for {service.name}:",
-            "Only the slots listed below are currently bookable. Do not offer or book any date/time not listed here.",
+            "Only offer or book times this tool has returned — never invent a date or time.",
         ]
         if relative_direction == "near" and relative_anchor_time:
             lines.append(
@@ -870,6 +980,17 @@ async def get_availability(
                 f" | provider_id={slot.provider_id}"
                 f" | start_time={slot.start.isoformat()}"
             )
+        # Around/close-to and earliest/latest answers are deliberately narrowed to
+        # the times asked for, so a count of "open times" would misdescribe them.
+        if not narrowed_to_requested_times:
+            coverage_note = _coverage_note(
+                offered_slots,
+                visible_slots,
+                local_tz,
+                complete=lookup_limit is None,
+            )
+            if coverage_note:
+                lines.append(coverage_note)
         return "\n".join(lines)
 
     except Exception as exc:

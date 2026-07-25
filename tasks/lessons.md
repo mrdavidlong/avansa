@@ -847,3 +847,68 @@ test suite builds its SQLite schema from the models via
 3. If only *some* dashboard tiles are empty, suspect a 500 on one
    endpoint, not a global outage: check each API route's status code; the
    broken one points at the changed table.
+
+---
+
+## L17 — Never share one AsyncSession across parallel LLM tool calls
+
+**Trigger:** an agent turn where the model emits more than one tool call
+(e.g. `create_lead` + `get_availability`), with every tool reading the same
+session out of a ContextVar.
+
+**Mistake to avoid:** assuming LangGraph runs tools sequentially. It fans
+them out with `asyncio.gather`, and `AsyncSession` is not safe for
+concurrent use. The loud failure is *"This session is provisioning a new
+connection; concurrent operations are not permitted"*; the quiet one is a
+**lost write** — one coroutine's flush clears the unit-of-work bookkeeping
+for an attribute another just set, so the UPDATE never happens and nothing
+raises. In prod this dropped
+`conversations.state_json["last_offered_slots"]`, which blanked the next
+turn's state prompt and its refinement safety net, and the agent told a
+customer a wide-open day had only two 8 AM slots. It survived a month
+because the one trace it left — `tool_log.write_failed` — was logged at
+`warning` with no conversation id.
+
+**Rule:**
+
+1. Any tool body that touches the shared session runs under a per-turn
+   `asyncio.Lock` (`@serialize_session` in `app/agents/context.py`). Tools
+   are DB-bound, so serializing costs nothing.
+2. Don't "fix" this by disabling parallel tool calls on the model — it is
+   provider-specific, reverts silently on a model or library change, and
+   leaves the session unsafe.
+3. Write conversation state with an explicit `await db.flush()`. A pending
+   write that another coroutine can discard is indistinguishable from a
+   write that never happened.
+4. Diagnostic recipe: `conversations.system_prompt ILIKE '%current
+   conversation state%'` on the affected turn. False when slots were
+   already offered = the state write was lost, and every "call the tool
+   again" instruction was missing from that turn's prompt.
+
+---
+
+## L18 — A tool must never assert exhaustiveness over a list it truncated
+
+**Trigger:** a tool that queries more results than it returns — availability
+slots, search hits, catalog items — and prepends instructions to the model.
+
+**Mistake to avoid:** `get_availability` looked up 6 slots, showed 2, and
+labelled them *"Only the slots listed below are currently bookable. Do not
+offer or book any date/time not listed here."* The model believed it and
+told a customer a day with 18 openings was full. The sentence was written
+as an anti-hallucination guard, but it silently doubled as a factual claim
+about the calendar that the tool had no basis for.
+
+**Rule:**
+
+1. Separate the two jobs. Constraint: *"only book times this tool
+   returned."* Fact: *"showing 2 of 18 open times on Monday July 27 (8:00
+   AM to 4:30 PM)."* Never let one sentence do both.
+2. If the response reports a count, the lookup behind it must be uncapped
+   for that scope. Cap multi-day scans, not the day you're describing.
+3. Truncate by *spread*, not by *head*: two adjacent 30-minute starts read
+   as "we're nearly full" even without a false claim.
+4. Domain sanity check before shipping: the tool said "no afternoon
+   availability" while `provider_availability` said 8:00–18:00 with zero
+   bookings. Any answer contradicting the source tables is a bug, however
+   confidently the model phrased it.
