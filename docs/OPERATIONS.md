@@ -62,7 +62,7 @@ A `500` almost always means a bad env var — check Railway's deploy logs.
 ## 2. The audit trail: `tool_logs`
 
 Every tool the agent calls writes a row via
-[`write_tool_log`, `tool_logger.py:16`](../api/app/agents/tools/tool_logger.py#L16):
+[`write_tool_log`, `tool_logger.py:17`](../api/app/agents/tools/tool_logger.py#L17):
 `tool_name`, `input_json`, `output_json`, `error`, `business_id`, `created_at`.
 Some admin actions log here too (e.g. `admin_business_switch`). It's **append-only**
 — the durable "what did the AI actually do" record.
@@ -200,12 +200,58 @@ The ones actually worth keeping in your head (symptom → cause → fix):
 | **API won't start / DB connection errors on Railway** | Using the IPv6 direct Supabase host (Railway can't reach it) | Use the Supabase **Session pooler** URI (`…pooler.supabase.com:5432`, user `postgres.<ref>`). |
 | **500s or "relation does not exist" in prod** | Migrations not applied to the prod DB | `make migrate-prod` (reads `api/.env.prod`). |
 | **AI won't ask a time or book anything** | `booking_mode` is `none` (the default for a new business — pure message-taker) | Settings → Appointment Booking; pick `booking_link` or `calendar`. |
+| **AI says a day is full, or won't offer a requested time of day** | Either the agent dropped the customer's constraint before calling the tool, or the calendar really is booked | See "Availability answers that look wrong" below — one log line tells you which. |
 | **Phone agent "paused," no tools** | `agents.voice_agent_enabled = false` | Settings → Concierge Agent → enable; it redeploys to Vapi. |
 | **Knowledge search gives generic answers (dev)** | No `OPENAI_API_KEY`, so chunks were stored without embeddings and search degrades | Set the key and re-index the source; not an error, just degraded search. |
 | **Google-calendar changes stop syncing into Avansa** | The watch subscription lapsed (see ARCHITECTURE.md §6 "Known limitation"), or `WEBHOOK_URL` isn't a public HTTPS URL | Reconnect Google (or `POST /integrations/google/subscribe`); ensure `WEBHOOK_URL` is set (ngrok in dev). Outbound Avansa→Google still works meanwhile. |
 | **Vapi/Twilio can't reach local dev** | No public tunnel to `localhost:8000` | Run `ngrok http 8000` and set `WEBHOOK_URL` to its HTTPS URL + the provider's webhook config. |
 | **CORS errors from the dashboard in prod** | `CORS_ORIGINS` still points at localhost | Set it to the real dashboard origin (Railway Variables). |
 | **`make dev` can't connect to Postgres (dev)** | Postgres not running, or a second Postgres install shadowing it on `PATH` | `brew services start postgresql@18`; remove any other Postgres (Postgres.app, etc.) to avoid PATH conflicts (README). |
+
+### Availability answers that look wrong
+
+When a customer is told a day is full, or a "do you have anything in the
+afternoon?" gets brushed off, the question to settle first is **whether the tool
+was even asked the right thing**. These structlog events answer it:
+
+| Event | What it tells you |
+|---|---|
+| `get_availability.date_resolved` | The `date_preference` the agent **actually passed**, and the date range it resolved to |
+| `availability.request` | `limit`, `local_start_hour` / `local_end_hour`, business tz, service duration |
+| `availability.result` | `slots_found`, `slots_skipped_past`, `slots_skipped_overlap`, first/last slot |
+| `availability.existing_bookings` | What blocked slots, in local time |
+| `tool_log.write_failed`, `get_availability.error`, `run_chat_turn.error` | Failures the customer never sees — always worth grepping |
+
+**The triage rule:** if the customer's words ("afternoon", "after 3") are missing
+from `date_resolved.date_preference`, it's an agent/state bug. If they're there
+and `availability.result` reports `slots_found=0`, it's a calendar/data question
+— check provider windows and bookings.
+
+Straight from the DB, no Railway access needed (`api/.env.prod` → `DATABASE_URL`,
+drop the `+asyncpg`):
+
+```sql
+-- what the tools were asked and answered (tool_logs has no conversation_id yet,
+-- so bound it by the conversation's time window)
+select created_at, tool_name, input_json, output_json, error from tool_logs
+where business_id = :biz and created_at between :start and :end order by created_at;
+
+-- did the agent even know about the slots it had already offered?
+select state_json ? 'last_offered_slots'                        as has_slots,
+       system_prompt ilike '%current conversation state%'        as has_state_block
+from conversations where id = :conversation_id;
+
+-- ground truth: was the day actually open?
+select p.name, pa.weekday, pa.start_time, pa.end_time
+from providers p join provider_availability pa on pa.provider_id = p.id
+where p.business_id = :biz;
+```
+
+`has_state_block = false` on a turn where slots had already been offered means
+the conversation-state write was lost, so every "call get_availability again"
+instruction was missing from that turn's prompt. `output_json.slots_offered_total`
+on the `get_availability` row is the count of times that were genuinely open —
+compare it against what the customer was told.
 
 ---
 
