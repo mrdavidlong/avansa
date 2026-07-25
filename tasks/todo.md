@@ -1,112 +1,88 @@
-# Docs sync — bring docs current with prod deploy + today's fixes
+# Enable LangSmith tracing for the chat agent
 
-> ✅ **COMPLETE — verified 2026-06-05.** All Tier 1 + Tier 2 items below
-> are done and committed; checkboxes are ticked to match the Review
-> section at the bottom (they had been left unchecked, which made this
-> queue look pending). Spot-checked the four highest-value claims against
-> the live docs: only the one intentional `middleware.ts` mention remains
-> in `docs/PRODUCTION_SETUP.md`, no `(TBD)` on prod domains in `README.md`,
-> `ARCHITECTURE.md` uses `/api/v1/vapi/webhook`, and the
-> `provision_phones.py` bulk subsection exists in `docs/vapi-setup.md`.
-> Tier 3 is intentionally deferred. Nothing actionable here.
+> **Status: PLANNED — not started.** Approach approved; implementation paused so
+> we can come back to it. Full plan (context, code snippets, rationale) lives at
+> `~/.claude/plans/let-s-enable-langsmith-peaceful-eich.md`. This file is the
+> resumable checklist.
 
-## Tier 1 — actively misleading (would steer a new contributor wrong)
+**Goal:** every concierge web-chat turn and lead-summary LLM call shows up in
+LangSmith as a named, tenant-filterable trace, in dev and prod. Off by default
+(no key = zero behavior change). Voice stays out of scope (Vapi runs the model in
+its own process). No new dependencies — `langsmith` is already resolved via
+`langchain-core`.
 
-- [x] **`docs/vapi-setup.md` § "Webhook secret (production)"** — completely rewrite.
-      Current text says "open the assistant → Server → set a Webhook Secret"
-      (per-assistant approach we explicitly moved away from). Real prod:
-      org-level Custom Credential under Settings → Integrations →
-      Server Configuration → Bearer Token, bound from Settings →
-      Organization → General → Authorization. Document the multi-auth
-      validator (`X-Vapi-Secret`, `Authorization: Bearer`, `X-Vapi-Signature`
-      HMAC) and the dev short-circuit on `ENV=dev`. Cross-link from
-      `PRODUCTION_SETUP.md`.
+**Key gotcha driving the design:** pydantic-settings reads `.env` into the
+`Settings` object only; the LangSmith SDK reads `os.environ` directly. So the
+`LANGCHAIN_*` vars in `.env` do nothing in dev unless something exports them into
+the process env. Milestone 1 closes that gap explicitly.
 
-- [x] **`docs/PRODUCTION_SETUP.md` Step 5** — references
-      `web/app/middleware.ts` (file deleted today). Replace with the current
-      layout/per-page `requireAuth()` pattern (`lib/require-auth.ts`).
+---
 
-- [x] **`web/app/README.md`** — same `middleware.ts` reference; update Auth
-      section to describe `requireAuth()` + `redirectIfAuthed()` helpers and
-      the cookie-clearing logic that just shipped (L8 context).
+## Milestone 1 — Code + tests (pause here for review)
 
-- [x] **`docs/ARCHITECTURE.md` § "Endpoints" table (line ~290)** — lists
-      `/voice/webhook` + `/voice/tool-call` (never existed). Real endpoint is
-      `POST /api/v1/vapi/webhook`, single handler for both lifecycle events
-      and tool calls. One-line fix.
+- [ ] **`api/app/core/config.py`** — declare 3 fields on `Settings`:
+      `langchain_tracing_v2: bool = False`, `langchain_api_key: str | None = None`,
+      `langchain_project: str = "avansa-dev"`. (Currently undeclared; `extra="ignore"`
+      swallows them.)
+- [ ] **`api/app/main.py`** — add `configure_langsmith()` helper that, when tracing
+      is enabled AND a key is present, exports the 3 vars into `os.environ` via
+      `os.environ.setdefault(...)` (setdefault so real shell/prod env wins). Call it
+      at module load; add `tracing_active=<bool>` to the existing
+      `log.info("avansa.startup", …)` event (mirrors the `sms_creds_loaded` pattern).
+- [ ] **`api/app/agents/graph.py:442`** — add `config={run_name, metadata, tags}` to
+      the concierge `agent.ainvoke`. `run_name="concierge_chat_turn"`;
+      `metadata={business_id, conversation_id, booking_mode: mode,
+      llm_provider: settings.llm_provider}`; `tags=["concierge","web_chat"]`.
+      (`settings`, `business_id`, `conversation_id`, `mode` all already in scope;
+      `settings` imported at graph.py:28.)
+- [ ] **`api/app/agents/summarize.py:93`** — add `config={run_name:"lead_summary",
+      metadata:{business_id: conv.business_id, conversation_id: conv.id, lead_id},
+      tags:["summarize","lead"]}` to the `llm.ainvoke`. (`conv` loaded at
+      summarize.py:61; `lead_id` is a param.)
+- [ ] **`.env.example`** — the 3 keys already exist (lines 70-73); add a one-line
+      note that they're exported to `os.environ` at startup and that
+      `LANGCHAIN_TRACING_V2=true` alone is inert without a key.
+- [ ] **Tests** — assert `configure_langsmith()` returns False (and doesn't touch
+      `os.environ`) with no key; returns True and sets the 3 vars when enabled+keyed;
+      `setdefault` doesn't clobber a pre-set env var. Metadata-passthrough can reuse
+      the `FakeAgent` pattern in `api/tests/agents/test_graph_availability_refinement.py`.
+- [ ] **Verify:** (a) `make dev` with no key → startup log `tracing_active=false`,
+      `/healthz` ok; (b) key set in `api/.env` → `tracing_active=true`,
+      `os.environ["LANGCHAIN_API_KEY"]` populated; (c) with a real key, drive one
+      chat turn + one lead summary → `avansa-dev` project shows a
+      `concierge_chat_turn` run and filtering by `business_id` returns it.
+      ⚠ The live-trace check (c) needs a real LangSmith key in `api/.env` first.
+- [ ] `ruff check` + `ruff format --check` + `make test` (CI has no key →
+      `tracing_active=false`, config kwargs inert, existing 328 tests unaffected).
 
-## Tier 2 — drift that hurts the next contributor a little
+## Milestone 2 — Docs
 
-- [x] **`README.md`** — Deployment table line 200-205. Drop "(TBD)" from
-      `app.avansa.ai` and `api.avansa.ai`; both are live with valid certs.
-      Update Status block (line 209-212) to "May 2026 → prod-deployed,
-      pilot-ready" instead of "skeletons in place."
+- [ ] **NEW `docs/LANGSMITH_SETUP.md`** — per-integration setup doc (sibling of
+      `LLM_KEYS_SETUP.md`). One-time steps ONLY live here: create API key, pick
+      `avansa-dev`/`avansa-prod` projects, dev `.env` block + `tracing_active` check,
+      Railway vars, the prod-privacy caveat (transcripts → third party), verify step.
+- [ ] **`docs/ARCHITECTURE_DETAILS.md`** — new self-contained section
+      **"LangSmith Tracing — how it works"** (add to TOC, lines 10-24). The mechanics
+      narrative: auto-instrumentation (global tracer captures every LangChain run, no
+      per-call wiring); the env→`os.environ` plumbing detail; trace anatomy
+      (reason → tool → result span tree with latency/tokens); tenant tagging via
+      `config={metadata}`; the Vapi boundary (voice model runs in Vapi, untraceable);
+      relationship to `tool_logs` (durable audit vs. rich visual trace).
+- [ ] **`docs/ARCHITECTURE.md`** — §11 "Tracing" (lines 576-591): flip future→present
+      ("enabled"), short summary + links to `LANGSMITH_SETUP.md` (setup) and the new
+      DETAILS section (how it works). Version table row (line 58): ⏳ V1.5 → ✅.
+- [ ] **`docs/OPERATIONS.md`** — §4 (lines 116-132): trim to "how to turn it on" +
+      what's wired, link to `LANGSMITH_SETUP.md` instead of re-listing steps. Add new
+      subsection **"Using the LangSmith UI"** (daily-use how-tos: read a run, filter
+      by `business_id`/`conversation_id`, latency/token/cost, error triage,
+      run_name/tag filtering). §7 gaps (lines 217-218): update the "not wired in code"
+      bullet to "wired, opt-in via key".
 
-- [x] **`docs/vapi-setup.md` § "Connecting a business to Vapi"** — currently
-      only documents the dashboard "Get Your AI Phone Number" flow.
-      Add a "Bulk-provision via script" subsection pointing at
-      `api/scripts/provision_phones.py` with the prod invocation pattern
-      and the idempotency check (skips only when both `vapi_phone_number`
-      AND `vapi_phone_number_id` are set — per L5).
+---
 
-- [x] **`docs/PRODUCTION_SETUP.md` Step 2c VAPI block** — `VAPI_WEBHOOK_SECRET`
-      currently buried in one-line table entry. Expand: how to generate
-      (`python -c "import secrets; print(secrets.token_urlsafe(48))"`),
-      that it must match what's bound in the org-level Custom Credential,
-      and what symptoms a mismatch produces (401 on every webhook, dashboard
-      shows zero new conversations/leads after a call).
+## Open decision when resuming
 
-## Tier 3 — defer unless asked
-
-- `docs/ARCHITECTURE_DETAILS.md` — haven't read it yet for staleness;
-  it's 29KB, scanning that costs context. Skip unless user calls it out.
-- `docs/PRD.md` — product spec, no prod-deploy implications.
-- `CHANGES.md` — assumptions log for one feature branch; not a general
-  changelog. Don't expand its scope.
-- `CONTRIBUTING.md` — haven't checked; likely fine.
-- `vapi/README.md` — already current after recent edits per skim.
-- `api/README.md` — verified the `X-Avansa-Dev-Admin` flow it documents
-  still works (`api/app/core/auth.py:236`). Current.
-
-## Out of scope (different task, deferred)
-
-- Company name in left nav, first/last name on `users`, profile editing.
-- Google OAuth Calendar integration runbook.
-
-## Review section
-
-All 7 planned tasks completed plus one drive-by:
-
-1. ✅ `docs/vapi-setup.md` — rewrote "Webhook secret" → "Webhook
-   authentication" with org-level Custom Credential flow, the 3 accepted
-   auth shapes the validator supports, mismatch symptoms, and the
-   `.env` inline-comment trap.
-2. ✅ `docs/PRODUCTION_SETUP.md` Step 5 — removed `middleware.ts`
-   references; documented `requireAuth()` + `redirectIfAuthed()` and
-   the `BusinessSwitcher` cookie-clearing behavior.
-3. ✅ `web/app/README.md` — Auth section, data-fetching pattern (removed
-   "demo fallback" — that's gone now), and TODO checkbox all updated.
-4. ✅ `docs/ARCHITECTURE.md` endpoints table — `/voice/webhook` →
-   `/api/v1/vapi/webhook`, with the message-type list and auth pointer.
-5. ✅ `README.md` — dropped "(TBD)" from both prod domains; added Vapi
-   prod-org line; replaced "skeletons in place" with "pilot-ready."
-6. ✅ `docs/vapi-setup.md` — added "Bulk-provision via script
-   (`provision_phones.py`)" subsection with prod invocation, idempotency
-   rule (the L5 lesson), and Vapi inventory failure mode.
-7. ✅ `docs/PRODUCTION_SETUP.md` Step 2c — added dedicated
-   `VAPI_WEBHOOK_SECRET` callout with generation command, mismatch
-   symptoms, and `.env` inline-comment warning.
-8. ✅ **Drive-by**: `docs/SUPABASE_SETUP.md:487` had one more stale
-   `middleware.ts` reference in the Reference section — updated to
-   point at `lib/require-auth.ts` and `login-form.tsx`.
-
-Verification: `git diff --stat` shows 6 files. `grep -rn middleware.ts
-docs/` returns one intentional mention in `docs/PRODUCTION_SETUP.md`
-Step 5 (the **No `middleware.ts`** callout that explains the deletion)
-— every stale "use middleware.ts" instruction is gone. No "(TBD)" on
-prod domain entries, no per-assistant "Server Secret" instructions
-remain as primary.
-
-Next-day backlog still pending (out of scope today): company name in
-left nav (component already fetches it via `api.getBusiness()`),
-first/last name on `users`, profile editing, Google OAuth Calendar.
+- **Commits:** not yet decided — default is no commit until asked. Confirm whether
+  to commit per-milestone or leave the working tree for review.
+- **Prod tracing on now vs. deferred:** privacy tradeoff (transcripts to a third
+  party) — user's call before enabling in prod.
