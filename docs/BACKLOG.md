@@ -111,6 +111,35 @@ config-driven authoring, RAG, orchestration).
     be captured. Found while smoke-testing prod on 2026-07-25. Touch points:
     `concierge.j2` intake block; a golden conversation covering out-of-order intake
     (see item 2).
+16. **Escalations are invisible in the dashboard** — `handoff_to_human`
+    (`api/app/agents/tools/messaging.py:27`) only writes a `tool_logs` row; it never
+    marks the conversation or the lead, and there's no tool-log viewer yet (item 4),
+    so an owner can only find an escalation by reading the transcript. The agent
+    promises the customer "a team member will follow up" (PRD §11 trust) and nothing
+    in the product makes that promise reachable — the comment at `messaging.py:51-54`
+    already concedes this. **Design — keep escalation orthogonal to
+    `conversations.status`.** `status` is a phone-session lifecycle field (`"open"` at
+    creation, `chat.py:98`/`vapi.py:180`; `"closed"` only at end of call,
+    `vapi.py:423`/`:532`; web chat never closes), so a `status="escalated"` value would
+    be overwritten by `"closed"` seconds after the most common case — an end-of-call
+    handoff. Instead add `conversations.escalated_at` / `escalation_reason` /
+    `escalation_resolved_at` (one Alembic migration; index `escalated_at`), giving
+    *none / needs human / handled* plus an audit trail and a queryable handoff rate for
+    item 2. `handoff_to_human` sets them — it already runs with
+    `current_conversation_id` in context on both the chat and Vapi paths, but must
+    guard the non-UUID fallback at `vapi.py:327` (`conversation_id = call_id`). Derive the **lead** flag from its
+    linked conversations rather than copying it onto the lead, so handoffs that fire
+    *before* `create_lead` (out-of-scope calls) still show. UI: amber "Needs human"
+    badge on the Inbox list + detail and the Leads list + detail — the dead
+    `escalated` branch in `statusBadgeClass` (`web/app/app/inbox/page.tsx:14-18`,
+    `inbox/[id]/page.tsx:14-18`) becomes reachable; reuse the `needsFollowup` banner
+    shape at `leads/[id]/page.tsx:178-193`. Plus a "Mark handled" server action
+    mirroring `updateStage` (`leads/[id]/page.tsx:82-87`) — without it every escalation
+    stays amber forever and the badge stops meaning anything — and a "Needs human"
+    Inbox filter copying the `searchParams` pattern at `bookings/page.tsx:25-33`. Tests:
+    new `api/tests/agents/test_handoff_to_human.py` following the ContextVar setup in
+    `tests/agents/test_lead_tools.py:1-72`. ~1 day. Found while reviewing the handoff
+    path on 2026-07-25.
 
 ## Original build list (mostly done)
 
