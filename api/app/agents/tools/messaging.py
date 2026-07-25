@@ -13,6 +13,7 @@ from app.agents.context import (
     current_conversation_id,
     current_source,
     db_session,
+    serialize_session,
 )
 from app.agents.tools.tool_logger import write_tool_log
 from app.models import Business, Conversation, Customer, Message, business_booking_link_url
@@ -22,6 +23,7 @@ log = structlog.get_logger()
 
 
 @tool
+@serialize_session
 async def handoff_to_human(reason: str) -> str:
     """Escalate this conversation to a human team member.
 
@@ -58,6 +60,7 @@ async def handoff_to_human(reason: str) -> str:
 
 
 @tool
+@serialize_session
 async def send_booking_link(customer_phone: str = "") -> str:
     """Share the business's online booking link so the customer can schedule themselves.
 

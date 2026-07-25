@@ -6,6 +6,7 @@ The difference is how messages arrive and how results are persisted.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from app.agents.context import (
     current_conversation_id,
     current_source,
     db_session,
+    tool_session_lock,
 )
 from app.agents.tools import get_tools
 from app.core.config import settings
@@ -380,10 +382,14 @@ async def run_chat_turn(
         conversation.system_prompt = system_prompt
         await db.flush()
 
-    # Set context variables so tools can access the DB session and IDs.
+    # Set context variables so tools can access the DB session and IDs. The lock
+    # keeps parallel tool calls (LangGraph fans out the tool calls in one
+    # assistant message with asyncio.gather) off each other's toes on the shared
+    # session — see context.serialize_session.
     token_db = db_session.set(db)
     token_biz = current_business_id.set(business_id)
     token_conv = current_conversation_id.set(conversation_id)
+    token_lock = tool_session_lock.set(asyncio.Lock())
 
     try:
         # Load the business once so we know which tools to wire in (skip
@@ -474,6 +480,7 @@ async def run_chat_turn(
         db_session.reset(token_db)
         current_business_id.reset(token_biz)
         current_conversation_id.reset(token_conv)
+        tool_session_lock.reset(token_lock)
 
 
 async def run_vapi_tool_call(

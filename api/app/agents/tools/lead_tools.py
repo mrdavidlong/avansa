@@ -14,6 +14,7 @@ from app.agents.context import (
     current_conversation_id,
     current_source,
     db_session,
+    serialize_session,
 )
 from app.agents.tools.tool_logger import write_tool_log
 from app.models import (
@@ -47,6 +48,7 @@ def _backfill_customer_address(customer: Customer, address: str) -> bool:
 
 
 @tool
+@serialize_session
 async def create_lead(
     customer_name: str,
     customer_phone: str,
@@ -321,6 +323,7 @@ async def create_lead(
 
 
 @tool
+@serialize_session
 async def update_lead_change_request(
     request_type: str,
     note: str,
@@ -522,6 +525,7 @@ async def update_lead_change_request(
 
 
 @tool
+@serialize_session
 async def update_lead_intake(
     lead_id: str,
     intake_details: dict[str, Any] | None = None,
@@ -604,6 +608,7 @@ async def update_lead_intake(
 
 
 @tool
+@serialize_session
 async def update_customer_contact(
     phone: str = "",
     name: str = "",

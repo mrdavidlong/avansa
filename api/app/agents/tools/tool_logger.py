@@ -8,6 +8,7 @@ from typing import Any
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.context import current_conversation_id
 from app.models import ToolLog
 
 log = structlog.get_logger()
@@ -46,5 +47,16 @@ async def write_tool_log(
         db.add(row)
         await db.flush()
     except Exception as exc:
-        # Never let logging failures break the agent.
-        log.warning("tool_log.write_failed", tool=tool_name, error=str(exc))
+        # Never let logging failures break the agent — but log loudly. A failure
+        # here means the session itself is unhappy (it is the only shared piece of
+        # state a tool can corrupt), so the tool's own DB writes are suspect too.
+        # This was the only trace left when a concurrent-session error silently
+        # dropped a conversation-state write in production, and at warning level
+        # with no conversation id it was easy to miss.
+        log.error(
+            "tool_log.write_failed",
+            tool=tool_name,
+            business_id=business_id,
+            conversation_id=current_conversation_id.get(None),
+            error=str(exc),
+        )

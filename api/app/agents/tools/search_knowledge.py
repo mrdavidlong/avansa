@@ -10,7 +10,7 @@ import structlog
 from langchain_core.tools import tool
 from sqlalchemy import text
 
-from app.agents.context import current_business_id, db_session
+from app.agents.context import current_business_id, db_session, serialize_session
 from app.agents.tools.tool_logger import write_tool_log
 
 log = structlog.get_logger()
@@ -38,6 +38,7 @@ async def _embed(query: str) -> list[float] | None:
 
 
 @tool
+@serialize_session
 async def search_knowledge(query: str) -> str:
     """Search the business knowledge base for supplemental business-specific information.
 

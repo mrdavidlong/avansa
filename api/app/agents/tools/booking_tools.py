@@ -6,7 +6,12 @@ import structlog
 from langchain_core.tools import tool
 from sqlalchemy import select
 
-from app.agents.context import current_business_id, current_conversation_id, db_session
+from app.agents.context import (
+    current_business_id,
+    current_conversation_id,
+    db_session,
+    serialize_session,
+)
 from app.agents.tools.tool_logger import write_tool_log
 from app.models import Booking, Business, Conversation, Lead, Provider, ServiceCatalogItem
 
@@ -218,6 +223,7 @@ async def _save_last_availability_intent(
         "relative_direction": relative_direction,
     }
     conversation.state_json = state
+    await db.flush()
 
 
 async def _save_last_offered_slots(
@@ -278,10 +284,15 @@ async def _save_last_offered_slots(
         "local_end_hour": local_end_hour,
         "relative_direction": relative_direction,
     }
-    # No explicit flush — SQLAlchemy tracks the dirty object and commits it with
-    # the session at end of request. Flushing here races with concurrent tool calls
-    # that share the same session (LangGraph parallel execution).
+    # Flush immediately rather than leaving the write pending until the end of the
+    # request. The next turn's system prompt AND the availability-refinement safety
+    # net in graph.py both key off last_offered_slots, so losing it silently makes
+    # the agent answer scheduling questions from a stale, partial list. A pending
+    # write used to be dropped whenever another tool in the same turn flushed
+    # concurrently; @serialize_session now prevents that overlap, and flushing here
+    # means any remaining failure surfaces as an error instead of a missing key.
     conversation.state_json = state
+    await db.flush()
 
 
 async def _last_availability_intent(
@@ -490,6 +501,7 @@ def _parse_date_preference(preference: str, today: "date | None" = None) -> tupl
 
 
 @tool
+@serialize_session
 async def get_availability(
     service_type: str,
     date_preference: str = "this week",
@@ -873,6 +885,7 @@ async def get_availability(
 
 
 @tool
+@serialize_session
 async def create_booking(
     lead_id: str,
     provider_id: str,
@@ -1191,6 +1204,7 @@ async def _active_booking_for_lead(db, biz_uuid, lead_uuid):
 
 
 @tool
+@serialize_session
 async def reschedule_booking(
     lead_id: str,
     new_start_time: str,
@@ -1369,6 +1383,7 @@ async def reschedule_booking(
 
 
 @tool
+@serialize_session
 async def cancel_booking(
     lead_id: str,
     reason: str | None = None,
