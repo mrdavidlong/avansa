@@ -267,17 +267,17 @@ how tone maps to prompt text, and the exact deploy-to-Vapi mechanics — is in
 loop *reason → use a tool → read the result → repeat* until the agent has an
 answer. LangGraph runs that loop for us; the LLM decides which tool to call.
 
-Each web-chat turn ([`run_chat_turn`](../api/app/agents/graph.py#L339)):
+Each web-chat turn ([`run_chat_turn`](../api/app/agents/graph.py#L341)):
 1. Load the conversation's prior `messages` from Postgres and convert them to the
    LLM's message format
-   ([`_db_messages_to_langchain`](../api/app/agents/graph.py#L241)).
+   ([`_db_messages_to_langchain`](../api/app/agents/graph.py#L243)).
 2. Render the system prompt fresh from the `agents` + `businesses` +
    `service_catalog_items` rows (see §4).
 3. Build the agent for this turn and run its loop, calling tools as needed.
 4. Save the AI's final reply back to `messages`.
 
 The core wiring is deliberately tiny — one call builds the whole graph
-([`graph.py:399`](../api/app/agents/graph.py#L399)):
+([`graph.py:405`](../api/app/agents/graph.py#L405)):
 
 ```python
 mode = business_booking_mode(business)      # e.g. "calendar" or "none"
@@ -306,13 +306,13 @@ mode; every call is recorded in `tool_logs`.
 | Tool | What it does |
 |---|---|
 | [`search_knowledge`](../api/app/agents/tools/search_knowledge.py) | Searches the owner's documents (see §8) |
-| [`create_lead`](../api/app/agents/tools/lead_tools.py#L16) | Creates the customer + lead record |
+| [`create_lead`](../api/app/agents/tools/lead_tools.py#L52) | Creates the customer + lead record |
 | [`update_lead_intake`](../api/app/agents/tools/lead_tools.py) | Saves extra intake details + a short conversation summary |
-| [`update_lead_change_request`](../api/app/agents/tools/lead_tools.py#L324) | **Non-calendar modes only.** When a customer wants to reschedule or cancel but the business isn't on the built-in calendar, the AI can't touch a real appointment — so this flags their existing lead as a change/cancel request for the owner to action. *(The name is opaque; a rename to something like `record_reschedule_or_cancel_request` is in BACKLOG — it's a code change touching the tool registry, the prompt, and the Vapi schema.)* |
+| [`update_lead_change_request`](../api/app/agents/tools/lead_tools.py#L327) | **Non-calendar modes only.** When a customer wants to reschedule or cancel but the business isn't on the built-in calendar, the AI can't touch a real appointment — so this flags their existing lead as a change/cancel request for the owner to action. *(The name is opaque; a rename to something like `record_reschedule_or_cancel_request` is in BACKLOG — it's a code change touching the tool registry, the prompt, and the Vapi schema.)* |
 | [`send_booking_link`](../api/app/agents/tools/messaging.py) | Shares the owner's scheduling link (texts it on phone, pastes it in chat) |
 | [`get_availability`](../api/app/agents/tools/booking_tools.py) | **Calendar mode.** Returns open slots |
 | [`create_booking`](../api/app/agents/tools/booking_tools.py) / `reschedule_booking` / `cancel_booking` | **Calendar mode.** Books/moves/cancels a real appointment |
-| [`handoff_to_human`](../api/app/agents/tools/messaging.py#L25) | Escalates to a person: logs the escalation and returns a message for the agent to deliver. In V1 this does **not** transfer the call — the agent just says a human will follow up |
+| [`handoff_to_human`](../api/app/agents/tools/messaging.py#L27) | Escalates to a person: logs the escalation and returns a message for the agent to deliver. In V1 this does **not** transfer the call — the agent just says a human will follow up |
 
 Deep dive (the tool-selection mechanism, the ContextVar trick that lets
 module-level tools reach the DB, the full memory model, and the phone vs. chat
