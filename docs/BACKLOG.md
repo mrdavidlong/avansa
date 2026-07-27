@@ -196,6 +196,26 @@ config-driven authoring, RAG, orchestration).
     restart, which needs an age cap so a visitor returning days later doesn't resume
     a stale thread. Note this is *within-session* continuity only; recognizing a
     returning customer across sessions is item 6. Found 2026-07-26.
+21. **Provider assignment is an accident of sort order, and ignores skills** — when
+    two providers are free at the same time, `_dedupe_slots_by_time`
+    (`booking_tools.py:22`) keeps the first slot per `(start, end)`, so the winner is
+    decided by whatever order the list happens to be in. On the normal path that's
+    `(start, provider_name)` (`:818`) — the **alphabetically first** name wins every
+    contested slot. On the around-a-time path the sort is by distance from the anchor
+    only (`:810`), so ties fall back to Postgres row order; the provider query has no
+    `ORDER BY` (`agents/adapters/native.py:74`), so that is unspecified. Three
+    consequences: no assignment policy was ever chosen; **no load balancing** (one
+    tech is booked solid before another gets anything); and **`skills_json` is never
+    read** — it's seeded and exposed via the API (`schemas/__init__.py:263`) but the
+    availability walk loads *all* providers, so anyone can be booked for any service.
+    Fix, in order: (a) filter by skill — a correctness gate, do this first; (b) rank
+    explicitly, least-loaded-first (fewest booked minutes that day) as the default,
+    or round-robin as a cheaper approximation; (c) stable final tiebreak on
+    `provider.id` so repeat requests are reproducible. The ranking step is also where
+    travel-time optimization belongs later ("prefer the tech already working near
+    that address"), which is the real win for field service. Note the customer never
+    picks a tech today — dedupe hides the alternatives — and that stays the right V1
+    call. Documented in `docs/ARCHITECTURE_DETAILS.md` §7; found 2026-07-27.
 
 ## Original build list (mostly done)
 

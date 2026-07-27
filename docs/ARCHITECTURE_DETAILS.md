@@ -788,6 +788,61 @@ provider**, so one provider's booking never blocks another; and only *our*
 bookings are considered, so a block placed directly on a connected Google calendar
 is invisible here.
 
+### Which provider gets picked when two are free
+
+Every free provider produces its own `Slot` for the same time window. The customer
+is only ever shown **one** option per time — `_dedupe_slots_by_time`
+([`booking_tools.py:22`](../api/app/agents/tools/booking_tools.py#L22)) keeps the
+first slot per `(start, end)` and drops the rest. So "which provider" is decided
+entirely by **what order the list is in when dedupe runs**, and that differs by
+path:
+
+| Path | Sort applied before dedupe | Effective winner |
+|---|---|---|
+| Normal request ("Wednesday", "afternoon", "latest") | `(slot.start, slot.provider_name)` ([`:818`](../api/app/agents/tools/booking_tools.py#L818)) | **Alphabetically first provider name** — Carlos beats Mike, every time |
+| Around-a-time ("around 2pm") | distance from the anchor only ([`:810`](../api/app/agents/tools/booking_tools.py#L810)) | **Whatever order Postgres returned the rows in** — `sorted` is stable, so ties keep input order |
+
+The input order itself is unspecified: the provider query has no `ORDER BY`
+([`agents/adapters/native.py:74`](../api/app/agents/adapters/native.py#L74)),
+unlike the dashboard's provider list, which does sort by name
+([`providers.py:27`](../api/app/api/v1/providers.py#L27)). Row order is usually
+insertion order in practice, but Postgres makes no guarantee and it can change
+after updates.
+
+**Three things this means today:**
+
+1. **There is no assignment policy.** Nobody chose "alphabetical" — it's a
+   tiebreaker in a sort that exists to order *times*, and provider choice falls
+   out of it. On the around-a-time path there's no tiebreaker at all.
+2. **No load balancing.** The same provider wins every contested slot until they
+   are fully booked; only then does the next one start appearing. Work piles onto
+   one tech while another sits empty.
+3. **Skills are ignored.** `providers.skills_json` is seeded and exposed in the
+   API ([`schemas/__init__.py:263`](../api/app/schemas/__init__.py#L263)) but no
+   code reads it for matching — the availability walk loads *all* providers for
+   the business. Any provider can be booked for any service, qualified or not.
+
+**What it should be.** The fix is to make assignment an explicit, ordered policy
+rather than a byproduct of sorting:
+
+- **Filter first** — drop providers whose `skills_json` doesn't cover the
+  requested service. This is a correctness gate, not a preference, and should
+  land before any balancing work.
+- **Then rank deterministically**, with the rule stated in one place instead of
+  implied by a sort key. Least-loaded-first (fewest booked minutes that day) is
+  the obvious default for field service and directly fixes the pile-up;
+  round-robin on booking count is a simpler approximation.
+- **Then break remaining ties stably** — by `provider.id`, so the same request
+  gives the same answer twice and the around-a-time path stops depending on row
+  order.
+- **Longer term**, the ranking is where travel time belongs: preferring the tech
+  already working near that address is the real optimization for HVAC/plumbing,
+  and it needs the same seam.
+
+Tracked as BACKLOG #21. Note this is separate from *offering* multiple providers
+— today dedupe means the customer never chooses a tech, which is the right V1
+call for a "just book me someone" flow.
+
 **Overlap check for `create_booking`** —
 [`_raise_if_overlap`, `native.py:251`](../api/app/adapters/booking/native.py#L251):
 the same gap buffer, but via a live DB query, so it catches bookings created since
