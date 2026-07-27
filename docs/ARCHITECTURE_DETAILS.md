@@ -344,7 +344,7 @@ what was already shown*:
   "local_start_time": null,     // customer named a band ("afternoon"), not a clock time
   "local_start_hour": 12,       // "afternoon" → 12:00–17:00 local
   "local_end_hour":   17,
-  "relative_direction": "after" // ⚠ substring false positive, see below — not a real "after" request
+  "relative_direction": null    // no earlier/later/around phrase in the request
 }
 ```
 
@@ -356,7 +356,7 @@ the hour bounds mean *the customer named a time-of-day band*:
 
 | Customer says | `local_start_time` | `local_start_hour` / `local_end_hour` | `relative_direction` |
 |---|---|---|---|
-| `"Wednesday afternoon"` | `null` | `12` / `17` | `"after"` ⚠ |
+| `"Wednesday afternoon"` | `null` | `12` / `17` | `null` |
 | `"tomorrow morning"` | `null` | `null` / `12` | `null` |
 | `"this evening"` | `null` | `17` / `null` | `null` |
 | `"how about 4pm?"` | `"16:00:00"` | `null` / `null` | `null` |
@@ -367,25 +367,28 @@ the hour bounds mean *the customer named a time-of-day band*:
 `10am`), so a phrase like "afternoon" leaves `local_start_time` null and falls
 through to `_time_preference_bounds` instead.
 
-⚠️ **"afternoon" trips the `"after"` matcher.** `_relative_time_direction` does
-plain substring tests ([`:259`](../api/app/agents/tools/booking_tools.py#L259)),
-and `"after"` is a substring of `"afternoon"` — so every afternoon request is
-recorded with `relative_direction: "after"`. Usually inert: the direction only
+**Why `_relative_time_direction` matches whole words.** It uses `\b`-anchored
+regexes ([`:254`](../api/app/agents/tools/booking_tools.py#L254)) rather than
+plain substring tests, because `"after"` is a substring of `"afternoon"`. With
+substring matching, every afternoon request was tagged
+`relative_direction: "after"`. That was inert on its own — the direction only
 filters when there's an anchor clock time to compare against
 ([`:754`](../api/app/agents/tools/booking_tools.py#L754) →
 [`:786`](../api/app/agents/tools/booking_tools.py#L786)), and "Wednesday
-afternoon" supplies none. But it is *not* inert when an earlier turn named a
+afternoon" supplies none — but *not* inert once an earlier turn had named a
 time, because a truthy direction makes the current turn **inherit the previous
 anchor** ([`:722`](../api/app/agents/tools/booking_tools.py#L722)):
 
 > "Anything around 2pm?" → … → "What about Wednesday afternoon?"
-> inherits `local_start_time = 14:00`, then keeps only slots strictly *after*
-> 2:00 PM and sorts by nearness to it — silently dropping the 12:00–2:00 PM
-> slots the customer just asked for.
+> inherited `local_start_time = 14:00`, then kept only slots strictly *after*
+> 2:00 PM and sorted by nearness to it — silently dropping the 12:00–2:00 PM
+> slots the customer had just asked for.
 
-Verified against the live helpers, not inferred. Fixing it means word-boundary
-matching in `_relative_time_direction` (or testing the time-of-day bands first);
-the modes table above records today's actual behavior.
+Fixed 2026-07-26. The regression test is the **two-turn** sequence
+(`test_get_availability_afternoon_does_not_inherit_earlier_anchor_time`); the
+single-turn `test_get_availability_honors_afternoon_preference` passed
+throughout, since the bug needed a prior intent to inherit from. Any new phrase
+added to that helper must stay word-boundary safe.
 
 ⚠️ **`local_start_time` means two different things in `state_json`.** The same
 key name appears in both objects, with a different type and a different purpose:

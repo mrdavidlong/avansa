@@ -151,21 +151,17 @@ config-driven authoring, RAG, orchestration).
     redeploy Railway to confirm every wheel builds, or (b) keep prod on 3.12
     deliberately and just correct the stale comment. Docs were updated to describe
     the split on 2026-07-26; the code decision is still open.
-18. **"afternoon" trips the "after" matcher in `_relative_time_direction`** —
-    `booking_tools.py:259` does plain substring tests, and `"after"` is a substring
-    of `"afternoon"`, so every afternoon request is recorded with
-    `relative_direction: "after"`. Usually inert (the direction only filters when
-    there's an anchor clock time, `:754` → `:786`), but *not* inert when an earlier
-    turn named a time: a truthy direction makes the current turn inherit the previous
-    anchor (`:722`). So **"anything around 2pm?" → … → "what about Wednesday
-    afternoon?"** inherits `local_start_time = 14:00`, keeps only slots strictly
-    after 2:00 PM, and sorts by nearness to it — silently dropping the 12:00–2:00 PM
-    slots the customer just asked for. Same class of failure as the stale-slot-list
-    bug in `tasks/lessons.md`: the customer sees a narrowed list with no error
-    anywhere. Fix: word-boundary matching in `_relative_time_direction` (or test the
-    time-of-day bands before the direction phrases). Regression test must cover the
-    two-turn sequence, not just the single phrase — a one-turn test passes today.
-    Behavior documented in `docs/ARCHITECTURE_DETAILS.md` §3; found 2026-07-26.
+18. ~~**"afternoon" trips the "after" matcher in `_relative_time_direction`**~~ —
+    **DONE 2026-07-26.** `"after"` is a substring of `"afternoon"`, so every
+    afternoon request was tagged `relative_direction: "after"`; inert alone, but a
+    truthy direction makes the turn inherit the previous anchor clock time
+    (`booking_tools.py:722`), so **"anything around 2pm?" → … → "what about
+    Wednesday afternoon?"** kept only slots after 2:00 PM and silently dropped the
+    early-afternoon ones. Fixed by `\b`-anchored matching in
+    `_relative_time_direction`. Regression test is the two-turn sequence
+    (`test_get_availability_afternoon_does_not_inherit_earlier_anchor_time`) — the
+    pre-existing single-turn afternoon test passed throughout, which is why this
+    survived. See `docs/ARCHITECTURE_DETAILS.md` §3.
 19. **Confirm whether `assistant-request` is reachable, then finish the decision** —
     the handler at `vapi.py:235` renders a fresh assistant per call, but nothing
     triggers it today: the deployed assistant subscribes only to

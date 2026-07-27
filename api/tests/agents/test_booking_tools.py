@@ -102,6 +102,23 @@ async def test_detect_relative_time_direction() -> None:
     assert _relative_time_direction("anything a little later?") == "after"
 
 
+async def test_relative_time_direction_matches_whole_words_only() -> None:
+    """Time-of-day bands must not be read as relative phrases (BACKLOG #18).
+
+    "afternoon" contains "after"; substring matching tagged it relative_direction
+    ="after", which then inherited the previous turn's anchor time.
+    """
+    assert _relative_time_direction("Wednesday afternoon") is None
+    assert _relative_time_direction("tomorrow afternoons") is None
+    assert _relative_time_direction("this morning") is None
+    assert _relative_time_direction("this evening") is None
+    # Genuine relative phrases still match as whole words.
+    assert _relative_time_direction("anything after 3pm?") == "after"
+    assert _relative_time_direction("after that") == "after"
+    assert _relative_time_direction("before noon") == "before"
+    assert _relative_time_direction("something nearby 4pm") == "near"
+
+
 async def test_get_availability_lists_unavailable_weekend_day(
     db: AsyncSession,
 ) -> None:
@@ -820,6 +837,107 @@ async def test_get_availability_honors_afternoon_preference(
     assert len(slot_lines) == 2
     assert all(("AM" not in line or "12:" in line) for line in slot_lines)
     assert any("1:00 PM" in line or "12:00 PM" in line for line in slot_lines)
+
+
+async def test_get_availability_afternoon_does_not_inherit_earlier_anchor_time(
+    db: AsyncSession,
+) -> None:
+    """"afternoon" must not be read as the relative phrase "after".
+
+    Regression (BACKLOG #18): _relative_time_direction did plain substring tests,
+    so "after" matched inside "afternoon" and every afternoon request was tagged
+    relative_direction="after". Harmless alone, but a truthy direction makes the
+    turn inherit the *previous* turn's anchor clock time, so this two-turn
+    sequence silently dropped the early-afternoon slots:
+
+        "anything around 2pm?"  →  ...  →  "what about <day> afternoon?"
+
+    inherited local_start_time=14:00 and kept only slots strictly after 2:00 PM.
+    The single-turn test above passes either way — the bug needs a prior intent.
+    """
+    business_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+    provider_id = uuid.uuid4()
+    service_id = uuid.uuid4()
+    target_day = date.today() + timedelta(days=7)
+
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        Conversation(
+            id=conversation_id,
+            business_id=business_id,
+            channel="chat",
+            status="open",
+            # What an earlier "anything around 2pm?" turn leaves behind.
+            state_json={
+                "last_availability_intent": {
+                    "service_name": "Furnace Repair",
+                    "date_preference": "around 2pm",
+                    "local_start_time": "14:00:00",
+                    "relative_direction": "near",
+                }
+            },
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=service_id,
+            business_id=business_id,
+            name="Furnace Repair",
+            duration_min=90,
+        )
+    )
+    db.add(
+        Provider(
+            id=provider_id,
+            business_id=business_id,
+            name="Carlos Reyes",
+            skills_json=[],
+        )
+    )
+    db.add(
+        ProviderAvailability(
+            provider_id=provider_id,
+            weekday=target_day.weekday(),
+            start_time=time(8, 0),
+            end_time=time(18, 0),
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation_id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": "Furnace Repair",
+                "date_preference": f"{target_day.isoformat()} afternoon",
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    slot_lines = [
+        line
+        for line in result.splitlines()
+        if line.strip().startswith(("1.", "2.", "3.", "4.", "5.", "6."))
+    ]
+    # The afternoon window starts at 12:00, so an early-afternoon slot must
+    # survive. Under the bug the earliest offered slot was after 2:00 PM.
+    assert any("12:00 PM" in line or "1:00 PM" in line for line in slot_lines), (
+        f"early-afternoon slots were filtered out by an inherited anchor: {slot_lines}"
+    )
 
 
 async def test_get_availability_default_date_request_returns_two_options(

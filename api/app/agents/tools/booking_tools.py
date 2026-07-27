@@ -252,14 +252,25 @@ def _is_earliest_time_intent(preference: str) -> bool:
 
 
 def _relative_time_direction(preference: str) -> str | None:
-    """Return before/after/near for phrases relative to a clock time."""
+    """Return before/after/near for phrases relative to a clock time.
+
+    Matches whole words, not substrings: "afternoon" must not read as the
+    relative phrase "after". A false direction here isn't cosmetic — a truthy
+    direction makes get_availability inherit the *previous* turn's anchor clock
+    time (the previous_intent branch below), which then filters out slots the
+    customer actually asked for. "nearby" is listed separately because a
+    word-boundary match on "near" won't find it.
+    """
+    import re
+
     preference_lower = preference.lower()
-    if any(phrase in preference_lower for phrase in ("earlier", "before", "a little earlier", "little bit earlier")):
-        return "before"
-    if any(phrase in preference_lower for phrase in ("later", "after", "a little later", "little bit later")):
-        return "after"
-    if any(phrase in preference_lower for phrase in ("around", "close to", "near", "nearby")):
-        return "near"
+    for direction, phrases in (
+        ("before", ("earlier", "before")),
+        ("after", ("later", "after")),
+        ("near", ("around", "close to", "near", "nearby")),
+    ):
+        if any(re.search(rf"\b{phrase}\b", preference_lower) for phrase in phrases):
+            return direction
     return None
 
 
