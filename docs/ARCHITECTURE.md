@@ -72,6 +72,7 @@ the linked PRD/BACKLOG sections.
 |---|---|---|
 | Frontend (dashboard) | Next.js 14 (App Router) + Tailwind + shadcn/ui | Ships fast; deploys to Vercel |
 | Backend (API) | Python 3.14 + FastAPI (async) | Strong fit for AI orchestration; async throughout. `requires-python = ">=3.12"`; local venvs run 3.14, the prod container 3.12 |
+| ASGI server | uvicorn (`uvicorn[standard]` → `uvloop` + `httptools`) | FastAPI is only a library; uvicorn owns the socket and **runs the event loop every `async def` executes on**. One worker = one loop = one thread, so concurrency is *cooperative*: requests interleave only at `await` points. That's why a single blocking call (sync driver, `requests`, `agent.invoke`) stalls every other conversation — see §5 |
 | Database | Postgres + pgvector | Standard SQL; the `pgvector` extension stores the document-search embeddings |
 | ORM | SQLAlchemy 2.0 (async) | Mature, fully async — no blocking DB calls |
 | Agent framework | LangGraph (`create_react_agent`) over LangChain | Runs the "think → use a tool → read result → repeat" loop for us |
@@ -83,6 +84,25 @@ the linked PRD/BACKLOG sections.
 | Hosting | **Supabase** (Postgres + Auth) · **Railway** (API) · **Vercel** (dashboard + landing) | Deploy-from-GitHub; see [PRODUCTION_SETUP.md](PRODUCTION_SETUP.md) |
 | Package managers | `uv` (Python) + `pnpm` (Node) | Fast installs |
 | Repo | Single repo (`web/`, `api/`, `vapi/`, `docs/`) | Easier solo development |
+
+**Three terms from that table, briefly:**
+
+- **ASGI** (Asynchronous Server Gateway Interface) — the standard contract
+  between a Python web server and a web framework, and the async successor to
+  WSGI (which was request-in/response-out and had no notion of awaiting). It's
+  what lets uvicorn and FastAPI be chosen independently: uvicorn handles sockets
+  and HTTP, then calls our `app` object; swapping in another ASGI server
+  (Hypercorn, Daphne) would need no route changes.
+- **uvloop** — a drop-in replacement for asyncio's default event loop, built on
+  libuv (the C library behind Node.js). Materially faster at scheduling
+  coroutines and I/O; installed automatically by `uvicorn[standard]`, so this is
+  the loop our `await`s actually run on.
+- **httptools** — a fast C HTTP parser (bindings to the Node.js parser), used
+  instead of uvicorn's pure-Python one to turn raw bytes into requests.
+
+Neither uvloop nor httptools changes how our code is written — they're the
+`[standard]` extra's performance swap-ins for two pieces uvicorn would otherwise
+do in Python.
 
 ## 2. System diagram (how the pieces connect)
 
@@ -327,6 +347,23 @@ lc_messages = _db_messages_to_langchain(prior_messages)   # replay full history
 lc_messages.append(HumanMessage(content=user_message))
 result = await agent.ainvoke({"messages": lc_messages})
 ```
+
+**That one `await` is the whole concurrency story** ([`graph.py:448`](../api/app/agents/graph.py#L448)).
+`ainvoke` runs the *entire* ReAct loop — several LLM round trips plus tool calls,
+often seconds — and the `await` is where this request yields the event loop so
+other conversations can advance (§1). Two consequences:
+
+- **Nothing may block inside this path.** There are no threads to fall back on:
+  one uvicorn worker is one loop on one thread, so a sync call anywhere below
+  this line freezes every other request for its duration. Hence async SQLAlchemy
+  and `httpx` rather than a sync driver or `requests`.
+- **The agent's own tools run concurrently during it.** LangGraph fans out the
+  tool calls in a single assistant message with `asyncio.gather`, and they all
+  share the one `AsyncSession` stashed in a ContextVar just above
+  ([`graph.py:389`](../api/app/agents/graph.py#L389)). Concurrent but never
+  parallel — which is what `tool_session_lock` and `@serialize_session` exist to
+  make safe, after an overlapping flush silently dropped a `state_json` write
+  (§3 of [ARCHITECTURE_DETAILS](ARCHITECTURE_DETAILS.md#conversation-state)).
 
 **Voice runs differently.** The four steps above describe a *web chat* turn.
 There is no per-turn render on a phone call: Vapi hosts the loop itself, using
