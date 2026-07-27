@@ -151,6 +151,37 @@ config-driven authoring, RAG, orchestration).
     redeploy Railway to confirm every wheel builds, or (b) keep prod on 3.12
     deliberately and just correct the stale comment. Docs were updated to describe
     the split on 2026-07-26; the code decision is still open.
+18. **"afternoon" trips the "after" matcher in `_relative_time_direction`** —
+    `booking_tools.py:259` does plain substring tests, and `"after"` is a substring
+    of `"afternoon"`, so every afternoon request is recorded with
+    `relative_direction: "after"`. Usually inert (the direction only filters when
+    there's an anchor clock time, `:754` → `:786`), but *not* inert when an earlier
+    turn named a time: a truthy direction makes the current turn inherit the previous
+    anchor (`:722`). So **"anything around 2pm?" → … → "what about Wednesday
+    afternoon?"** inherits `local_start_time = 14:00`, keeps only slots strictly
+    after 2:00 PM, and sorts by nearness to it — silently dropping the 12:00–2:00 PM
+    slots the customer just asked for. Same class of failure as the stale-slot-list
+    bug in `tasks/lessons.md`: the customer sees a narrowed list with no error
+    anywhere. Fix: word-boundary matching in `_relative_time_direction` (or test the
+    time-of-day bands before the direction phrases). Regression test must cover the
+    two-turn sequence, not just the single phrase — a one-turn test passes today.
+    Behavior documented in `docs/ARCHITECTURE_DETAILS.md` §3; found 2026-07-26.
+19. **Confirm whether `assistant-request` is reachable, then finish the decision** —
+    the handler at `vapi.py:235` renders a fresh assistant per call, but nothing
+    triggers it today: the deployed assistant subscribes only to
+    `end-of-call-report`, `status-update`, `hang`, `tool-calls`
+    (`agent_config_service.py:608`), `provision-phone` binds numbers to a static
+    `assistantId` (`agents.py:167`), and `docs/vapi-setup.md` creates the API key
+    with **Transient Assistant: OFF**. Consequence: the debounced deploy-on-save
+    (`settings-tabs.tsx:101`) is the *only* thing keeping voice current, and a failed
+    deploy leaves the phone on the previous prompt/tools/booking mode while the
+    dashboard shows the change saved (the `PATCH` succeeds independently). Two steps:
+    (a) check the Vapi dashboard for any number hand-configured to a server URL —
+    if none, this path is dead in prod; (b) then either wire `assistant-request`
+    deliberately (per-call freshness, no redeploy) or delete the handler and make
+    deploy failure loud — surface a sync error in Settings rather than relying on the
+    "Last synced" timestamp (`settings-tabs.tsx:2157`) being noticed. Documented in
+    `docs/ARCHITECTURE_DETAILS.md` §11; found 2026-07-26.
 
 ## Original build list (mostly done)
 

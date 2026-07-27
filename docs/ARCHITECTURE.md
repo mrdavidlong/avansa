@@ -348,13 +348,15 @@ mode; every call is recorded in `tool_logs`.
 
 | Tool | What it does |
 |---|---|
-| [`search_knowledge`](../api/app/agents/tools/search_knowledge.py) | Searches the owner's documents (see §8) |
+| [`search_knowledge`](../api/app/agents/tools/search_knowledge.py#L42) | Searches the owner's documents (see §8) |
 | [`create_lead`](../api/app/agents/tools/lead_tools.py#L52) | Creates the customer + lead record |
-| [`update_lead_intake`](../api/app/agents/tools/lead_tools.py) | Saves extra intake details + a short conversation summary |
+| [`update_lead_intake`](../api/app/agents/tools/lead_tools.py#L529) | Saves extra intake details + a short conversation summary |
 | [`update_lead_change_request`](../api/app/agents/tools/lead_tools.py#L327) | **Non-calendar modes only.** When a customer wants to reschedule or cancel but the business isn't on the built-in calendar, the AI can't touch a real appointment — so this flags their existing lead as a change/cancel request for the owner to action. *(The name is opaque; a rename to something like `record_reschedule_or_cancel_request` is in BACKLOG — it's a code change touching the tool registry, the prompt, and the Vapi schema.)* |
-| [`send_booking_link`](../api/app/agents/tools/messaging.py) | Shares the owner's scheduling link (texts it on phone, pastes it in chat) |
-| [`get_availability`](../api/app/agents/tools/booking_tools.py) | **Calendar mode.** Returns open slots |
-| [`create_booking`](../api/app/agents/tools/booking_tools.py) / `reschedule_booking` / `cancel_booking` | **Calendar mode.** Books/moves/cancels a real appointment |
+| [`send_booking_link`](../api/app/agents/tools/messaging.py#L64) | Shares the owner's scheduling link (texts it on phone, pastes it in chat) |
+| [`get_availability`](../api/app/agents/tools/booking_tools.py#L588) | **Calendar mode.** Returns open slots |
+| [`create_booking`](../api/app/agents/tools/booking_tools.py#L1010) | **Calendar mode.** Books a real appointment on an accepted slot |
+| [`reschedule_booking`](../api/app/agents/tools/booking_tools.py#L1329) | **Calendar mode.** Moves an existing booking to a new time (never use `create_booking` for this — it duplicates and leaves the original on the calendar) |
+| [`cancel_booking`](../api/app/agents/tools/booking_tools.py#L1508) | **Calendar mode.** Cancels the customer's existing booking |
 | [`handoff_to_human`](../api/app/agents/tools/messaging.py#L27) | Escalates to a person: logs the escalation and returns a message for the agent to deliver. In V1 this does **not** transfer the call — the agent just says a human will follow up. Note the escalation lands in `tool_logs` only, so it's invisible in the dashboard (BACKLOG item 16) |
 
 Deep dive (the tool-selection mechanism, the ContextVar trick that lets
