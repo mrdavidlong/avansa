@@ -211,25 +211,58 @@ far the AI goes on scheduling — from "just take a message" to "book a real slo
 
 **The authoring flow — one glance:**
 
+Two things happen at two different times: the owner's edit is **written** to one
+row, and that row is later **read** to build a prompt. Each arrow is labelled
+with what triggers it.
+
 ```
-  Owner edits Settings ▸ Concierge Agent
-          │  PATCH /api/v1/agents/{id}          agents.py:62
-          ▼
-  agents table row  ← single source of truth
-          │  loaded together with the business + its service list
-          ▼  _load_config()                      agent_config_service.py:76
-  ONE prompt template: concierge.j2
-          │
-    ┌─────┴───────────────────────────┐
-    ▼                                  ▼
-  render_system_prompt()          render_vapi_assistant()
-  (agent_config_service.py:114)   (agent_config_service.py:169)
-    │                                  │
-    ▼                                  ▼
-  Web chat: LangGraph agent       Phone: config pushed to Vapi
-  gets a freshly rendered         (deploy_to_vapi, :672). A save
-  prompt on EVERY turn            re-syncs voice automatically.
+╔══ WRITE — when the owner hits save ════════════════════════════════════╗
+║                                                                        ║
+║   Owner edits Settings ▸ Concierge Agent                               ║
+║        │ PATCH /api/v1/agents/{id}            agents.py:62             ║
+║        ▼ (writes the row and returns — no rendering, no Vapi call)     ║
+║   ┌────────────────────────────────────────────────────┐               ║
+║   │  agents row  +  business.settings_json             │ ◄─ the single ║
+║   └────────────────────────────────────────────────────┘    source of  ║
+║        │ the dashboard THEN makes a second call:              truth    ║
+║        │ POST /api/v1/agents/deploy  (debounced ~2s,                   ║
+║        │ settings-tabs.tsx:101, so a burst of edits = one deploy)      ║
+║        ▼ deploy_to_vapi()                     :672                     ║
+║   render_vapi_assistant()  ──HTTP──►  Vapi stores the assistant and    ║
+║        :169                           returns vapi_assistant_id        ║
+║                                                  │                     ║
+║   persisted to business.settings_json  ◄─────────┘                     ║
+║   .vapi_assistant_id — so the next deploy PATCHes that assistant       ║
+║   instead of creating a duplicate, and provision-phone can bind a      ║
+║   number to it                                                         ║
+╚════════════════════════════════════════════════════════════════════════╝
+                            │
+             every read below re-loads from those same rows
+             via _load_config()                agent_config_service.py:76
+                            │
+╔══ READ — when a conversation happens ══════════════════════════════════╗
+║                            ▼                                           ║
+║              ONE prompt template: concierge.j2                         ║
+║                  ┌─────────┴──────────────┐                            ║
+║                  ▼                        ▼                            ║
+║        render_system_prompt()     (voice was already rendered          ║
+║             :114                   at deploy time — Vapi serves        ║
+║                  │                 its stored copy)                    ║
+║                  ▼                        ▼                            ║
+║        Web chat: rendered fresh    Phone: Vapi runs the call from      ║
+║        on EVERY turn               the assistant it has stored;        ║
+║        (graph.py:359)              our API is called only for tools    ║
+╚════════════════════════════════════════════════════════════════════════╝
 ```
+
+**Consequence worth knowing:** because voice is rendered eagerly at deploy and
+chat lazily per turn, the two can disagree. Chat picks up a settings change on
+the very next message; the phone only picks it up once a deploy succeeds. If that
+`POST /agents/deploy` fails, the owner still sees their change saved (the `PATCH`
+succeeded on its own) while the phone keeps running the previous prompt. The
+"Last synced" timestamp in Settings (`settings-tabs.tsx:2157`) is the signal to
+check, and `run_vapi_tool_call` re-validates booking mode server-side as a
+backstop against exactly this drift.
 
 Code: [`PATCH /agents/{id}`](../api/app/api/v1/agents.py#L62) ·
 [`_load_config`](../api/app/agents/config/agent_config_service.py#L76) ·
@@ -245,7 +278,9 @@ wrapper. We do it this way for two reasons:
 
 1. **One source of truth.** The owner configures once, and chat and phone agree
    on services, prices, hours, booking mode, tone, and instructions. There's no
-   second prompt to keep in sync and drift out of alignment.
+   second *template* to keep in sync and drift out of alignment — though the
+   rendered voice config does live as a replica inside Vapi, which is what the
+   deploy-on-save above keeps current.
 2. **The channels genuinely differ.** Voice keeps replies short for low latency,
    reads the SMS-consent wording out loud word-for-word, *texts* the booking
    link (chat just pastes it), and needs its date resolved fresh on every call.
@@ -292,6 +327,14 @@ lc_messages = _db_messages_to_langchain(prior_messages)   # replay full history
 lc_messages.append(HumanMessage(content=user_message))
 result = await agent.ainvoke({"messages": lc_messages})
 ```
+
+**Voice runs differently.** The four steps above describe a *web chat* turn.
+There is no per-turn render on a phone call: Vapi hosts the loop itself, using
+the assistant pushed to it at deploy time (§4) and stored under
+`business.settings_json.vapi_assistant_id`. Our API is invoked only for
+`tool-calls` and the end-of-call report — so a settings change reaches chat on
+the next message, but reaches the phone only after a deploy succeeds. See §9 and
+[ARCHITECTURE_DETAILS §10](ARCHITECTURE_DETAILS.md#vapi-vs-chat).
 
 There is **no separate memory store and no checkpoint store** — the agent's
 memory *is* the Postgres conversation. State is rebuilt from the `messages` rows

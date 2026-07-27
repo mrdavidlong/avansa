@@ -86,10 +86,14 @@ re-seeding never duplicates.
   agent_config_service.py:114       agent_config_service.py:169
     │  (for_vapi=False)                  │  (calls render_system_prompt(for_vapi=True),
     ▼                                    ▼   then wraps it in the assistant JSON)
-  Web chat: LangGraph builds a       Phone: assistant JSON is either returned live
-  fresh prompt EVERY turn            on Vapi's assistant-request, or pushed to Vapi
-  (graph.py:359)                     via deploy_to_vapi (agent_config_service.py:672)
+  Web chat: LangGraph builds a       Phone: assistant JSON is pushed to Vapi at
+  fresh prompt EVERY turn            SAVE time via deploy_to_vapi (:672); Vapi then
+  (graph.py:359)                     serves calls from its stored copy
 ```
+
+Note the timing asymmetry: chat renders **lazily**, once per turn, so it always
+reflects the current rows. Voice renders **eagerly**, at deploy, and Vapi keeps
+that render until the next deploy overwrites it.
 
 The dashboard also runs a **debounced sync**: after any settings save (services,
 hours, profile, or the agent tab), the UI waits ~2 seconds for edits to settle,
@@ -802,8 +806,8 @@ the same gap buffer, but via a live DB query, so it catches bookings created sin
 ### 8b. Voice call (Vapi) → lead → booking
 ```
 [Caller dials Vapi number]
-    ▼  Vapi → POST /vapi/webhook  { type: "assistant-request", call.metadata.business_id }
-    ▼  vapi.py:235  render_vapi_assistant() → return { assistant: {...} }
+    ▼  Vapi routes the number to its stored assistant (settings_json.vapi_assistant_id).
+    │  No call to our API here — the prompt and tool schemas were pushed at deploy time.
     ▼  [Vapi hosts the live LLM conversation with the same model]
     │  Vapi → POST /vapi/webhook  { type: "tool-calls", toolCallList }
     ▼  vapi.py:259  _get_or_create_conversation(call_id, channel="phone") (vapi.py:163)
@@ -877,17 +881,46 @@ a forged request without the secret is rejected. Skipped in `ENV=dev`.
 
 | `message.type` | Handler | Action |
 |---|---|---|
-| `assistant-request` | [`vapi.py:235`](../api/app/api/v1/vapi.py#L235) | Render & return assistant JSON inline |
+| `assistant-request` | [`vapi.py:235`](../api/app/api/v1/vapi.py#L235) | Render & return assistant JSON inline — **implemented but not currently wired**, see below |
 | `tool-calls` | [`vapi.py:259`](../api/app/api/v1/vapi.py#L259) | Execute each tool, return results |
 | `end-of-call-report` | [`vapi.py:400`](../api/app/api/v1/vapi.py#L400) | Persist transcript, close conversation |
 | `status-update` | [`vapi.py:511`](../api/app/api/v1/vapi.py#L511) | Update `conversation.status` |
 | other | — | `{}` 200 OK |
 
-**Two ways an assistant reaches Vapi:** (1) **on-the-fly** — on `assistant-request`
-we render and return the full JSON per call, so a settings change takes effect on
-the next call with no redeploy; (2) **deploy** — `POST /agents/deploy` pushes a
-named assistant and stores its id (needed for a Vapi-provisioned phone number that
-references a stable assistant). Both render from the same config.
+**Two ways an assistant *can* reach Vapi — only one is live.** Both render from
+the same config via `render_vapi_assistant`; they differ in where the rendered
+dict goes.
+
+1. **Deploy (the path actually in use).** `POST /agents/deploy` renders and
+   HTTP-pushes the assistant to Vapi, which stores it and returns an id we keep
+   in `settings_json.vapi_assistant_id`. A provisioned phone number is bound to
+   that id ([`agents.py:167`](../api/app/api/v1/agents.py#L167)), so inbound calls
+   are served entirely from Vapi's stored copy — our API is contacted only for
+   `tool-calls` and the end-of-call report.
+2. **On-the-fly (`assistant-request`) — implemented, not wired.** The handler
+   would return a fresh assistant per call, but nothing triggers it today:
+   - the deployed assistant subscribes to only four server messages —
+     `end-of-call-report`, `status-update`, `hang`, `tool-calls`
+     ([`agent_config_service.py:608`](../api/app/agents/config/agent_config_service.py#L608))
+     — `assistant-request` is not among them;
+   - numbers from `provision-phone` are statically bound to an `assistantId`, so
+     Vapi has no reason to ask;
+   - [`vapi-setup.md`](vapi-setup.md) has the API key created with **Transient
+     Assistant: OFF**, which is the capability this path depends on.
+
+   It stays reachable only for a number hand-configured in the Vapi dashboard to
+   point at a server URL.
+
+⚠️ **So deploy-on-save is the only thing keeping voice current.** There is no
+per-call re-render to fall back on. If the debounced `POST /agents/deploy` fails
+(Vapi 5xx, expired key, network), the `PATCH` that saved the settings has already
+succeeded independently — the owner sees the change applied while the phone keeps
+running the previous prompt, tools, and booking mode until a later deploy
+succeeds. Check the "Last synced" timestamp in Settings
+([`settings-tabs.tsx:2157`](../web/app/app/settings/settings-tabs.tsx#L2157));
+the booking-mode revalidation in `run_vapi_tool_call`
+([`graph.py:532`](../api/app/agents/graph.py#L532)) is the server-side backstop
+for the same drift.
 
 ---
 
