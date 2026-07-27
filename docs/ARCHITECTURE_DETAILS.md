@@ -240,7 +240,7 @@ phone read/write the same tables. Memory lives in tiers:
 | Tier | Column / Table | What's stored | When updated | Lifetime |
 |---|---|---|---|---|
 | **Working memory** (dialogue) | `messages` rows (FK → `conversations`) | Every customer ↔ AI turn as ordered, append-only rows | After each turn (chat); all at once at end-of-call (voice) | Lives with the conversation |
-| **Scratch / slot memory** | `conversations.state_json → last_offered_slots` | The 2–3 slots actually offered to the customer: `{label, service_name, provider_id, start_time}` (plus `last_availability_intent`, the day/time-of-day constraint behind them) | When `get_availability` runs — written with an explicit flush, since the next turn's prompt depends on it | Overwritten each availability lookup |
+| **Scratch / slot memory** | `conversations.state_json` → `last_offered_slots`, `last_availability_intent` | The 2–3 slots actually offered to the customer, plus the day/time-of-day constraint behind them — full field lists below | When `get_availability` runs — written with an explicit flush, since the next turn's prompt depends on it | Overwritten each availability lookup |
 | **Prompt snapshot** | `conversations.system_prompt` | The exact prompt the model saw (audit/debug) | Start of each chat turn; from transcript at end-of-call | Last write wins |
 | **Long-term / cross-conversation** | `leads.intake_json`, `leads.conversation_summary`, `customers` | Structured intake facts, a 2–4 sentence recap, and customer identity | When `create_lead` / `update_lead_intake` run, and at end-of-call | Persists across separate conversations |
 | **Audit memory** | `tool_logs` rows | Every tool call: name, inputs, output, error | Every tool invocation | Append-only |
@@ -265,6 +265,157 @@ option 2", Vapi calls `create_booking` with no memory of what was offered. So
 reads them back (slots at [`:319`](../api/app/agents/graph.py#L319)) and injects
 them into the next turn's prompt, so "option 2" resolves to a concrete
 `provider_id` + `start_time`.
+
+**What's actually in `state_json`.** Two keys, both written only by
+`get_availability`, both overwritten wholesale on each lookup (never merged,
+never cleared):
+
+`last_offered_slots` — a list, one entry per slot shown, in display order
+([`_save_last_offered_slots`, `booking_tools.py:312`](../api/app/agents/tools/booking_tools.py#L312)):
+
+| Field | Example | Role |
+|---|---|---|
+| `label` | `"Wednesday May 13, 1:00 PM to 2:30 PM"` | Exactly what the customer saw. Built by [`Slot.label()`, `adapters/base.py:26`](../api/app/agents/adapters/base.py#L26) — the range separator is the word "to", not an en-dash, so TTS reads it naturally. Recover the day by splitting on the first `", "` |
+| `service_name` | `"AC Repair"` | Canonical catalog name (`service.name`), the re-fetch key when the customer refines |
+| `date_preference` | `"Wednesday afternoon"` | The raw phrase that produced this set |
+| `provider` / `provider_id` | `"Carlos"` / UUID | `create_booking` argument — slots in one set may span different providers |
+| `start_time` / `end_time` | ISO 8601, UTC offset | `create_booking` argument |
+| `local_date`, `local_start_time`, `local_end_time` | `"2026-05-13"`, `"1:00 PM"`, `"2:30 PM"` | Business-local rendering, so the agent can talk about the slot without redoing timezone math |
+
+```jsonc
+// conversations.state_json → last_offered_slots
+[
+  {
+    "label": "Wednesday May 13, 1:00 PM to 2:30 PM",
+    "service_name": "AC Repair",
+    "date_preference": "Wednesday afternoon",
+    "provider": "Carlos",
+    "provider_id": "33333333-3333-3333-3333-333333333334",
+    "start_time": "2026-05-13T20:00:00+00:00",
+    "end_time":   "2026-05-13T21:30:00+00:00",
+    "local_date": "2026-05-13",
+    "local_start_time": "1:00 PM",
+    "local_end_time":   "2:30 PM"
+  },
+  {
+    "label": "Wednesday May 13, 3:00 PM to 4:30 PM",
+    "service_name": "AC Repair",
+    "date_preference": "Wednesday afternoon",
+    "provider": "Carlos",
+    "provider_id": "33333333-3333-3333-3333-333333333334",
+    "start_time": "2026-05-13T22:00:00+00:00",
+    "end_time":   "2026-05-13T23:30:00+00:00",
+    "local_date": "2026-05-13",
+    "local_start_time": "3:00 PM",
+    "local_end_time":   "4:30 PM"
+  }
+]
+```
+
+`last_availability_intent` — one object, the constraint *behind* that set
+([`_save_last_availability_intent`, `booking_tools.py:266`](../api/app/agents/tools/booking_tools.py#L266)).
+This is the cursor that makes a follow-up like "anything later?" mean *later than
+what was already shown*:
+
+| Field | Type | Values it can hold | Derived from |
+|---|---|---|---|
+| `service_name` | `str` | Canonical catalog name — `"AC Repair"` | `service.name` on the resolved catalog row |
+| `date_preference` | `str` | The customer's raw phrase, unnormalized — `"tomorrow"`, `"Wednesday afternoon"`, `"around 2pm"`, `"latest Friday"` | The `date_preference` argument to `get_availability` |
+| `date_start` / `date_end` | `str \| null` | ISO dates bounding the searched window — `"2026-05-13"`. Equal for a single day, spread for `"this week"`. **Null** when the phrase couldn't be parsed | [`_parse_date_preference`, `:491`](../api/app/agents/tools/booking_tools.py#L491) |
+| `wants_latest_time` | `bool` | `true` for `"latest"`, `"last available"`, `"last slot"`, `"end of day"`, `"as late as possible"` | [`_is_latest_time_intent`, `:226`](../api/app/agents/tools/booking_tools.py#L226) |
+| `wants_earliest_time` | `bool` | `true` for `"earliest"`, `"first available"`, `"first slot"`, `"start of day"`, `"as early as possible"` | [`_is_earliest_time_intent`, `:240`](../api/app/agents/tools/booking_tools.py#L240) |
+| `local_start_time` | `str \| null` | ISO local time when the customer named a clock time — `"4pm"` → `"16:00:00"`, `"4:30 PM"` → `"16:30:00"`. Null otherwise | [`_exact_time_preference`, `:175`](../api/app/agents/tools/booking_tools.py#L175) |
+| `local_start_hour` / `local_end_hour` | `int \| null` | Local-hour bounds for broad phrases: morning → `null, 12`; afternoon → `12, 17`; evening → `17, null`. Both null when no time-of-day word appears | [`_time_preference_bounds`, `:163`](../api/app/agents/tools/booking_tools.py#L163) |
+| `relative_direction` | `str \| null` | `"before"` (earlier/before), `"after"` (later/after), `"near"` (around/close to/nearby), or null | [`_relative_time_direction`, `:254`](../api/app/agents/tools/booking_tools.py#L254) |
+
+```jsonc
+// conversations.state_json → last_availability_intent, after "anything Wednesday afternoon?"
+{
+  "service_name": "AC Repair",
+  "date_preference": "Wednesday afternoon",
+  "date_start": "2026-05-13",
+  "date_end":   "2026-05-13",
+  "wants_latest_time":   false,
+  "wants_earliest_time": false,
+  "local_start_time": null,     // customer named a band ("afternoon"), not a clock time
+  "local_start_hour": 12,       // "afternoon" → 12:00–17:00 local
+  "local_end_hour":   17,
+  "relative_direction": "after" // ⚠ substring false positive, see below — not a real "after" request
+}
+```
+
+**Clock time vs. band — two alternative capture paths.** Despite the similar
+names, `local_start_time` and `local_start_hour`/`local_end_hour` record
+different kinds of request, and in practice only one side is ever populated.
+`local_start_time` means *the customer named a specific clock time*;
+the hour bounds mean *the customer named a time-of-day band*:
+
+| Customer says | `local_start_time` | `local_start_hour` / `local_end_hour` | `relative_direction` |
+|---|---|---|---|
+| `"Wednesday afternoon"` | `null` | `12` / `17` | `"after"` ⚠ |
+| `"tomorrow morning"` | `null` | `null` / `12` | `null` |
+| `"this evening"` | `null` | `17` / `null` | `null` |
+| `"how about 4pm?"` | `"16:00:00"` | `null` / `null` | `null` |
+| `"Wednesday around 4pm"` | `"16:00:00"` | `null` / `null` | `"near"` |
+| `"Wednesday"` | `null` | `null` / `null` | `null` |
+
+`_exact_time_preference` only matches an explicit clock time (`4pm`, `4:30 PM`,
+`10am`), so a phrase like "afternoon" leaves `local_start_time` null and falls
+through to `_time_preference_bounds` instead.
+
+⚠️ **"afternoon" trips the `"after"` matcher.** `_relative_time_direction` does
+plain substring tests ([`:259`](../api/app/agents/tools/booking_tools.py#L259)),
+and `"after"` is a substring of `"afternoon"` — so every afternoon request is
+recorded with `relative_direction: "after"`. Usually inert: the direction only
+filters when there's an anchor clock time to compare against
+([`:754`](../api/app/agents/tools/booking_tools.py#L754) →
+[`:786`](../api/app/agents/tools/booking_tools.py#L786)), and "Wednesday
+afternoon" supplies none. But it is *not* inert when an earlier turn named a
+time, because a truthy direction makes the current turn **inherit the previous
+anchor** ([`:722`](../api/app/agents/tools/booking_tools.py#L722)):
+
+> "Anything around 2pm?" → … → "What about Wednesday afternoon?"
+> inherits `local_start_time = 14:00`, then keeps only slots strictly *after*
+> 2:00 PM and sorts by nearness to it — silently dropping the 12:00–2:00 PM
+> slots the customer just asked for.
+
+Verified against the live helpers, not inferred. Fixing it means word-boundary
+matching in `_relative_time_direction` (or testing the time-of-day bands first);
+the modes table above records today's actual behavior.
+
+⚠️ **`local_start_time` means two different things in `state_json`.** The same
+key name appears in both objects, with a different type and a different purpose:
+
+```jsonc
+last_offered_slots[0].local_start_time    → "1:00 PM"    // display string of an offered slot's start
+last_availability_intent.local_start_time → "16:00:00"   // ISO time the customer asked for
+```
+
+The first is `strftime("%-I:%M %p")` for the agent to read aloud
+([`:353`](../api/app/agents/tools/booking_tools.py#L353)); the second is
+`time.isoformat()`, used as a filter input
+([`:303`](../api/app/agents/tools/booking_tools.py#L303)). Anything that walks
+`state_json` generically — a dashboard renderer, a debug script — has to key off
+which sibling object it's in, not off the field name.
+
+`relative_direction == "near"` is what gates the deterministic around-a-time
+reply at [`graph.py:191`](../api/app/agents/graph.py#L191) — an "around 2pm"
+request is treated as a *refinement* even when 2pm was already offered, because
+it means exact/before/after rather than "book the old 2pm slot."
+
+**Two write paths, two shapes.** The full object above is written once slots
+have been searched ([`:926`](../api/app/agents/tools/booking_tools.py#L926) when
+none were found, or via `_save_last_offered_slots` at
+[`:941`](../api/app/agents/tools/booking_tools.py#L941) when some were). There's
+also an early write at
+[`:663`](../api/app/agents/tools/booking_tools.py#L663) on the *unparseable date*
+path, which sets only `service_name`, `date_preference`, and the hour bounds —
+so `date_start`/`date_end` are null and the booleans false. Don't assume every
+field is populated.
+
+Both keys are exposed to the dashboard via `ConversationWithMessages`
+([`schemas/__init__.py:186`](../api/app/schemas/__init__.py#L186)), so the shape
+is a de-facto API contract, not purely internal scratch.
 
 ### How far back the agent remembers
 
@@ -762,7 +913,7 @@ Business
  ├── Conversations       channel: chat | phone | sms;  status: open (→ closed at end-of-call)
  │    ├── external_thread_id   Vapi call_id for phone; how end-of-call matches the convo
  │    ├── system_prompt        snapshot of the rendered prompt (audit/debug)
- │    ├── state_json           { last_offered_slots: [...] } — the only mutable mid-convo JSON
+ │    ├── state_json           { last_offered_slots, last_availability_intent } — the only mutable mid-convo JSON
  │    ├── lead_id, customer_id  FKs
  │    └── Messages       direction: in | out;  sender_type: customer | ai | owner;
  │                        tool_calls_json (raw LLM tool blocks, for debug — not re-executed)
@@ -788,9 +939,9 @@ Business
 - `conversations.external_thread_id` — for phone, the Vapi `call_id`. Set when the
   conversation is created on the first tool-call, and matched again at
   `end-of-call-report` to attach the transcript.
-- `conversations.state_json` — mid-conversation scratch; today only
-  `last_offered_slots`. The one row that's mutated in place; everything else is
-  append-only.
+- `conversations.state_json` — mid-conversation scratch; today `last_offered_slots`
+  and `last_availability_intent` (fields in §3). The one row that's mutated in
+  place; everything else is append-only.
 - `leads.intake_json` — a fixed core (`service_type`, `urgency`, `address`) plus
   booking-flow flags (`preferred_time`, `requires_booking_followup`,
   `change_request`/`cancellation_request`) plus free-form keys the model adds via
