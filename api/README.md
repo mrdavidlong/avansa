@@ -1,7 +1,7 @@
 # Avansa API
 
 FastAPI backend for Avansa. Async SQLAlchemy 2.0, Pydantic v2, Alembic, Supabase
-Auth (JWT). Python 3.12+.
+Auth (JWT). Python 3.12+ — local venvs are built on 3.14.
 
 ## Quickstart
 

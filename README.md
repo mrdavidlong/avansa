@@ -12,7 +12,7 @@ Live landing page: <https://avansa.ai>
 
 ```
 avansa/
-├── api/                  # FastAPI backend (Python 3.12 + SQLAlchemy 2.0 + Alembic)
+├── api/                  # FastAPI backend (Python 3.14 + SQLAlchemy 2.0 + Alembic)
 ├── docs/                 # PRD and architecture docs
 ├── web/
 │   ├── landing/          # Marketing site → deployed to Vercel as avansa.ai
@@ -40,7 +40,7 @@ Do these steps once when you first clone the repo, or after a full DB reset.
 Install these tools if you don't have them:
 
 ```bash
-brew install python@3.12 node postgresql@18 pgvector
+brew install python@3.14 node postgresql@18 pgvector
 npm i -g pnpm
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```

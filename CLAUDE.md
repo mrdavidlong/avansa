@@ -22,7 +22,7 @@ Building toward an a16z application on May 17.
 
 | Layer       | Choice                                                     |
 | ----------- | ---------------------------------------------------------- |
-| Backend     | Python 3.12 + FastAPI + async SQLAlchemy 2.0 + Alembic     |
+| Backend     | Python 3.14 (floor 3.12) + FastAPI + async SQLAlchemy 2.0 + Alembic |
 | Frontend    | Next.js 14 (App Router) + Tailwind + shadcn/ui             |
 | Database    | Postgres + pgvector (Supabase in prod, local PG in dev)    |
 | Voice       | Vapi (ElevenLabs voices, model follows LLM_PROVIDER)       |

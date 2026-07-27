@@ -71,7 +71,7 @@ the linked PRD/BACKLOG sections.
 | Layer | Choice | Rationale |
 |---|---|---|
 | Frontend (dashboard) | Next.js 14 (App Router) + Tailwind + shadcn/ui | Ships fast; deploys to Vercel |
-| Backend (API) | Python 3.12 + FastAPI (async) | Strong fit for AI orchestration; async throughout |
+| Backend (API) | Python 3.14 + FastAPI (async) | Strong fit for AI orchestration; async throughout. `requires-python = ">=3.12"`; local venvs run 3.14, the prod container 3.12 |
 | Database | Postgres + pgvector | Standard SQL; the `pgvector` extension stores the document-search embeddings |
 | ORM | SQLAlchemy 2.0 (async) | Mature, fully async — no blocking DB calls |
 | Agent framework | LangGraph (`create_react_agent`) over LangChain | Runs the "think → use a tool → read result → repeat" loop for us |

@@ -166,7 +166,8 @@ Railway is simpler than Fly.io for MVPs — deploy from GitHub, no CLI required.
 
 ### 2b. Configure the Service
 
-The repo ships `api/Dockerfile` (uv + Python 3.12). Railway will build from
+The repo ships `api/Dockerfile` (uv + Python 3.12 — note local venvs are on
+3.14, so the container runs one minor behind dev). Railway will build from
 it and skip its own autodetection (Railpack's uv support on monorepos is
 unreliable). Click the service → **Settings** tab:
 
