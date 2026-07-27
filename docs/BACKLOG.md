@@ -178,6 +178,24 @@ config-driven authoring, RAG, orchestration).
     deploy failure loud — surface a sync error in Settings rather than relying on the
     "Last synced" timestamp (`settings-tabs.tsx:2157`) being noticed. Documented in
     `docs/ARCHITECTURE_DETAILS.md` §11; found 2026-07-26.
+20. **Web chat restarts from scratch on any page navigation** — the widget holds
+    `conversationId` in React state only (`web/app/app/widget/page.tsx:81`); nothing
+    persists it (no `sessionStorage`, `localStorage`, or cookie anywhere in `web/`).
+    `widget.js:13-20` injects the iframe on every host page load, so the component
+    remounts and posts `conversation_id: null`, and `chat.py:94` creates a brand-new
+    conversation with a fresh greeting. **Repro:** on a multi-page business site,
+    start a chat on Home ("my AC is out", give name + phone), click through to
+    Services, and the widget greets you from scratch with no memory of any of it —
+    the dashboard shows two unrelated conversations from the same visitor and the
+    agent re-runs intake. Also fires on refresh, tab close, and a second tab; the
+    back button usually survives via bfcache, which is not something to rely on.
+    Nothing errors, so this is invisible unless you read the transcripts. Fix:
+    persist `conversationId` in `sessionStorage` keyed by `businessId` and send it on
+    the next load — session scope matches a chat session (survives in-site navigation
+    and refresh, dies with the tab). `localStorage` would also survive a browser
+    restart, which needs an age cap so a visitor returning days later doesn't resume
+    a stale thread. Note this is *within-session* continuity only; recognizing a
+    returning customer across sessions is item 6. Found 2026-07-26.
 
 ## Original build list (mostly done)
 

@@ -459,7 +459,18 @@ no `localStorage`, `sessionStorage`, or cookie (`web/app/app/widget/page.tsx`):
 | Same tab, keep chatting | ✅ | `conversationId` stays in React state; server replays all prior messages |
 | Close/reopen the widget bubble (same page) | ✅ | Open/close is just UI visibility |
 | Refresh / reload | ❌ | React state wiped → id resets to `null` → next message creates a new conversation |
+| **Clicking to another page on the host site** | ❌ | `widget.js:13-20` injects the iframe on *every* host page load, so the component remounts — same effect as a refresh. The most common trigger in the wild, and the least obvious |
 | New tab / new window / reboot | ❌ | Separate JS context (or gone) — nothing shared |
+| Back button | ⚠️ | Usually survives, if the browser's bfcache restores the page with its JS heap intact. Browser-dependent — don't rely on it |
+
+Worth being blunt about the navigation row, since it's the one that bites a real
+visitor: someone who opens the chat on a business's Home page, gives their name
+and describes the problem, then clicks through to Services, is greeted from
+scratch — the agent re-runs intake and the owner sees two unrelated conversations
+from one person. Nothing errors, so it's invisible unless you read the
+transcripts. Fixing it is **BACKLOG #20** (persist `conversationId` in
+`sessionStorage` keyed by `businessId`); it's a widget change only — the server
+already resumes any conversation whose id it's handed.
 
 The old `messages` are never deleted, but the widget has no way to reconnect to a
 dropped `conversation_id`, so that history is orphaned. Web chat has no phone
