@@ -140,6 +140,17 @@ config-driven authoring, RAG, orchestration).
     new `api/tests/agents/test_handoff_to_human.py` following the ContextVar setup in
     `tests/agents/test_lead_tools.py:1-72`. ~1 day. Found while reviewing the handoff
     path on 2026-07-25.
+17. **Dev/prod Python split — decide 3.12 vs 3.14** — the local `api/.venv` is built
+    on Python 3.14 (uv, homebrew `python@3.14`) while `api/Dockerfile:7` pins
+    `FROM python:3.12-slim`, so production runs a minor behind dev.
+    `requires-python = ">=3.12"` accepts both, so nothing fails loudly — the risk is
+    a "works locally" bug from a 3.13/3.14 stdlib or syntax feature that the prod
+    image can't run, surfacing only at deploy. Also `api/Dockerfile:4` still claims
+    the image "matches the local toolchain (uv + Python 3.12)", which is now false
+    either way. Two ways out: (a) bump the base image to `python:3.14-slim` and
+    redeploy Railway to confirm every wheel builds, or (b) keep prod on 3.12
+    deliberately and just correct the stale comment. Docs were updated to describe
+    the split on 2026-07-26; the code decision is still open.
 
 ## Original build list (mostly done)
 
