@@ -32,7 +32,10 @@ Each business gets its own Vapi assistant. The assistant's system prompt, tools,
 
 ## Prerequisites
 
-- A [Vapi](https://vapi.ai) account with a private API key
+- A [Vapi](https://vapi.ai) account with a private API key. The Avansa
+  workspace is owned by **`dhslong@gmail.com`** — sign in at
+  [app.vapi.ai](https://app.vapi.ai) with **Continue with Google** using that
+  account (not `david@avansa.ai`, which owns the Google Cloud / Workspace side).
 - For local development: an ngrok tunnel so Vapi can reach your local API server
 
 ---
