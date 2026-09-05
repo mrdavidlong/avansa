@@ -2,12 +2,14 @@
 
 Covers E.164 normalization and the no-creds no-op path. Real Twilio sends
 aren't exercised here (no network); the dev no-op keeps call flows working
-without Twilio configured.
+without Twilio configured. send_sms takes a session because it consults the
+opt-out ledger — that gate has its own tests in test_sms_opt_out.py.
 """
 
 from __future__ import annotations
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import sms as sms_module
 from app.services.sms import normalize_e164, send_sms, sms_creds_loaded
@@ -36,8 +38,8 @@ def test_normalize_e164_rejects_garbage() -> None:
 
 
 @pytest.mark.asyncio
-async def test_send_sms_invalid_number_returns_error() -> None:
-    result = await send_sms("nope", "hi")
+async def test_send_sms_invalid_number_returns_error(db: AsyncSession) -> None:
+    result = await send_sms(db, "nope", "hi")
     assert result.ok is False
     assert result.status == "invalid_number"
 
@@ -58,13 +60,13 @@ def test_sms_creds_loaded_reflects_all_three(monkeypatch: pytest.MonkeyPatch) ->
 
 
 @pytest.mark.asyncio
-async def test_send_sms_no_creds_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_send_sms_no_creds_is_noop(db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
     # Ensure creds are unset (default in tests) — send must no-op, not raise.
     monkeypatch.setattr(sms_module.settings, "twilio_account_sid", None, raising=False)
     monkeypatch.setattr(sms_module.settings, "twilio_auth_token", None, raising=False)
     monkeypatch.setattr(sms_module.settings, "twilio_from_number", None, raising=False)
 
-    result = await send_sms("(425) 555-0100", "Book here: https://example.com")
+    result = await send_sms(db, "(425) 555-0100", "Book here: https://example.com")
     assert result.ok is True
     assert result.status == "skipped_no_creds"
     assert result.sid is None

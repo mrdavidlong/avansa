@@ -64,8 +64,10 @@ Building toward an a16z application on May 17.
        to paste straight into the conversation (no phone number, no SMS — tool
        log `status="shared_in_chat"`). Texts go through `app.services.sms.send_sms`
        (shared Twilio number; no-ops without creds). Opt-outs (STOP) arrive at
-       `POST /api/v1/sms/inbound` and set
-       `customers.preferences_json.sms_opt_out`, which the send path respects.
+       `POST /api/v1/sms/inbound` and write an `SmsOptOut` row keyed on the
+       (customer number, Avansa number) pair — the same pair carriers enforce
+       on. `send_sms` checks that ledger on every send, so the rule holds for
+       any caller; a blocked send comes back as `status="opted_out"`.
        Requires A2P 10DLC registration — see docs/SMS_AND_FOLLOWUPS_SETUP.md.
      - **`calendar`** — the agent offers real slots and books them via the
        native scheduler, optionally synced to Google Calendar (the GCal

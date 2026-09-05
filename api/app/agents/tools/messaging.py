@@ -141,28 +141,13 @@ async def send_booking_link(customer_phone: str = "") -> str:
             "best number to receive the booking link, then call this again."
         )
 
-    # Respect opt-outs (STOP). Never text a number that has unsubscribed.
-    if customer and (customer.preferences_json or {}).get("sms_opt_out"):
-        await write_tool_log(
-            db=db,
-            business_id=business_id,
-            tool_name="send_booking_link",
-            input_data={"to": to_number},
-            output_data={"status": "opted_out"},
-        )
-        return (
-            "This customer previously opted out of texts, so I can't text the "
-            "link. Offer to read the booking details out, or take their preferred "
-            "time instead."
-        )
-
     name_part = f" {customer.name}" if customer and customer.name else ""
     body = (
         f"Hi{name_part}, it's {business.name}. Book your appointment here: "
         f"{booking_url} Reply STOP to opt out."
     )
 
-    result = await send_sms(to_number, body)
+    result = await send_sms(db, to_number, body)
 
     await write_tool_log(
         db=db,
@@ -176,7 +161,15 @@ async def send_booking_link(customer_phone: str = "") -> str:
     # Only status="sent" means the text actually went out. A no-op such as
     # skipped_no_creds (Twilio not configured) reports ok=True so call/chat flows
     # don't crash, but nothing was delivered — never let the agent confirm a text
-    # that didn't send (trust P0, PRD §11).
+    # that didn't send (trust P0, PRD §11). opted_out gets its own reply because
+    # it's a standing decision, not a transient failure: retrying won't help, so
+    # the agent must switch to another channel rather than offer to try again.
+    if result.status == "opted_out":
+        return (
+            "This customer previously opted out of texts, so I can't text the "
+            "link. Offer to read the booking details out, or take their preferred "
+            "time instead."
+        )
     if result.status != "sent":
         return (
             "I couldn't send the text just now. Offer to read out the booking link "

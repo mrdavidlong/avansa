@@ -819,7 +819,9 @@ The agent never claims the change is done. *(Opaque name — rename queued in [B
 ### `send_booking_link` — [`messaging.py:64`](../api/app/agents/tools/messaging.py#L64)
 **`booking_link` mode only.** On phone, texts the owner's scheduling URL (with SMS
 consent) via `app.services.sms.send_sms`; in chat, the URL is pasted from the
-prompt instead. Records SMS consent; respects `sms_opt_out`.
+prompt instead. Records SMS consent. Opt-outs are enforced inside `send_sms`
+against the `sms_opt_outs` ledger, which returns `status="opted_out"`; the tool
+tells the agent to switch channel rather than offer to retry.
 
 ### `get_availability` — [`booking_tools.py:588`](../api/app/agents/tools/booking_tools.py#L588)
 **`calendar` mode.** Inputs: `service_type`, `date_preference` (natural language).
@@ -1135,7 +1137,9 @@ Business
  ├── ServiceCatalogItems  duration_min, price_range_min/max, intake_schema_json (unused V1)
  ├── Providers            calendar_external_id (per-provider GCal — unused V1)
  │    └── ProviderAvailability  weekday 0=Mon..6=Sun, start_time, end_time, exceptions_json
- ├── Customers           deduped by phone; preferences_json (sms_opt_out), external_ids_json
+ ├── Customers           deduped by phone (exact string match); preferences_json (sms_consent), external_ids_json
+ ├── SmsOptOuts          (phone, from_number) STOP ledger; not business-scoped — keyed on the
+ │                       number pair carriers enforce on, so it outlives duplicate Customer rows
  ├── Conversations       channel: chat | phone | sms;  status: open (→ closed at end-of-call)
  │    ├── external_thread_id   Vapi call_id for phone; how end-of-call matches the convo
  │    ├── system_prompt        snapshot of the rendered prompt (audit/debug)

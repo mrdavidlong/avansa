@@ -88,8 +88,8 @@ two conflicting files. Instead:
 3. **Merge the two inbound routes into one `api/v1/sms.py`.** Keep the shipped
    `/sms/inbound` STOP/START/HELP opt-out handling, and add the
    conversation-intake behavior (record inbound as `Conversation`/`Message`) for
-   non-keyword messages. Respect `customers.preferences_json.sms_opt_out` before
-   sending anything.
+   non-keyword messages. Opt-outs need no extra handling — `send_sms` checks the
+   `sms_opt_outs` ledger itself and returns `status="opted_out"`.
 
 4. Run `tests/test_sms_pipeline.py` **and** the shipped SMS/booking-link tests
    together; the integration is correct only when both pass.

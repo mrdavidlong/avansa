@@ -192,6 +192,41 @@ class Customer(Base, UUIDPKMixin, TimestampMixin):
     external_ids_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
 
 
+# Stored in SmsOptOut.from_number when we don't know which Avansa number the
+# STOP was sent to (a webhook missing `To`, or dev with Twilio unconfigured).
+# The read path treats it as matching every sending number, so an unknown
+# receiver always produces the broadest opt-out rather than a silently narrow
+# one — never text someone because we failed to record where they opted out.
+ALL_SENDING_NUMBERS = "*"
+
+
+class SmsOptOut(Base, UUIDPKMixin, TimestampMixin):
+    """A standing STOP request, keyed on the pair of phone numbers involved.
+
+    Deliberately NOT business-scoped and NOT a flag on Customer. US carriers
+    enforce opt-out on the (sending number, recipient number) pair, so that pair
+    is the only key whose semantics match what actually happens on the wire.
+    Keying on the phone number rather than a Customer row also means an opt-out
+    survives duplicate customer records for one person, which the exact-string
+    phone match in lead_tools can create.
+
+    While every business texts from one shared Avansa number, a row here blocks
+    that number platform-wide — which is what the carrier does regardless of
+    what we store. Once businesses have their own numbers, new rows carry that
+    number and the opt-out scopes to it, again matching the carrier.
+    """
+
+    __tablename__ = "sms_opt_outs"
+    __table_args__ = (UniqueConstraint("phone", "from_number"),)
+
+    # The customer's number that sent STOP, normalized to E.164 (+14255550100).
+    phone: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    # The Avansa number the STOP was sent to, E.164, or ALL_SENDING_NUMBERS ("*")
+    # when unknown. Never null — a NULL here would defeat the unique constraint
+    # (Postgres treats NULLs as distinct) and let repeated STOPs pile up rows.
+    from_number: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+
+
 # ── Conversations & messages ────────────────────────────────────
 
 
@@ -560,6 +595,7 @@ class ToolLog(Base, UUIDPKMixin, TimestampMixin):
 
 # Re-export everything for Alembic autogenerate and seed.py imports.
 __all__ = [
+    "ALL_SENDING_NUMBERS",
     "Agent",
     "Booking",
     "Business",
@@ -574,6 +610,7 @@ __all__ = [
     "Provider",
     "ProviderAvailability",
     "ServiceCatalogItem",
+    "SmsOptOut",
     "ToolLog",
     "User",
 ]

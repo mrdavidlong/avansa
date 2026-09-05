@@ -137,3 +137,55 @@ Added after the initial pass (same session):
 conversations that have been scored — run the backfill after seeding, or open
 them. Live-on-every-turn scoring is backlogged.
 
+---
+
+# SMS opt-outs moved to their own ledger — DONE (2026-08-31)
+
+**Problem.** `sms_opt_out` was a flag on `customers.preferences_json`, but
+customer dedupe matches phone strings exactly (`lead_tools.py:167`, `:444`), so
+the same person reaching us with a differently formatted number got a fresh
+`Customer` row with no flag — and `send_booking_link` would try to text someone
+who had said STOP. Twilio rejects it (21610), `send_sms` returns an error, and
+the agent tells the caller mid-call that the text failed.
+
+Root cause: opt-out was attached to a business-scoped customer record, when US
+carriers enforce it on the (sending number, recipient number) pair.
+
+**Shipped.**
+
+- [x] `SmsOptOut` model — `(phone, from_number)` unique, not business-scoped.
+      `from_number` is never null; `ALL_SENDING_NUMBERS` (`"*"`) is the sentinel
+      for "we don't know which number they texted", which matches every sender.
+      A nullable column would have defeated the unique constraint (Postgres
+      treats NULLs as distinct) and let repeated STOPs pile up rows.
+- [x] Migration `fef869ed3c0f` — creates the table, backfills from the old JSON
+      flag (deduping numbers that normalize together), drops the stale key.
+      `downgrade()` restores the flag, so the round-trip is lossless. Verified
+      upgrade → downgrade → upgrade against the dev DB.
+- [x] Opt-out check moved into `send_sms`, ahead of the credential check — an
+      opt-out is a policy decision, so it must behave the same in dev without
+      Twilio as in prod. New `SmsResult.status = "opted_out"`.
+- [x] `send_booking_link` dropped its local check and branches on the new status
+      with its own message (a standing decision, not a retryable failure).
+- [x] Webhook now reads Twilio's `To` — previously discarded — so opt-outs
+      record which Avansa number was texted.
+- [x] Tests: `tests/test_sms_opt_out.py` (ledger scoping + send enforcement),
+      rewritten `tests/test_api_sms.py`, duplicate-customer-row regression in
+      `tests/agents/test_send_booking_link.py`. Regression confirmed failing
+      against the old logic before the fix.
+- [x] Docs: CLAUDE.md, SMS_AND_FOLLOWUPS_SETUP.md, ARCHITECTURE_DETAILS.md,
+      PARKED_SMS_FOLLOWUPS.md, .env.example.
+
+**Deliberately not done — follow-ups.**
+
+- [ ] **Normalize phone on customer dedupe** (`lead_tools.py:167`, `:444`). The
+      duplicate rows this fix routes around still corrupt customer history and
+      lead attribution. Needs its own data migration over existing rows.
+- [ ] **Per-business sending numbers.** `.env.example` used to claim
+      `business.settings_json.twilio_from_number` overrides existed; nothing read
+      it, and the line has been corrected. Real per-tenant numbers mean buying in
+      Twilio and importing into Vapi (Vapi's own numbers can't do SMS), plus A2P
+      10DLC brand + campaign per business. The ledger is already keyed for it.
+- [ ] **The test suite can make live Twilio calls.** With creds in `.env`, any
+      un-stubbed `send_sms` path hits the real API — observed a live 21608 while
+      verifying this work. Worth an autouse fixture that clears the creds.

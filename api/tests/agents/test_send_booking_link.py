@@ -4,7 +4,8 @@ Covers:
   - business_booking_link_url() single-source-of-truth gating.
   - get_tools() exposes send_booking_link only when the SMS flag is set.
   - render_vapi_assistant() includes/excludes the tool schema accordingly.
-  - The tool: refuses when disabled, respects opt-outs, shares the link inline
+  - The tool: refuses when disabled, respects opt-outs (enforced in send_sms
+    against the sms_opt_outs ledger), shares the link inline
     in web chat, and on a phone-call success writes a tool log + an outbound
     Message + a consent marker.
 
@@ -30,11 +31,13 @@ from app.agents.context import (
 from app.agents.tools import get_tools
 from app.agents.tools.messaging import send_booking_link
 from app.models import (
+    ALL_SENDING_NUMBERS,
     Agent,
     Business,
     Conversation,
     Customer,
     Message,
+    SmsOptOut,
     ToolLog,
     business_booking_link_url,
 )
@@ -55,8 +58,13 @@ def _biz(**settings_json) -> Business:
 
 def test_booking_link_url_none_when_not_sms_mode() -> None:
     # URL present but the mode isn't booking_link → never surfaced.
-    assert business_booking_link_url(_biz(booking_mode="calendar", booking_link_url="https://x.co")) is None
-    assert business_booking_link_url(_biz(booking_link_url="https://x.co")) is None  # defaults to "none"
+    assert (
+        business_booking_link_url(_biz(booking_mode="calendar", booking_link_url="https://x.co"))
+        is None
+    )
+    assert (
+        business_booking_link_url(_biz(booking_link_url="https://x.co")) is None
+    )  # defaults to "none"
 
 
 def test_booking_link_url_none_when_url_missing() -> None:
@@ -121,9 +129,13 @@ async def _seed(
                 business_id=business_id,
                 name="Pat",
                 phone="(425) 555-0100",
-                preferences_json={"sms_opt_out": True} if opt_out else {},
+                preferences_json={},
             )
         )
+        if opt_out:
+            # Wildcard sending number so the fixture doesn't depend on whether a
+            # TWILIO_FROM_NUMBER happens to be loaded from .env.
+            db.add(SmsOptOut(phone="+14255550100", from_number=ALL_SENDING_NUMBERS))
     db.add(
         Conversation(
             id=conversation_id,
@@ -182,7 +194,7 @@ async def test_send_booking_link_success_writes_message_and_consent(
     # Stub the sender so the success path is hermetic — otherwise the result
     # depends on whether real Twilio creds happen to be loaded from .env
     # (which differs by working directory and would make a live API call).
-    async def _fake_send_sms(to: str, body: str):
+    async def _fake_send_sms(db, to: str, body: str):
         return SmsResult(ok=True, status="sent", sid="SM_test")
 
     monkeypatch.setattr("app.agents.tools.messaging.send_sms", _fake_send_sms)
@@ -208,7 +220,11 @@ async def test_send_booking_link_success_writes_message_and_consent(
     assert customer.preferences_json.get("sms_consent", {}).get("basis") == "verbal, inbound call"
 
     # Tool log written, capturing the send status + SID from the sender.
-    logs = (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link"))).scalars().all()
+    logs = (
+        (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link")))
+        .scalars()
+        .all()
+    )
     assert len(logs) == 1
     assert logs[0].output_json["status"] == "sent"
     assert logs[0].output_json["sid"] == "SM_test"
@@ -222,7 +238,7 @@ async def test_send_booking_link_skipped_no_creds_does_not_confirm(
     # (ok=True so flows don't crash). The tool must NOT tell the agent the link
     # was texted — nothing was delivered (trust P0). No outbound Message or
     # consent marker should be written either.
-    async def _fake_send_sms(to: str, body: str):
+    async def _fake_send_sms(db, to: str, body: str):
         return SmsResult(ok=True, status="skipped_no_creds")
 
     monkeypatch.setattr("app.agents.tools.messaging.send_sms", _fake_send_sms)
@@ -244,7 +260,11 @@ async def test_send_booking_link_skipped_no_creds_does_not_confirm(
     assert "sms_consent" not in (customer.preferences_json or {})
 
     # Tool log still records the attempt + its (non-sent) status.
-    logs = (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link"))).scalars().all()
+    logs = (
+        (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link")))
+        .scalars()
+        .all()
+    )
     assert len(logs) == 1
     assert logs[0].output_json["status"] == "skipped_no_creds"
 
@@ -268,21 +288,23 @@ async def test_send_booking_link_web_chat_shares_link_inline(db: AsyncSession) -
     assert msgs == []
 
     # Tool log records the inline-share status.
-    logs = (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link"))).scalars().all()
+    logs = (
+        (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link")))
+        .scalars()
+        .all()
+    )
     assert len(logs) == 1
     assert logs[0].output_json["status"] == "shared_in_chat"
 
 
 @pytest.mark.asyncio
-async def test_send_booking_link_explicit_number_is_one_off(
-    db: AsyncSession, monkeypatch
-) -> None:
+async def test_send_booking_link_explicit_number_is_one_off(db: AsyncSession, monkeypatch) -> None:
     # An explicit customer_phone is a one-off destination for THIS text only — it
     # texts that number but must NOT overwrite the number on file. Persisting a
     # changed number is update_customer_contact's job, not this tool's.
     sent_to: dict = {}
 
-    async def _fake_send_sms(to: str, body: str):
+    async def _fake_send_sms(db, to: str, body: str):
         sent_to["to"] = to
         return SmsResult(ok=True, status="sent", sid="SM_test")
 
@@ -305,6 +327,11 @@ async def test_send_booking_link_explicit_number_is_one_off(
 
 @pytest.mark.asyncio
 async def test_send_booking_link_respects_opt_out(db: AsyncSession) -> None:
+    # Deliberately NOT stubbing send_sms: the opt-out is enforced inside it, so
+    # this exercises the real boundary check. The customer record carries no
+    # opt-out marker of its own — the ledger is the only source — and its phone
+    # is stored as "(425) 555-0100" against a "+14255550100" opt-out, so this
+    # also covers format-independent matching.
     business_id, conversation_id = await _seed(db, sms_on=True, opt_out=True)
     tokens = _ctx(business_id, conversation_id, db)
     try:
@@ -315,6 +342,62 @@ async def test_send_booking_link_respects_opt_out(db: AsyncSession) -> None:
     assert "opted out" in result.lower()
     msgs = (await db.execute(select(Message))).scalars().all()
     assert msgs == []
+
+    # The refusal is logged as opted_out, distinct from a delivery failure.
+    logs = (
+        (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link")))
+        .scalars()
+        .all()
+    )
+    assert len(logs) == 1
+    assert logs[0].output_json["status"] == "opted_out"
+
+
+@pytest.mark.asyncio
+async def test_send_booking_link_opt_out_survives_duplicate_customer_row(
+    db: AsyncSession,
+) -> None:
+    """Regression: an opt-out must outlive the Customer row it was made against.
+
+    Customer dedupe matches phone strings exactly (lead_tools), so one person who
+    gives their number in a new format gets a brand-new Customer row. When the
+    opt-out lived on that row, the new row had no flag and we texted someone who
+    had said STOP. Keyed on the phone number, the ledger still matches.
+    """
+    business_id, conversation_id = await _seed(db, sms_on=True, opt_out=True)
+
+    # A second row for the same human, differently formatted — what dedupe
+    # creates on the next call — pointed at by a fresh conversation.
+    duplicate_id = uuid.uuid4()
+    db.add(
+        Customer(
+            id=duplicate_id,
+            business_id=business_id,
+            name="Pat",
+            phone="425-555-0100",
+            preferences_json={},
+        )
+    )
+    new_conversation_id = uuid.uuid4()
+    db.add(
+        Conversation(
+            id=new_conversation_id,
+            business_id=business_id,
+            customer_id=duplicate_id,
+            channel="phone",
+            status="open",
+        )
+    )
+    await db.flush()
+
+    tokens = _ctx(business_id, new_conversation_id, db)
+    try:
+        result = await send_booking_link.ainvoke({})
+    finally:
+        _reset(tokens)
+
+    assert "opted out" in result.lower()
+    assert (await db.execute(select(Message))).scalars().all() == []
 
 
 @pytest.mark.asyncio

@@ -150,8 +150,15 @@ and chat flows work without Twilio wired up.
 
 In the Twilio console, set the number's **inbound message webhook** to
 `POST {WEBHOOK_URL}/api/v1/sms/inbound` so STOP / START / HELP keywords are
-honored. STOP sets `customers.preferences_json.sms_opt_out = true`; the send
-path refuses to text opted-out numbers.
+honored. STOP writes an `sms_opt_outs` row for the (customer number, Avansa
+number) pair, START deletes it, and `send_sms()` refuses any destination with a
+standing opt-out — checked before the credential check, so the rule behaves the
+same in dev as in prod.
+
+While every business shares one Avansa number, a STOP stops us texting that
+person entirely; that matches the carrier, which blocks the pair regardless of
+what we store. Once businesses have their own numbers, the same rows scope the
+opt-out to the number the customer actually texted.
 
 ## A2P 10DLC registration (required before real *public* traffic)
 
