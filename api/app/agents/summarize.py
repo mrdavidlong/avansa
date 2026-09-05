@@ -40,6 +40,42 @@ _SYSTEM_PROMPT = (
 )
 
 
+async def build_transcript(db: AsyncSession, conversation_id: UUID) -> str | None:
+    """Render one conversation's messages as a plain-text transcript.
+
+    Filters to substantive customer/AI/owner exchanges — tool-only or empty
+    rows don't help an LLM reading the conversation. Returns ``None`` when
+    nothing substantive remains, which callers should treat as "no transcript
+    to work with" rather than an error.
+
+    Shared by the summarizer and the sentiment scorer so both read an identical
+    view of the exchange.
+    """
+    msg_stmt = (
+        select(Message)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(Message.created_at.asc())
+    )
+    messages = list((await db.execute(msg_stmt)).scalars().all())
+    transcript_lines: list[str] = []
+    for m in messages:
+        if not m.body or not m.body.strip():
+            continue
+        if m.sender_type == "customer":
+            role = "Customer"
+        elif m.sender_type == "ai":
+            role = "Receptionist"
+        elif m.sender_type == "owner":
+            role = "Owner"
+        else:
+            continue
+        transcript_lines.append(f"{role}: {m.body.strip()}")
+
+    if not transcript_lines:
+        return None
+    return "\n".join(transcript_lines)
+
+
 async def summarize_lead_conversation(
     db: AsyncSession, lead_id: UUID
 ) -> str | None:
@@ -62,32 +98,10 @@ async def summarize_lead_conversation(
     if conv is None:
         return None
 
-    msg_stmt = (
-        select(Message)
-        .where(Message.conversation_id == conv.id)
-        .order_by(Message.created_at.asc())
-    )
-    messages = list((await db.execute(msg_stmt)).scalars().all())
-    # Filter to substantive customer/AI exchanges. Tool-only or empty rows
-    # don't help the summarizer.
-    transcript_lines: list[str] = []
-    for m in messages:
-        if not m.body or not m.body.strip():
-            continue
-        if m.sender_type == "customer":
-            role = "Customer"
-        elif m.sender_type == "ai":
-            role = "Receptionist"
-        elif m.sender_type == "owner":
-            role = "Owner"
-        else:
-            continue
-        transcript_lines.append(f"{role}: {m.body.strip()}")
-
-    if not transcript_lines:
+    transcript = await build_transcript(db, conv.id)
+    if transcript is None:
         return None
 
-    transcript = "\n".join(transcript_lines)
     try:
         llm = _build_llm()
         response = await llm.ainvoke(
