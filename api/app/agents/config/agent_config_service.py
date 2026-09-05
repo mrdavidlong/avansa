@@ -561,7 +561,19 @@ class AgentConfigService:
                     "type": "function",
                     "function": {
                         "name": "handoff_to_human",
-                        "description": "Escalate to a human when the customer is upset, has a complaint, or the situation is out of scope.",
+                        # Keep in step with the handoff_to_human docstring in
+                        # tools/messaging.py — chat reads that docstring, voice reads
+                        # this string, and the two drifting means the phone and the
+                        # widget escalate on different rules. "Upset" alone used to
+                        # be enough here, so a caller saying only "I'm not happy" was
+                        # escalated before the agent knew what was wrong.
+                        "description": (
+                            "Escalate to a human when the customer is upset about something you "
+                            "already tried and failed to resolve, has a complaint about past work, "
+                            "asks to speak to a person, or the request is out of scope. Do NOT "
+                            "escalate when the customer has only said they are unhappy without "
+                            "saying why — ask what is going on first."
+                        ),
                         "parameters": {
                             "type": "object",
                             "properties": {

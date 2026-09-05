@@ -1,0 +1,76 @@
+"""Guards on the handoff_to_human selection instructions.
+
+These are prompt tests, not behaviour tests — they assert the *wording* the model
+is given, on both channels. That matters because the instruction lives in two
+places: chat reads the tool's docstring (LangGraph turns it into the tool's JSON
+schema), while voice reads a hand-written description in the Vapi assistant
+payload. The two drifting apart means the phone and the widget escalate on
+different rules.
+
+Background: the original wording on both sides began "the customer is upset",
+an emotional state rather than an unmet need, so a customer saying only "I am
+not happy" was escalated before the agent had learned what was wrong — costing
+them a business day of waiting for a request the agent could have booked in the
+same conversation.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.agents.tools.messaging import handoff_to_human
+
+
+def _docstring() -> str:
+    """The tool's description as LangGraph sends it to the chat model."""
+    # @tool wraps the function; .description is what lands in the JSON schema.
+    return (handoff_to_human.description or "").lower()
+
+
+def test_chat_docstring_requires_a_failed_attempt_not_just_emotion() -> None:
+    """Being upset alone must not be sufficient grounds to escalate."""
+    doc = _docstring()
+    assert "already tried and failed" in doc, "escalation should require an unmet need, not a mood"
+    assert "not merely because they expressed unhappiness" in doc
+
+
+def test_chat_docstring_tells_the_agent_to_ask_first() -> None:
+    """An explicit negative instruction — the positive list alone wasn't enough."""
+    doc = _docstring()
+    assert "do not escalate" in doc
+    assert "ask what is going on first" in doc
+
+
+def test_chat_docstring_still_allows_genuine_escalations() -> None:
+    """Guard against over-tightening: the real triggers must survive."""
+    doc = _docstring()
+    for trigger in ("complaint about past work", "out of scope", "speak to a person"):
+        assert trigger in doc, f"lost a legitimate escalation trigger: {trigger}"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "already tried and failed",
+        "asks to speak to a person",
+        "do not",
+        "ask what is going on first",
+    ],
+)
+def test_vapi_description_matches_the_chat_rules(phrase: str) -> None:
+    """Voice must escalate on the same rules as chat.
+
+    The Vapi tool schema carries its own hand-written description
+    (agent_config_service.py), so a change to the docstring alone would fix the
+    widget and leave the phone agent on the old, looser rule.
+    """
+    from app.agents.config import agent_config_service as svc
+
+    source = svc.__file__
+    with open(source, encoding="utf-8") as f:
+        text = f.read().lower()
+
+    # Narrow to the handoff_to_human tool definition block.
+    start = text.index('"name": "handoff_to_human"')
+    block = text[start : start + 1200]
+    assert phrase in block, f"Vapi handoff description is missing: {phrase}"

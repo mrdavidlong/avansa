@@ -28,10 +28,18 @@ async def handoff_to_human(reason: str) -> str:
     """Escalate this conversation to a human team member.
 
     Use when:
-    - The customer is upset or frustrated.
+    - The customer is upset about something you have already tried and failed
+      to resolve — not merely because they expressed unhappiness.
     - The situation involves a complaint about past work.
     - The request is out of scope (commercial jobs, non-HVAC services, etc.).
+    - The customer asks to speak to a person.
     - You are uncertain and continuing could mislead the customer.
+
+    Do NOT escalate when the customer has only said they are unhappy, upset, or
+    that something is wrong, without saying what. Ask what is going on first —
+    most turn out to be ordinary service requests you can handle yourself.
+    Escalating early costs the customer a day of waiting for something you
+    could have booked in the same conversation.
 
     Args:
         reason: A brief description of why escalation is needed.

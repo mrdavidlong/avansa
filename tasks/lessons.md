@@ -912,3 +912,51 @@ about the calendar that the tool had no basis for.
    availability" while `provider_availability` said 8:00–18:00 with zero
    bookings. Any answer contradicting the source tables is a bug, however
    confidently the model phrased it.
+
+## L20 — A tool's docstring is a prompt; describe unmet needs, not moods
+
+**Trigger:** writing or editing the docstring of an agent `@tool`, or any
+hand-written tool `description` in a provider payload (Vapi, OpenAI
+function-calling, MCP).
+
+**Mistake to avoid:** treating the docstring as documentation for humans.
+LangGraph's `create_react_agent` calls `model.bind_tools(tools)`, which
+turns each docstring into the JSON-schema description sent to the model on
+**every** request. It is the selection instruction. Wording it loosely
+changes product behavior for every customer.
+
+The specific failure shape: writing trigger conditions as **emotional
+states** rather than **unmet needs**. `handoff_to_human` said *"Use when:
+the customer is upset or frustrated."* A customer typed five words — *"I am
+not happy"* — with no stated cause, and the agent escalated and told them to
+wait one business day. Their very next message was *"My AC is broken"*: an
+ordinary request it handled fine once it heard it. The model obeyed
+correctly; the instruction was wrong.
+
+**Rule:**
+
+1. **Gate tools on need, not mood.** "The customer is upset" is true of
+   almost every inbound service call — their equipment is broken. Require
+   evidence the agent has already tried and failed: *"upset about something
+   you have already tried and failed to resolve."*
+2. **Add the explicit negative.** A list of "use when" bullets is read as
+   permissive. If there's a common false trigger, name it: *"Do NOT
+   escalate when the customer has only said they are unhappy without saying
+   why — ask what is going on first."* The positive list alone did not stop
+   the behavior; the negative sentence did.
+3. **Grep for a second copy before declaring it fixed.** Chat reads the
+   docstring; voice reads a hand-written string in
+   `agent_config_service.py`'s Vapi payload. Fixing only the docstring fixes
+   the widget and leaves the phone agent on the old rule — a channel split
+   nobody would notice until a caller hit it. Any tool-instruction change
+   must check both.
+4. **Prompt changes deserve prompt tests.** Behavior tests need a live model;
+   a test asserting the *wording* (`tests/agents/test_handoff_instructions.py`)
+   is free, hermetic, and catches both a silent revert and the chat/voice
+   drift. Assert the tightening AND the legitimate triggers that must
+   survive, so the next edit can't over-correct into never escalating.
+5. **Verify both directions against a live agent before shipping.** Replay
+   the case that was wrong (must now ask) *and* cases that must still fire
+   (out-of-scope request, customer explicitly asks for a person). Confirm
+   from `tool_logs`, not from the reply text — the agent can describe an
+   escalation it never performed.

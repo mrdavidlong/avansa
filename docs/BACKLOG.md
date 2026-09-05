@@ -39,7 +39,20 @@ config-driven authoring, RAG, orchestration).
    value for debugging and demos since `tool_logs` already holds everything. API: a
    business-scoped `GET /tool-logs` (paginate; filter by conversation + tool_name).
    UI: a dashboard page listing recent tool calls (name, time, inputs, output,
-   error), linkable from a conversation. No data-model change.
+   error), linkable from a conversation.
+   ⚠️ **Correction (2026-07-28): this DOES need a data-model change.** `ToolLog`
+   has no `conversation_id` column
+   ([`models/__init__.py:549`](../api/app/models/__init__.py#L549)) — it stores
+   only `business_id`, `tool_name`, `input_json`, `output_json`, `error`.
+   `tool_logger.py:60` mentions a conversation id but only inside the *failure*
+   log line; the persisted row never gets one. So "filter by conversation" and
+   "linkable from a conversation" are both impossible today, and this entry's
+   old "No data-model change" claim was wrong. Add a nullable
+   `conversation_id` FK + index (the value is already available in the
+   `current_conversation_id` ContextVar at write time) before starting the
+   viewer. Found while trying to confirm whether `handoff_to_human` had fired
+   for one conversation — currently only answerable by matching timestamps by
+   hand.
 5. **Long-thread memory management (context management).** Today every turn replays
    the *entire* message history (`chat.py:118` → `graph.py:241`) — fine for short
    chats, but unbounded for long ones. Add a sliding window + recursive
@@ -62,6 +75,38 @@ config-driven authoring, RAG, orchestration).
    latency cost) that reads `leads`/`followups` and drafts/sends nudges. The clean
    showcase of multi-agent done right — see `docs/ARCHITECTURE_DETAILS.md` §9 and
    the parked patch `docs/parked/sms_followups_pipeline.patch`.
+
+### Tool selection instructions are duplicated between chat and voice
+
+**Surfaced 2026-07-28 by an over-escalation bug (since fixed).** A customer
+typed *"hello I need help"* then *"I am not happy"* — no stated cause — and the
+agent escalated immediately, telling them to wait a business day. Their next
+message was *"My AC is broken"*, an ordinary request it could handle. The cause
+was the wording *"the customer is upset or frustrated"*: an emotional state, not
+an unmet need, so any displeasure qualified before the agent knew anything.
+
+**The structural problem, which remains:** that instruction exists in **two
+hand-maintained copies**, and fixing one fixed only half the product.
+
+| Channel | Where the instruction lives | How it reaches the model |
+|---|---|---|
+| Web chat | the `handoff_to_human` **docstring** (`tools/messaging.py`) | LangGraph turns it into the tool's JSON schema every request |
+| Voice | a **string literal** in `agent_config_service.py` (~`:559`) | baked into the Vapi assistant payload at deploy |
+
+Both were reworded to match, and `tests/agents/test_handoff_instructions.py`
+now asserts the key phrases appear on *both* sides — but that's a tripwire, not
+a fix. The real fix is one source of truth: derive the Vapi tool description
+from the tool's own docstring (or a shared constant) when building the assistant
+payload, so a future edit can't reach chat while leaving the phone on the old
+rule. Worth auditing the other tools in that payload for the same drift.
+
+Related: this class of bug is invisible in the dashboard (item 16) — the only
+evidence was a `tool_logs` row found by matching timestamps by hand, since
+`tool_logs` has no `conversation_id` (see item 4).
+
+Still open: a golden multi-turn conversation asserting that bare unhappiness
+produces a clarifying question rather than a handoff. It was verified by hand
+against a live agent, not by a test.
 
 ## Next up — Group B: reliability & correctness
 
