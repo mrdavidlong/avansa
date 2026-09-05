@@ -2,11 +2,13 @@
 
 from uuid import UUID
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.agents.sentiment import ensure_conversation_sentiment
 from app.core.auth import AuthUser, get_current_user
 from app.core.database import get_db
 from app.models import Conversation, Message
@@ -16,6 +18,8 @@ from app.schemas import (
     MessageCreate,
     MessageRead,
 )
+
+log = structlog.get_logger()
 
 router = APIRouter()
 
@@ -59,6 +63,19 @@ async def get_conversation(
     conversation = result.scalar_one_or_none()
     if conversation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+    # Lazy scoring: web chat has no "conversation ended" event, so opening the
+    # thread is our reliable moment to score it. Idempotent (skips when the
+    # stored read is newer than the last message) and swallows errors, so a
+    # flaky LLM call can never break the inbox. Same shape as the lazy summary
+    # backfill in leads.py.
+    try:
+        await ensure_conversation_sentiment(db, conversation)
+    except Exception as exc:
+        log.warning(
+            "get_conversation.sentiment_error",
+            conversation_id=str(conversation_id),
+            error=str(exc),
+        )
     return conversation
 
 

@@ -12,6 +12,7 @@ data flows, and the exact code locations. For running/debugging the system see
 1. [Agent Authoring Lifecycle](#agent-authoring)
 2. [Agent Runtime — LangGraph ReAct](#agent-runtime)
 3. [Conversation State & Agent Memory](#conversation-state)
+   · [3b. Conversation sentiment](#conversation-sentiment)
 4. [DB → System Prompt: how config becomes context](#db-to-system-prompt)
 5. [Tool Injection — the ContextVar pattern](#tool-injection)
 6. [The Tools](#tools)
@@ -215,14 +216,29 @@ calling, and LangGraph routes on a structured field:
 
 **LLM selection** — [`_build_llm`, `graph.py:218`](../api/app/agents/graph.py#L218):
 ```python
-def _build_llm() -> BaseChatModel:
+def _build_llm(model: str | None = None) -> BaseChatModel:
+    model_name = model or settings.chat_model          # default keeps agent callers unchanged
     if settings.llm_provider == "anthropic":
-        return ChatAnthropic(model=settings.chat_model, temperature=0.5, max_tokens=1024)
-    return ChatOpenAI(model=settings.chat_model, temperature=0.5, max_tokens=1024)   # default
+        return ChatAnthropic(model=model_name, temperature=0.5, max_tokens=1024)
+    return ChatOpenAI(model=model_name, temperature=0.5, max_tokens=1024)   # default
 ```
-Controlled by `LLM_PROVIDER` (`openai` default). `settings.chat_model` resolves to
-`openai_chat_model` (`gpt-4o`) or `anthropic_chat_model` (`claude-sonnet-4-6`),
-distinct from `voice_model` so chat and voice tune independently.
+Controlled by `LLM_PROVIDER` (`openai` default). The `model` argument exists so
+non-agent callers can pick their own surface; the agent itself never passes it.
+
+**Three model surfaces, not two.** Each resolves per provider and is tuned for a
+different dominant pressure — mixing them is the smell that
+[lessons.md L3](../tasks/lessons.md) warns about:
+
+| Property | Surface | Optimizes for | Default (OpenAI / Anthropic) |
+|---|---|---|---|
+| `settings.chat_model` | LangGraph chat agent | Reasoning depth, tool routing; ~600ms is invisible to someone reading | `gpt-4o` / `claude-sonnet-4-6` |
+| `settings.voice_model` | Vapi voice assistants | First-token latency, felt on every turn of a call | `gpt-4o-mini` / `claude-haiku-4-5` |
+| `settings.background_model` | Sentiment scoring (§3) | Cost per call — nobody is waiting, output is a few structured fields | `gpt-4o-mini` / `claude-haiku-4-5` |
+
+`voice_model` and `background_model` hold the same value today, which is exactly
+why they're separate settings: retuning voice to a premium low-latency model must
+not silently raise the cost of scoring every conversation. `test_llm_provider.py`
+asserts the two stay independent.
 
 ### How many agents run
 
@@ -245,6 +261,7 @@ phone read/write the same tables. Memory lives in tiers:
 |---|---|---|---|---|
 | **Working memory** (dialogue) | `messages` rows (FK → `conversations`) | Every customer ↔ AI turn as ordered, append-only rows | After each turn (chat); all at once at end-of-call (voice) | Lives with the conversation |
 | **Scratch / slot memory** | `conversations.state_json` → `last_offered_slots`, `last_availability_intent` | The 2–3 slots actually offered to the customer, plus the day/time-of-day constraint behind them — full field lists below | When `get_availability` runs — written with an explicit flush, since the next turn's prompt depends on it | Overwritten each availability lookup |
+| **Derived read** (not agent memory) | `conversations.state_json` → `sentiment` | How the *customer* felt: label, 0–100 score, one-line reason, timestamp | Lazily on `GET /conversations/{id}`, when missing or stale | Overwritten when a newer message arrives |
 | **Prompt snapshot** | `conversations.system_prompt` | The exact prompt the model saw (audit/debug) | Start of each chat turn; from transcript at end-of-call | Last write wins |
 | **Long-term / cross-conversation** | `leads.intake_json`, `leads.conversation_summary`, `customers` | Structured intake facts, a 2–4 sentence recap, and customer identity | When `create_lead` / `update_lead_intake` run, and at end-of-call | Persists across separate conversations |
 | **Audit memory** | `tool_logs` rows | Every tool call: name, inputs, output, error | Every tool invocation | Append-only |
@@ -270,9 +287,33 @@ reads them back (slots at [`:319`](../api/app/agents/graph.py#L319)) and injects
 them into the next turn's prompt, so "option 2" resolves to a concrete
 `provider_id` + `start_time`.
 
-**What's actually in `state_json`.** Two keys, both written only by
-`get_availability`, both overwritten wholesale on each lookup (never merged,
-never cleared):
+**What's actually in `state_json`.** Three keys, written by two unrelated
+subsystems — which is the important thing to know before touching this column:
+
+| Key | Written by | Merge discipline |
+|---|---|---|
+| `last_offered_slots` | `get_availability` | Overwritten wholesale each lookup |
+| `last_availability_intent` | `get_availability` | Overwritten wholesale each lookup |
+| `sentiment` | `ensure_conversation_sentiment` (§3b) | Merged — reads the dict, sets its own key, reassigns |
+
+⚠️ **Every writer must reassign the whole dict, never mutate in place.**
+SQLAlchemy does not track in-place mutation of a JSONB dict, so a mutate-only
+write is silently dropped — this is the [L17](../tasks/lessons.md) incident, and
+it happened on this exact column. The pattern all three writers follow:
+
+```python
+state = dict(conversation.state_json or {})   # copy
+state["<key>"] = …                            # set
+conversation.state_json = state               # reassign — this is what marks it dirty
+await db.flush()                              # explicit, don't wait for end-of-request
+```
+
+Now that two subsystems share the column, "overwritten wholesale" applies
+**per key**, not to the object: `get_availability` replacing its two keys must
+not drop `sentiment`, and vice versa. There's a regression test for exactly
+that (`test_preserves_existing_state_json_keys`).
+
+The two availability keys, in detail:
 
 `last_offered_slots` — a list, one entry per slot shown, in display order
 ([`_save_last_offered_slots`, `booking_tools.py:312`](../api/app/agents/tools/booking_tools.py#L312)):
@@ -420,9 +461,92 @@ path, which sets only `service_name`, `date_preference`, and the hour bounds —
 so `date_start`/`date_end` are null and the booleans false. Don't assume every
 field is populated.
 
-Both keys are exposed to the dashboard via `ConversationWithMessages`
-([`schemas/__init__.py:186`](../api/app/schemas/__init__.py#L186)), so the shape
-is a de-facto API contract, not purely internal scratch.
+Both availability keys are exposed to the dashboard via
+`ConversationWithMessages` ([`schemas/__init__.py:186`](../api/app/schemas/__init__.py#L186)),
+so the shape is a de-facto API contract, not purely internal scratch. `sentiment`
+is exposed separately and more deliberately — as a typed `sentiment` field on
+`ConversationRead` (so it reaches the inbox *list* too), fed by a
+`Conversation.sentiment` property that reads the blob out of `state_json`.
+
+### 3b. Conversation sentiment {#conversation-sentiment}
+
+**What and why.** `tool_logs` records what the agent did; sentiment records how
+the customer took it. Owners can't read every transcript, so each conversation
+gets a label, a 0–100 score, and one sentence naming the moment that drove it —
+[`app/agents/sentiment.py`](../api/app/agents/sentiment.py). The product
+rationale and the four labels are in
+[ARCHITECTURE.md §11](ARCHITECTURE.md); this section is the mechanics.
+
+**Shape written into `state_json["sentiment"]`:**
+
+```jsonc
+{
+  "label": "frustrated",        // positive | neutral | negative | frustrated
+  "score": 30,                  // 0-100; 0 = very negative, 50 = neutral
+  "reason": "The customer was repeatedly asked for their name despite already providing their address.",
+  "updated_at": "2026-07-28T22:47:00.738143+00:00"   // ISO; drives the freshness gate
+}
+```
+
+**Pipeline** — two functions, mirroring `summarize.py`'s split:
+
+| Function | Job |
+|---|---|
+| `score_conversation_sentiment(db, conversation_id)` | Builds the transcript, makes one structured LLM call, returns a parsed model or `None`. **Never persists.** |
+| `ensure_conversation_sentiment(db, conv, force=False)` | Decides *whether* to score (freshness), then writes + flushes. Errors swallowed. |
+
+**Structured output.** This is the repo's first use of
+`llm.with_structured_output(ConversationSentiment)` — a Pydantic model whose
+`Field(description=...)` strings are sent to the model as its output schema, so
+they're written as *instructions*, not as notes to us. The `score` field carries
+`ge=0, le=100`, so an out-of-range hallucination fails validation rather than
+reaching the database. A result that isn't a parsed model (some provider/parser
+combinations degrade to a raw dict) is rejected and logged.
+
+**Two guards worth knowing:**
+
+1. **Customer must have spoken.** Every conversation opens with the AI's
+   greeting, so a visitor who loaded the widget and left still has a non-empty
+   transcript. Scoring those returned a plausible `neutral 50` for each one,
+   which buried the conversations that actually went wrong — `_has_customer_message`
+   short-circuits before the LLM call.
+2. **Pin `updated_at` across the write.** Sentiment is a derived read, not
+   customer activity, and the inbox is ordered by `updated_at` — so letting
+   `TimestampMixin`'s `onupdate` fire would make *opening* a conversation jump
+   it to the top of the owner's inbox. Pinning it also avoids the expired-column
+   lazy load that 500s the response ([lessons.md L19](../tasks/lessons.md)).
+   Note `conv.updated_at = prior` alone is not enough: assigning a column its
+   existing value is no history change, so SQLAlchemy omits it from the UPDATE
+   and the onupdate wins anyway. `flag_modified(conv, "updated_at")` is what
+   forces it into the SET clause.
+
+**Freshness / when it runs.** Lazily, from `GET /conversations/{id}`
+([`conversations.py`](../api/app/api/v1/conversations.py)). Rescore when
+`force=True`, when nothing is stored, or when the newest `Message.created_at` is
+later than the stored `updated_at`. Web chat has no terminal event (§10), so
+opening the thread is the only reliable trigger — voice *could* score eagerly at
+`end-of-call-report` but deliberately doesn't yet (BACKLOG), to keep `vapi.py`
+untouched.
+
+The message-timestamp gate is also what handles **"customer books happily, then
+sours"**: the post-booking turns are newer than the stored read, so the next
+view rescores rather than showing the mid-conversation score. Note the tie
+problem in BACKLOG (`created_at` is transaction time) makes this comparison
+coarser than it looks, though it errs toward rescoring.
+
+**Model surface.** Uses `settings.background_model`, separate from `chat_model`
+and `voice_model` (§2) — nobody waits on this call, so it's tuned for cost.
+
+**Backfill.** Because scoring is lazy, conversations nobody has opened show no
+badge in the list. [`scripts/backfill_sentiment.py`](../api/scripts/backfill_sentiment.py)
+walks existing conversations and scores them once; it reuses the same freshness
+gate, so re-running is cheap, and `--dry-run` / `--limit` / `--business-id` keep
+it controllable.
+
+**Known limits** (all in [BACKLOG.md](BACKLOG.md)): it lives in `state_json`, so
+it can't be filtered or aggregated; one score per conversation loses the arc; and
+the `negative`/`frustrated` boundary is prompt-defined with no eval asserting it
+holds across a model change.
 
 ### How far back the agent remembers
 
@@ -1015,7 +1139,8 @@ Business
  ├── Conversations       channel: chat | phone | sms;  status: open (→ closed at end-of-call)
  │    ├── external_thread_id   Vapi call_id for phone; how end-of-call matches the convo
  │    ├── system_prompt        snapshot of the rendered prompt (audit/debug)
- │    ├── state_json           { last_offered_slots, last_availability_intent } — the only mutable mid-convo JSON
+ │    ├── state_json           { last_offered_slots, last_availability_intent, sentiment } — the only mutable JSON;
+ │    │                         two writers (booking tools + sentiment), so merge per key, never overwrite the object
  │    ├── lead_id, customer_id  FKs
  │    └── Messages       direction: in | out;  sender_type: customer | ai | owner;
  │                        tool_calls_json (raw LLM tool blocks, for debug — not re-executed)
@@ -1041,9 +1166,11 @@ Business
 - `conversations.external_thread_id` — for phone, the Vapi `call_id`. Set when the
   conversation is created on the first tool-call, and matched again at
   `end-of-call-report` to attach the transcript.
-- `conversations.state_json` — mid-conversation scratch; today `last_offered_slots`
-  and `last_availability_intent` (fields in §3). The one row that's mutated in
-  place; everything else is append-only.
+- `conversations.state_json` — the one column that's mutated in place;
+  everything else is append-only. Holds `last_offered_slots` and
+  `last_availability_intent` (mid-conversation scratch, written by the booking
+  tools) plus `sentiment` (a derived read, written after the fact — §3b). Two
+  independent writers, so every write merges per key and reassigns the dict.
 - `leads.intake_json` — a fixed core (`service_type`, `urgency`, `address`) plus
   booking-flow flags (`preferred_time`, `requires_booking_followup`,
   `change_request`/`cancellation_request`) plus free-form keys the model adds via
@@ -1051,7 +1178,10 @@ Business
 - `service_catalog_items.intake_schema_json` — seeded `{"questions":[…]}` but read
   by nothing in V1 (the hook for dynamic per-service intake).
 - `leads.score` — a real column, settable via API and seeded for demos, shown in
-  the UI, but never computed or used for ranking (placeholder).
+  the UI, but never computed or used for ranking (placeholder). **Not** related to
+  conversation sentiment (§3b), which is conversation-scoped and lives in
+  `state_json`: this one would rank *how promising a lead is*, that one measures
+  *how a conversation went*.
 - `providers.calendar_external_id` — per-provider Google calendar id; unused (see
   the calendar-scope decision in ARCHITECTURE.md §6).
 
@@ -1074,6 +1204,10 @@ metric · `ToolLog` is append-only, never updated or deleted.
 | Full-history reload (chat) | [`chat.py:118`](../api/app/api/v1/chat.py#L118) |
 | Voice transcript persisted at end-of-call | [`vapi.py:400`](../api/app/api/v1/vapi.py#L400) |
 | Lead summary generator | [`summarize.py:133`](../api/app/agents/summarize.py#L133) |
+| Shared transcript builder (summary + sentiment) | [`summarize.py:43`](../api/app/agents/summarize.py#L43) |
+| Sentiment scorer / freshness gate | [`sentiment.py`](../api/app/agents/sentiment.py) |
+| Sentiment backfill script | [`scripts/backfill_sentiment.py`](../api/scripts/backfill_sentiment.py) |
+| Sentiment badge styling + label meanings (UI) | [`web/app/lib/sentiment.ts`](../web/app/lib/sentiment.ts) |
 | ContextVar definitions | [`context.py:32`](../api/app/agents/context.py#L32) |
 | `get_tools(mode)` toolset | [`tools/__init__.py:12`](../api/app/agents/tools/__init__.py#L12) |
 | `create_lead` | [`lead_tools.py:52`](../api/app/agents/tools/lead_tools.py#L52) |

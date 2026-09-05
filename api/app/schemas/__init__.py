@@ -166,6 +166,21 @@ class MessageCreate(BaseModel):
     tool_calls_json: dict[str, Any] | None = None
 
 
+class ConversationSentimentRead(BaseModel):
+    """Cached customer-sentiment read for one conversation.
+
+    Every field is optional on purpose. This is deserialized out of the
+    schemaless ``conversations.state_json`` column, so a partial or legacy blob
+    must degrade to a half-filled card rather than 500 the inbox. Consumers
+    treat an unrecognized ``label`` as "no badge".
+    """
+
+    label: str | None = None  # positive | neutral | negative | frustrated
+    score: int | None = None  # 0-100; 0 = very negative, 50 = neutral
+    reason: str | None = None  # one sentence; display only, never filtered on
+    updated_at: datetime | None = None  # when this read was generated
+
+
 class ConversationRead(ORMSchema):
     id: UUID
     business_id: UUID
@@ -177,6 +192,7 @@ class ConversationRead(ORMSchema):
     channel: Literal["chat", "phone", "sms"]
     status: str
     external_thread_id: str | None
+    sentiment: ConversationSentimentRead | None = None
     created_at: datetime
     updated_at: datetime
 

@@ -86,3 +86,54 @@ the process env. Milestone 1 closes that gap explicitly.
   to commit per-milestone or leave the working tree for review.
 - **Prod tracing on now vs. deferred:** privacy tradeoff (transcripts to a third
   party) — user's call before enabling in prod.
+
+---
+
+## Conversation sentiment scoring — DONE (2026-07-28)
+
+Built for the interface.ai interview (2026-07-29). Deliberately minimal and
+purely additive; full deferred list in `docs/BACKLOG.md` → Group A →
+"Conversation sentiment — follow-ups".
+
+- [x] `api/app/agents/sentiment.py` — `score_conversation_sentiment` (one-shot
+      structured LLM call) + `ensure_conversation_sentiment` (freshness gate).
+      Mirrors `summarize.py`; kept separate so it stays off the booking and
+      end-of-call write paths.
+- [x] Cached in `conversations.state_json["sentiment"]` — **no migration**.
+      Display-only by design; promoting to real columns is the first backlog item.
+- [x] Lazy scoring on `GET /conversations/{id}`, wrapped so a failure can't
+      break the inbox. Web chat has no terminal event, so opening the thread is
+      the reliable trigger.
+- [x] Badge + score + one-line reason on the conversation detail page.
+- [x] `settings.background_model` as a third model surface (chat / voice /
+      background), so retuning voice can't drag scoring cost with it — per L3.
+      Documented in `.env.example` and `docs/PRODUCTION_SETUP.md`.
+- [x] `build_transcript` extracted from `summarize.py` and shared.
+- [x] 15 new tests + suite-wide autouse guard in `conftest.py` so no test can
+      make a live sentiment call. Full suite 378 passed.
+- [x] Verified end-to-end against real Postgres + real LLM: correct labels,
+      1.4s first load / 13ms cached, rescore-on-new-message, and booking keys
+      in `state_json` preserved.
+- [x] Lesson L19 recorded (flush inside a GET expires `updated_at` → MissingGreenlet).
+
+Added after the initial pass (same session):
+
+- [x] Inbox list column + legend explaining the four labels and the
+      negative/frustrated split. Label meanings live in `web/app/lib/sentiment.ts`
+      so list and detail can't drift.
+- [x] `scripts/backfill_sentiment.py` — scoring is lazy, so conversations nobody
+      opened had no badge. Reuses the freshness gate; `--dry-run`/`--limit`.
+- [x] Guard: skip conversations where the customer never spoke. Every thread
+      opens with the AI greeting, so these were all scoring a meaningless
+      "neutral 50" and burying the real signals.
+- [x] `updated_at` is pinned across the sentiment write. Sentiment is a derived
+      read, and the inbox sorts by `updated_at` — without this, *opening* a
+      conversation jumped it to the top of the list.
+- [x] Prompt rewrite: `negative` is now the default for an unhappy customer and
+      `frustrated` must be earned by evidence the agent mishandled them. On the
+      existing corpus this took `frustrated` from ~80 of 90 down to 8.
+
+**Known limitation (accepted):** the Inbox list shows a badge only for
+conversations that have been scored — run the backfill after seeding, or open
+them. Live-on-every-turn scoring is backlogged.
+

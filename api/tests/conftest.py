@@ -71,3 +71,24 @@ async def db(engine) -> AsyncIterator[AsyncSession]:
 @pytest.fixture
 def business_id() -> uuid.UUID:
     return uuid.UUID("22222222-2222-2222-2222-222222222222")
+
+
+@pytest.fixture(autouse=True)
+def _no_live_sentiment_calls(monkeypatch) -> None:
+    """Make sentiment scoring a no-op unless a test explicitly stubs it.
+
+    ``GET /conversations/{id}`` scores sentiment lazily, so without this any
+    endpoint test that opens a conversation would make a real LLM call — slow,
+    non-deterministic, and billable. Returning None is the module's own
+    "nothing to record" path, so callers behave exactly as they do when the
+    transcript is empty.
+
+    Tests that exercise the scoring logic override this with their own stub;
+    monkeypatch in the test body wins over an autouse fixture.
+    """
+    from app.agents import sentiment as sentiment_mod
+
+    async def _no_call(_db, _conversation_id):
+        return None
+
+    monkeypatch.setattr(sentiment_mod, "score_conversation_sentiment", _no_call)

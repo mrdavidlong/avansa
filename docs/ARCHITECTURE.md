@@ -9,7 +9,7 @@ walkthroughs see the two companion docs:
   production, tracing, and known operational gaps.
 
 Product spec and feature definitions live in [PRD.md](PRD.md); the prioritized
-to-do list lives in [BACKLOG.md](BACKLOG.md). Last updated: 2026-07-18.
+to-do list lives in [BACKLOG.md](BACKLOG.md). Last updated: 2026-07-28.
 
 > **How the three "what exists / what's next" lists divide up** (one job each, so
 > they don't drift): the **version table below** is the coarse *snapshot* of
@@ -50,7 +50,8 @@ the linked PRD/BACKLOG sections.
 | Agent authoring (Settings UI) | ✅ V1 | Owner edits tone, instructions, intake, opening line |
 | SMS booking link + STOP opt-out | ✅ V1 | Outbound: texts the booking link. Inbound SMS handles **only** STOP/HELP/START compliance keywords — there is **no chat conversation over SMS** |
 | Owner dashboard (inbox, leads, bookings) | ✅ V1 | Review / edit / cancel |
-| Lead scoring | ⏳ V1.5 | Rank leads (likelihood-to-book / urgency / value) so owners work the hottest first. The `leads.score` column exists but **nothing computes it** yet. (PRD §9) |
+| Conversation sentiment scoring | ✅ V1 | How the *customer* felt, scored per conversation with a label, a 0–100 score, and a one-line reason. Shown on the conversation detail page. Scored lazily when a conversation is opened; cached in `conversations.state_json`. Not yet filterable or aggregated — see §11 and BACKLOG |
+| Lead scoring | ⏳ V1.5 | Rank **leads** (likelihood-to-book / urgency / value) so owners work the hottest first. The `leads.score` column exists but **nothing computes it** yet. Distinct from conversation sentiment above: that scores *how a conversation went*, this would score *how promising a lead is*. (PRD §9) |
 | Dynamic intake per service | ⏳ V1.5 | Ask different intake questions depending on the service, driven by each service's `intake_schema_json` (e.g. Botox asks "pregnant or nursing?"). The column is **seeded but not read** yet — intake is a fixed set today. |
 | Follow-up automation | ⏳ V1.5 | Auto-create and send timed SMS nudges (missed-call recovery, quote follow-up, appointment reminder, review request). The table + review API exist, but **nothing generates or sends** them. (PRD §8.5, §10) |
 | Missed-call recovery | ⏳ V1.5 | If a forwarded call goes unanswered, auto-text the caller within ~60s to save the lead. Designed, **not wired**. (PRD §8.2) |
@@ -76,7 +77,7 @@ the linked PRD/BACKLOG sections.
 | Database | Postgres + pgvector | Standard SQL; the `pgvector` extension stores the document-search embeddings |
 | ORM | SQLAlchemy 2.0 (async) | Mature, fully async — no blocking DB calls |
 | Agent framework | LangGraph (`create_react_agent`) over LangChain | Runs the "think → use a tool → read result → repeat" loop for us |
-| LLM (the agent's "brain") | **OpenAI `gpt-4o` by default**; Anthropic Claude as a drop-in alternative | Set `LLM_PROVIDER=openai\|anthropic`. Voice uses a faster, cheaper model (`gpt-4o-mini` / Claude Haiku) |
+| LLM (the agent's "brain") | **OpenAI `gpt-4o` by default**; Anthropic Claude as a drop-in alternative | Set `LLM_PROVIDER=openai\|anthropic`. **Three independently tunable surfaces**, because their pressures differ: `chat_model` (reasoning depth; latency invisible), `voice_model` (first-token latency, felt every turn on a call), `background_model` (cost per call — sentiment scoring, nobody waiting). Defaults: `gpt-4o` / `gpt-4o-mini` / `gpt-4o-mini` |
 | Voice | Vapi | Wraps the phone line + speech-to-text + the LLM + text-to-speech for phone calls |
 | SMS | Twilio (shared number) | Booking-link texts (outbound) and STOP opt-outs (inbound) |
 | Auth | Supabase (login) + a dev fallback user | Real logins in production; local dev auto-signs-in a seeded owner |
@@ -615,7 +616,7 @@ V1.1.
 |---|---|
 | Overview | `GET /overview` — dashboard counts |
 | Business | `GET /business`, `PATCH /business` |
-| Inbox | `GET /conversations`, `GET /conversations/{id}` |
+| Inbox | `GET /conversations`, `GET /conversations/{id}` — the detail call also **scores sentiment lazily** if it's missing or stale (see §11); the write is idempotent and its failure is swallowed, so it can never break the inbox |
 | Leads | `GET /leads`, `POST /leads`, `PATCH /leads/{id}` |
 | Bookings | `GET /bookings`, `POST /bookings`, `POST /bookings/{id}/cancel` · `/reschedule` · `/resync` (retry a failed Google sync) |
 | Availability | `GET /availability` — open slots for a service + date range |
@@ -655,6 +656,60 @@ V1.1.
   production. Full details, plus a "how to debug a bad conversation" runbook, are
   in [OPERATIONS.md](OPERATIONS.md).
 
+### Conversation sentiment (V1)
+
+`tool_logs` records *what the agent did*; sentiment records *how the customer
+took it*. An owner can't read every transcript, so each conversation gets a
+sentiment read — a label, a 0–100 score, and one sentence naming the moment that
+drove it ([`api/app/agents/sentiment.py`](../api/app/agents/sentiment.py)).
+
+**The four labels, and why there are four.** The useful split isn't
+positive/negative — it's *what kind* of unhappy:
+
+| Label | Means | Is there something to fix? |
+|---|---|---|
+| `positive` | Got what they needed | No |
+| `neutral` | Transactional, no strong signal | No |
+| `negative` | Unhappy, but **the agent didn't cause it** — their equipment is broken, they won't say what's wrong, we're out of area, price or times didn't work | Usually not |
+| `frustrated` | **The agent handled them badly** — they repeated themselves, were misunderstood, went in circles, or asked for a human | **Yes** — worth a callback |
+
+That distinction is the point of the feature: it separates "this person is
+unhappy" from "we made this person unhappy." The score is the sortable number;
+the sentence is what makes it actionable.
+
+**`negative` is the default for any unhappy customer; `frustrated` has to be
+earned.** The first prompt defined `negative` narrowly by outcome examples
+(area, price, times), which left nowhere to put "customer is unhappy about their
+own broken AC" — so the model reached for `frustrated`, and ~80 of 90 unhappy
+conversations were labelled as agent failures. Rewritten to require *evidence in
+the customer's own messages* before `frustrated`, the same corpus produced 8.
+A rare label is what makes it worth acting on. Two traps the prompt now names
+explicitly: the severity of the customer's underlying problem is not their
+sentiment toward us, and **the agent escalating is not evidence the customer was
+frustrated** — that's the agent's choice, not the customer's complaint.
+
+**When it runs.** Lazily, on `GET /conversations/{id}`, gated on freshness: it
+rescores only when nothing is stored or a message is newer than the stored read.
+Web chat has no "conversation ended" event (§5), so opening the thread is the
+only reliable trigger. The freshness rule is also what handles a customer who
+books happily and *then* sours — the later messages invalidate the earlier score.
+
+**Deliberate V1 limits**, all in [BACKLOG.md](BACKLOG.md):
+
+- Cached in `conversations.state_json`, not its own column — so it **can't be
+  filtered, sorted, or aggregated**. Promoting it is the first follow-up and a
+  prerequisite for an "unhappy customers this week" view.
+- Because scoring is lazy, the inbox **list** shows no badge until a conversation
+  has been opened.
+- One score for the whole conversation, so "rough start, ended happy" and
+  "booked, then soured" can land on the same number. A `trajectory` field is the
+  queued fix.
+- The label boundary is defined by prompt wording and verified by hand — it
+  belongs in the golden-conversation eval harness below.
+
+Scoring uses `background_model` (§1), a surface separate from chat and voice so
+it can be tuned for cost without touching either.
+
 ### Tracing — recommendation: start with LangSmith
 Right now there's no step-by-step trace of the agent's reasoning beyond the audit
 log. The plan (to enable immediately after this docs pass):
@@ -673,9 +728,11 @@ log. The plan (to enable immediately after this docs pass):
   switching later is cheap.
 
 ### Testing & evaluation — the stance
-We test the deterministic layers well (tool logic, prompt rendering, API — 328
+We test the deterministic layers well (tool logic, prompt rendering, API — 379
 tests), but there is **no golden-conversation set and no automated quality
-eval yet** — that's the known gap. The direction: **golden multi-turn
+eval yet** — that's the known gap. Sentiment scoring makes it sharper: the
+`negative` vs `frustrated` boundary above is a *model judgment* with nothing
+asserting it stays put across a prompt or model change. The direction: **golden multi-turn
 conversations** (assert the right tools fire and the right outcome is reached) as
 the first step, then **LLM-as-judge** scoring for tone/accuracy/rule-following,
 then **outcome metrics** from `tool_logs`. The full layered plan (what exists vs.

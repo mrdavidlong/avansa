@@ -76,6 +76,84 @@ config-driven authoring, RAG, orchestration).
    showcase of multi-agent done right — see `docs/ARCHITECTURE_DETAILS.md` §9 and
    the parked patch `docs/parked/sms_followups_pipeline.patch`.
 
+### Conversation sentiment — follow-ups
+
+Sentiment scoring shipped 2026-07-28 in a deliberately minimal form
+(`api/app/agents/sentiment.py`): scored lazily on `GET /conversations/{id}`,
+cached in `conversations.state_json["sentiment"]`, displayed on the conversation
+detail page only. These are the deferred pieces, roughly in priority order.
+(Left unnumbered on purpose — `docs/ARCHITECTURE_DETAILS.md` cites BACKLOG #20
+and #21 by number, so the existing numbering can't shift.)
+
+- **Promote sentiment out of `state_json` into real columns.** Prerequisite for
+  *any* filtering, sorting, or aggregation — a JSONB key can't be indexed
+  usefully for "show me this week's frustrated conversations." Add
+  `sentiment`, `sentiment_score`, `sentiment_reason`, `sentiment_updated_at` to
+  `conversations` plus an index on the label. The `state_json` blob was chosen
+  to avoid a migration on a deadline, and is display-only by design.
+- **Sentiment trajectory** (`improving | stable | declining`) as a fourth field
+  in the same structured call — near-zero marginal cost, since the model already
+  reads the whole transcript in one pass. Distinguishes "rough start, ended
+  happy" from "booked, then soured"; those can land on the same final score and
+  are opposite situations. Booked-but-declining is the commercially interesting
+  one: a cancellation and a bad review waiting to happen. Observed in the wild
+  during the build — the model spontaneously wrote *"...satisfied after being
+  booked, despite initial frustration with the interaction"*, i.e. it already
+  perceives the arc and we're discarding it.
+- **Real-time sentiment for web chat.** Chat has no terminal event, so the score
+  only refreshes when an owner opens the thread — the Inbox *list* can show a
+  stale or absent badge, which is backwards from "spot the unhappy customer at a
+  glance." Recompute in a FastAPI `BackgroundTask` after each chat turn; copy
+  `_run_ingest` in `api/app/api/v1/knowledge.py:273`, which opens its own
+  `AsyncSessionLocal` because the request session is already closed by then.
+- **Overview KPI tile** — avg sentiment / negative-conversation count this week.
+  Needs the column promotion first.
+- **Stamp scores with a prompt version, and re-score when it changes.** The
+  label definitions live only in `_SYSTEM_PROMPT`, and a stored score is just a
+  label + number with no record of which prompt produced it. When the
+  `negative`/`frustrated` boundary was rewritten on 2026-07-28, the 90 unhappy
+  conversations were re-scored by hand and the remaining ~180 neutral/positive
+  ones were not — so the corpus is currently scored by two different prompt
+  versions with no way to tell which is which. Add a `prompt_version` field to
+  the stored blob and have the freshness gate treat a version mismatch as
+  stale, so a prompt change re-scores lazily on its own.
+- **The `reason` can be confidently wrong.** In the case that prompted the
+  prompt rewrite, the model wrote *"did not receive immediate assistance or
+  resolution"* about a conversation where the agent replied immediately — a
+  fluent, plausible, false sentence shown to the owner as fact. The label was
+  fixable by prompt; this failure mode isn't, and it argues for keeping `reason`
+  strictly display-only (never aggregated, never used to drive automation) and
+  for including reason-accuracy in the eval set below.
+- **Eager scoring at end of call** — `ensure_conversation_sentiment(..., force=True)`
+  beside `ensure_lead_summary` at `api/app/api/v1/vapi.py:469`, so phone
+  conversations are scored without anyone opening them.
+- **Fold sentiment into the summarize call.** Both run at the same moments over
+  the same transcript. Merging them halves post-conversation LLM cost, but
+  couples sentiment to the booking and end-of-call write paths — only worth
+  doing once `with_structured_output` has proven itself in production.
+- **Eval set for the label boundary.** `negative` (unhappy with the outcome) vs
+  `frustrated` (unhappy with the interaction) is currently defined only by prompt
+  wording and spot-checked by hand. It's the distinction that makes the feature
+  actionable, so it belongs in the golden-conversation harness (item 2 above).
+
+### `test_api_chat.py` makes real LLM calls
+
+**Confirmed 2026-07-28.** `api/tests/test_api_chat.py` contains no
+`monkeypatch` / `patch` / `mock` of any kind — it POSTs to
+`/api/v1/chat/message`, which runs the full LangGraph agent. With `api/.env`
+present (the normal dev setup) every run hits the real provider: billable,
+network-dependent, and non-deterministic, so a provider hiccup or a model
+change fails the suite for reasons unrelated to the code under test. It also
+means `make test` quietly costs money.
+
+Fix: stub `run_chat_turn` at the module level the way `test_summarize.py:73`
+stubs the summarizer, or reuse the `FakeAgent` pattern from
+`test_tool_session_concurrency.py:124`. Keep one key-gated live test
+(`@pytest.mark.skipif` on the API key) if genuine end-to-end coverage is wanted,
+but it shouldn't be the default path. The sentiment work added an autouse guard
+in `conftest.py` that makes *sentiment* scoring a no-op in tests; the chat path
+has no equivalent.
+
 ### Tool selection instructions are duplicated between chat and voice
 
 **Surfaced 2026-07-28 by an over-escalation bug (since fixed).** A customer
@@ -107,6 +185,35 @@ evidence was a `tool_logs` row found by matching timestamps by hand, since
 Still open: a golden multi-turn conversation asserting that bare unhappiness
 produces a clarifying question rather than a handoff. It was verified by hand
 against a live agent, not by a test.
+
+### `messages.created_at` is transaction time, so same-request turns tie
+
+**Found 2026-07-28 while eyeballing sentiment output; pre-existing, not caused by
+it.** `created_at` uses `server_default=func.now()`
+([`models/base.py:29`](../api/app/models/base.py#L29)), and Postgres `now()`
+returns **transaction start time** — not statement time. Every row inserted in
+one request therefore carries a byte-identical timestamp. Real example: a chat
+conversation's customer message and the AI greeting both stamped
+`23:22:48.859707`.
+
+Anything that orders messages by `created_at` gets an arbitrary order among ties:
+
+- **`Conversation.messages`** (`order_by="Message.created_at"`) → the inbox
+  "Latest Message" column can show the greeting instead of what the customer
+  actually last said. Cosmetic, and the visible symptom that surfaced this.
+- **`_db_messages_to_langchain`** ([`graph.py:243`](../api/app/agents/graph.py#L243))
+  replays history in that same order — so turns written in one request can be
+  fed back to the model out of sequence. Latent and more serious than the column;
+  worth confirming how often two messages really do land in one transaction
+  before deciding urgency.
+- **Sentiment/summary freshness gates** compare "newest message vs stored stamp";
+  ties make that comparison less precise, though both err toward rescoring.
+
+Fix options, cheapest first: use `clock_timestamp()` instead of `now()` for the
+column default; or add a monotonic per-conversation sequence column and order by
+it (correct regardless of clock behavior); or set `created_at` explicitly in
+Python at insert time. The sequence column is the durable answer — a timestamp
+is the wrong key for "what order did these turns happen in."
 
 ## Next up — Group B: reliability & correctness
 

@@ -159,6 +159,18 @@ export interface Booking {
   updated_at: string;
 }
 
+/**
+ * Cached customer-sentiment read for a conversation, scored lazily when the
+ * conversation is opened. Every field is nullable because this is stored in a
+ * schemaless JSONB column — render defensively.
+ */
+export interface ConversationSentiment {
+  label: "positive" | "neutral" | "negative" | "frustrated" | string | null;
+  score: number | null; // 0-100; 0 = very negative, 50 = neutral
+  reason: string | null; // one sentence on what drove the score; display only
+  updated_at: string | null;
+}
+
 export interface Conversation {
   id: string;
   business_id: string;
@@ -170,6 +182,7 @@ export interface Conversation {
   channel: "chat" | "phone" | "sms";
   status: string;
   external_thread_id: string | null;
+  sentiment: ConversationSentiment | null;
   created_at: string;
   updated_at: string;
 }

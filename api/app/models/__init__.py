@@ -239,6 +239,17 @@ class Conversation(Base, UUIDPKMixin, TimestampMixin):
             return None
         return messages[-1].body
 
+    @property
+    def sentiment(self) -> dict[str, Any] | None:
+        """Cached customer-sentiment read, or None if never scored.
+
+        Written by ``app.agents.sentiment.ensure_conversation_sentiment`` under
+        ``state_json["sentiment"]``; see that module for the shape. Unlike the
+        relationship-backed properties above, ``state_json`` is a plain column
+        and is always loaded, so this reads it directly.
+        """
+        return (self.state_json or {}).get("sentiment")
+
 
 class Message(Base, UUIDPKMixin, TimestampMixin):
     __tablename__ = "messages"

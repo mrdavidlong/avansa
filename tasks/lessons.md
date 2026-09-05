@@ -913,6 +913,80 @@ about the calendar that the tool had no basis for.
    bookings. Any answer contradicting the source tables is a bug, however
    confidently the model phrased it.
 
+## L19 — Flushing inside a GET handler expires `updated_at` and breaks response serialization
+
+**Trigger:** any endpoint that *writes* during a read — lazy backfills,
+cache-on-read, "score it when someone opens it" — where the handler
+mutates an ORM object, flushes, and then returns that same object under a
+`response_model`.
+
+**Mistake to avoid:** assuming a flush leaves the object safe to
+serialize. `TimestampMixin.updated_at` (`api/app/models/base.py:34`) has
+`onupdate=func.now()`, a **server-side** default. After the UPDATE,
+SQLAlchemy marks that column expired, so the next attribute read has to
+re-fetch it from the database. When that read is Pydantic serializing the
+response, it happens outside the async greenlet and raises:
+
+```
+MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here
+```
+
+surfacing as a FastAPI `ResponseValidationError` on the `updated_at`
+field — which reads like a schema bug, not a session-state bug. The write
+itself succeeds and is logged, so the symptom points away from the cause.
+
+**Specific instance:** `ensure_conversation_sentiment` wrote
+`conversations.state_json` and flushed inside `GET /conversations/{id}`.
+Every request 500'd on response validation even though
+`conversation.sentiment.written` appeared in the log.
+
+**A second symptom from the same root cause, found later:** the inbox is
+sorted by `updated_at`, so the onupdate meant *opening* a conversation
+bumped it to the top of the owner's list. Reading reordered the list.
+
+Both are fixed by pinning the column instead of refreshing it, since
+sentiment is a derived read and not customer activity:
+
+```python
+prior = conv.updated_at
+conv.state_json = state
+conv.updated_at = prior
+flag_modified(conv, "updated_at")   # ← required; see rule 2
+await db.flush()
+```
+
+**Rule:**
+
+1. **Decide whether the write is *activity* or a *derived read*.** A derived
+   read (scoring, caching, backfilling) must not touch `updated_at` — any
+   list sorted by it will silently reorder when someone merely looks at a
+   row. If it genuinely is activity, instead refresh the server-generated
+   columns before returning: `db.refresh(obj, attribute_names=[...])`,
+   targeted, never a bare `db.refresh(obj)` (a bare refresh reloads
+   relationships, and most of ours are `lazy="raise"` — trading this error
+   for a different one).
+
+2. **`obj.col = obj.col` does nothing.** Assigning a column its existing
+   value produces no history change, so SQLAlchemy leaves it out of the
+   UPDATE entirely and the `onupdate` fires as if you'd never set it. You
+   need `flag_modified(obj, "col")` to force it into the SET clause. This
+   failed silently in exactly the way the bug did — the test asserting
+   `updated_at` was unchanged is what caught it.
+3. **The existing `ensure_lead_summary` path dodges this by accident, not
+   by design.** `LeadRead` happens not to expose `updated_at`, so nothing
+   ever touches the expired attribute. Don't read that as proof the
+   pattern is safe — the next schema that adds `updated_at` inherits the
+   bug.
+4. **Endpoint tests catch this; unit tests never will.** The unit tests
+   for the writer passed the whole time, because nothing serialized the
+   object afterwards. Any lazy-write-on-read needs at least one test that
+   goes through the actual route and asserts a 200.
+5. **Related to L17** (never share an AsyncSession across parallel tool
+   calls) — same underlying theme: the session's post-flush state is part
+   of your function's contract, not an implementation detail. L17 is about
+   *losing* a write; L19 is about a write that succeeds and then poisons
+   the response.
+
 ## L20 — A tool's docstring is a prompt; describe unmet needs, not moods
 
 **Trigger:** writing or editing the docstring of an agent `@tool`, or any

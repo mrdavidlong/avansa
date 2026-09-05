@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { type ConversationWithMessages, type Lead } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 import { requireAuth } from "@/lib/require-auth";
+import { sentimentPresentation } from "@/lib/sentiment";
 
 const channelBadgeClass: Record<string, string> = {
   chat: "bg-violet-50 text-violet-700",
@@ -16,6 +17,9 @@ const statusBadgeClass: Record<string, string> = {
   closed: "bg-slate-100 text-slate-600",
   escalated: "bg-amber-50 text-amber-700",
 };
+
+// Sentiment badge styling + label meanings live in @/lib/sentiment, shared with
+// the inbox list so the two views can't disagree about what a label means.
 
 // All formatters take an explicit business timezone. Without it, the Server
 // Component runtime (UTC on Vercel) renders every timestamp 7-8 hours off
@@ -194,6 +198,50 @@ export default async function InboxConversationPage({
                     {conversation.status}
                   </span>
                 </dd>
+              </div>
+              <div className="py-2">
+                <div className="flex items-center justify-between">
+                  <dt className="text-slate-500">Sentiment</dt>
+                  <dd>
+                    {conversation.sentiment?.label ? (
+                      <span className="flex items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                            sentimentPresentation(conversation.sentiment.label).badgeClass
+                          }`}
+                        >
+                          {conversation.sentiment.label}
+                        </span>
+                        {conversation.sentiment.score !== null && (
+                          <span className="text-xs font-medium text-slate-500">
+                            {conversation.sentiment.score}/100
+                          </span>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
+                  </dd>
+                </div>
+                {conversation.sentiment?.label && (
+                  <>
+                    {/* Two different things, so they're labelled and visually
+                        separated: the model's finding about THIS conversation
+                        (specific, actionable) comes first; the definition of
+                        the label itself (identical on every conversation with
+                        this label) is reference material below it. */}
+                    {conversation.sentiment.reason && (
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                        <span className="font-medium text-slate-500">Why: </span>
+                        {conversation.sentiment.reason}
+                      </p>
+                    )}
+                    <p className="mt-2 border-t border-slate-100 pt-2 text-[11px] italic leading-relaxed text-slate-400">
+                      &ldquo;{conversation.sentiment.label}&rdquo; means:{" "}
+                      {sentimentPresentation(conversation.sentiment.label).meaning}
+                    </p>
+                  </>
+                )}
               </div>
               <div className="flex items-center justify-between py-2">
                 <dt className="text-slate-500">Customer</dt>
