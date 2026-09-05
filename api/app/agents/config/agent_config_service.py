@@ -106,7 +106,9 @@ class AgentConfigService:
         lines = []
         for period, times in hours.items():
             if isinstance(times, dict):
-                lines.append(f"{period.title()}: {times.get('open', '?')}–{times.get('close', '?')}")
+                lines.append(
+                    f"{period.title()}: {times.get('open', '?')}–{times.get('close', '?')}"
+                )
             else:
                 lines.append(f"{period.title()}: {times}")
         return "\n".join(lines) if lines else "Contact us for hours."
@@ -288,7 +290,7 @@ class AgentConfigService:
                                 "type": "object",
                                 "description": (
                                     "Key-value pairs of details the customer provided, e.g. "
-                                    '{\"furnace_age_years\": 10, \"symptom\": \"no heat\"}. '
+                                    '{"furnace_age_years": 10, "symptom": "no heat"}. '
                                     "Only include keys for answers the customer actually gave. "
                                     "Omit if you only want to update the conversation_summary."
                                 ),
@@ -505,68 +507,72 @@ class AgentConfigService:
         # URL. Most useful in lead-capture mode (no calendar), but harmless when
         # booking is on, so we gate purely on the SMS feature flag.
         if business_booking_link_url(business) is not None:
-            _tools.append({
-                "type": "function",
-                "function": {
-                    "name": "send_booking_link",
-                    "description": (
-                        "Text the customer this business's online booking link so they can "
-                        "schedule themselves. Use when the caller wants to book and we don't "
-                        "offer specific times. Call ONLY after the customer agrees to receive "
-                        "a text and you've confirmed their mobile number."
-                    ),
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "customer_phone": {
-                                "type": "string",
-                                "description": (
-                                    "The customer's mobile number to text. Omit to use the "
-                                    "number already collected on this call."
-                                ),
+            _tools.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "send_booking_link",
+                        "description": (
+                            "Text the customer this business's online booking link so they can "
+                            "schedule themselves. Use when the caller wants to book and we don't "
+                            "offer specific times. Call ONLY after the customer agrees to receive "
+                            "a text and you've confirmed their mobile number."
+                        ),
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "customer_phone": {
+                                    "type": "string",
+                                    "description": (
+                                        "The customer's mobile number to text. Omit to use the "
+                                        "number already collected on this call."
+                                    ),
+                                },
                             },
+                            "required": [],
                         },
-                        "required": [],
                     },
-                },
-            })
+                }
+            )
 
-        _tools.extend([
-            {
-                "type": "function",
-                "function": {
-                    "name": "search_knowledge",
-                    "description": (
-                        "Search the knowledge base for business-specific context: service areas, "
-                        "cities served, past projects, case studies, pricing details, policies, "
-                        "equipment types, warranties, or FAQs. Use results as supplemental context; "
-                        "structured service names, service durations, service price ranges, and "
-                        "regular business hours take precedence if there is any conflict."
-                    ),
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "query": {"type": "string"},
+        _tools.extend(
+            [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "search_knowledge",
+                        "description": (
+                            "Search the knowledge base for business-specific context: service areas, "
+                            "cities served, past projects, case studies, pricing details, policies, "
+                            "equipment types, warranties, or FAQs. Use results as supplemental context; "
+                            "structured service names, service durations, service price ranges, and "
+                            "regular business hours take precedence if there is any conflict."
+                        ),
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "query": {"type": "string"},
+                            },
+                            "required": ["query"],
                         },
-                        "required": ["query"],
                     },
                 },
-            },
-            {
-                "type": "function",
-                "function": {
-                    "name": "handoff_to_human",
-                    "description": "Escalate to a human when the customer is upset, has a complaint, or the situation is out of scope.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "reason": {"type": "string"},
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "handoff_to_human",
+                        "description": "Escalate to a human when the customer is upset, has a complaint, or the situation is out of scope.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "reason": {"type": "string"},
+                            },
+                            "required": ["reason"],
                         },
-                        "required": ["reason"],
                     },
                 },
-            },
-        ])
+            ]
+        )
 
         assistant: dict[str, Any] = {
             "name": f"Avansa — {business.name}",
@@ -595,7 +601,9 @@ class AgentConfigService:
                 ],
                 "idleMessageMaxSpokenCount": 3,
                 "idleTimeoutSeconds": 10,
-            } if voice_agent_enabled else {},
+            }
+            if voice_agent_enabled
+            else {},
             "responseDelaySeconds": 0.4,
             "llmRequestDelaySeconds": 0.1,
             "numWordsToInterruptAssistant": 2,
@@ -656,8 +664,7 @@ class AgentConfigService:
             return None
 
         matches = [
-            a for a in assistants
-            if (a.get("metadata") or {}).get("business_id") == business_id
+            a for a in assistants if (a.get("metadata") or {}).get("business_id") == business_id
         ]
         if not matches:
             return None
@@ -693,13 +700,13 @@ class AgentConfigService:
         # get_db) so a second caller reads the just-saved vapi_assistant_id.
         biz_uuid = UUID(business_id)
         business = (
-            await db.execute(
-                select(Business).where(Business.id == biz_uuid).with_for_update()
-            )
+            await db.execute(select(Business).where(Business.id == biz_uuid).with_for_update())
         ).scalar_one_or_none()
 
         assistant_json = await self.render_vapi_assistant(business_id, db)
-        existing_id: str | None = business.settings_json.get("vapi_assistant_id") if business else None
+        existing_id: str | None = (
+            business.settings_json.get("vapi_assistant_id") if business else None
+        )
 
         headers = {
             "Authorization": f"Bearer {settings.vapi_api_key}",
