@@ -215,16 +215,24 @@ def _format_near_time_reply_from_state(user_message: str, conversation: Conversa
     return "\n".join(lines)
 
 
-def _build_llm() -> BaseChatModel:
-    """Return a LangChain chat model based on LLM_PROVIDER env var (default: openai)."""
+def _build_llm(model: str | None = None) -> BaseChatModel:
+    """Return a LangChain chat model based on LLM_PROVIDER env var (default: openai).
+
+    Args:
+        model: Override the model name. Defaults to ``settings.chat_model`` so
+            existing callers are unaffected. Other surfaces pass their own
+            setting — sentiment scoring passes ``settings.background_model`` —
+            so each can be tuned without ripple effects (tasks/lessons.md L3).
+    """
     # Use the surface-specific `chat_model` property so the chat agent stays on
     # the higher-reasoning model even if voice has been switched to a cheaper /
     # lower-latency one (see config.Settings.voice_model vs chat_model).
+    model_name = model or settings.chat_model
     if settings.llm_provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
         return ChatAnthropic(
-            model=settings.chat_model,
+            model=model_name,
             api_key=settings.anthropic_api_key,
             temperature=0.5,
             max_tokens=1024,
@@ -233,7 +241,7 @@ def _build_llm() -> BaseChatModel:
     from langchain_openai import ChatOpenAI
 
     return ChatOpenAI(
-        model=settings.chat_model,
+        model=model_name,
         api_key=settings.openai_api_key,
         temperature=0.5,
         max_tokens=1024,

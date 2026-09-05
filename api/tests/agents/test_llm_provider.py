@@ -153,3 +153,50 @@ def test_chat_and_voice_models_are_independent():
     )
     assert s2.chat_model == "claude-sonnet-4-6"
     assert s2.voice_model == "claude-haiku-4-5-20251001"
+
+
+def test_background_model_is_independent_of_voice():
+    """Retuning voice must not drag the background classifier along with it.
+
+    voice_model is chosen for first-token latency; background_model is chosen
+    for cost per call. They default to the same model today, which is exactly
+    why the coupling would go unnoticed without this test.
+    """
+    from app.core.config import Settings
+
+    s = Settings(
+        llm_provider="openai",
+        openai_voice_model="gpt-4o",  # voice retuned to a premium model
+        openai_background_model="gpt-4o-mini",
+        openai_api_key="sk-test",
+    )
+    assert s.voice_model == "gpt-4o"
+    assert s.background_model == "gpt-4o-mini"
+
+    s2 = Settings(
+        llm_provider="anthropic",
+        anthropic_voice_model="claude-sonnet-4-6",
+        anthropic_background_model="claude-haiku-4-5-20251001",
+        anthropic_api_key="ant-test",
+    )
+    assert s2.voice_model == "claude-sonnet-4-6"
+    assert s2.background_model == "claude-haiku-4-5-20251001"
+
+
+def test_build_llm_honors_explicit_model_override():
+    """_build_llm(model=...) overrides chat_model; no arg keeps existing behavior."""
+    from app.core.config import Settings
+
+    with patch(
+        "app.agents.graph.settings",
+        Settings(
+            llm_provider="openai",
+            openai_chat_model="gpt-4o",
+            openai_background_model="gpt-4o-mini",
+            openai_api_key="sk-test",
+        ),
+    ):
+        from app.agents.graph import _build_llm
+
+        assert _build_llm().model_name == "gpt-4o"
+        assert _build_llm(model="gpt-4o-mini").model_name == "gpt-4o-mini"

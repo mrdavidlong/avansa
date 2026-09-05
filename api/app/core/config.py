@@ -77,6 +77,16 @@ class Settings(BaseSettings):
     openai_voice_model: str = "gpt-4o-mini"
     anthropic_voice_model: str = "claude-haiku-4-5-20251001"
 
+    # Background classification (conversation sentiment scoring). Nobody is
+    # waiting on the output mid-conversation and the response is a few
+    # structured fields, so neither reasoning depth nor first-token latency
+    # dominates — cost per call does. Defaults match the voice tier today, but
+    # this is a separate knob on purpose: voice is tuned for latency, and a
+    # future low-latency-but-premium voice model must not silently drag the
+    # cost of every scored conversation up with it (tasks/lessons.md L3).
+    openai_background_model: str = "gpt-4o-mini"
+    anthropic_background_model: str = "claude-haiku-4-5-20251001"
+
     @property
     def chat_model(self) -> str:
         """Model used by the LangGraph ReAct chat agent (`app/agents/graph.py`)."""
@@ -90,6 +100,13 @@ class Settings(BaseSettings):
         if self.llm_provider == "anthropic":
             return self.anthropic_voice_model
         return self.openai_voice_model
+
+    @property
+    def background_model(self) -> str:
+        """Model used by off-conversation classification (`app/agents/sentiment.py`)."""
+        if self.llm_provider == "anthropic":
+            return self.anthropic_background_model
+        return self.openai_background_model
 
     # ── Vendor APIs ──────────────────────────────────────
     anthropic_api_key: str | None = None
