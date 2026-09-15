@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sam Income Tax (DEMO) — Tax Preparation &amp; Accounting · Bellevue, WA</title>
+  <meta name="robots" content="noindex" />
+  <link rel="icon" href="avansa-icon.svg" type="image/svg+xml" />
+  <style>
+    /* Prospect demo page for Sam Income Tax. Their real site is http-only, so it
+       can't be iframed inside this https page; this is a simple stand-in built
+       from their public content, with the Avansa chat widget on top. */
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --navy: #0b1f4d;
+      --navy-dk: #061433;
+      --gold: #c9a227;
+      --ink: #1f2937;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+      --tint: #f5f7fb;
+    }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+      color: var(--ink);
+      background: #fff;
+      line-height: 1.6;
+    }
+    a { color: inherit; }
+
+    .demo-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px 18px;
+      padding: 8px 16px;
+      background: #111827;
+      color: #f9fafb;
+      font-size: 13px;
+    }
+    .demo-bar strong { color: #fbbf24; }
+    .demo-bar .call { font-weight: 600; text-decoration: none; border-bottom: 1px solid #fbbf24; }
+
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+
+    .top {
+      background: var(--navy-dk);
+      color: #dbe3f4;
+      font-size: 13px;
+    }
+    .top .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding-block: 8px; }
+
+    nav { border-bottom: 1px solid var(--line); }
+    nav .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-block: 16px; }
+    .logo { font-size: 22px; font-weight: 800; color: var(--navy); letter-spacing: -0.01em; text-decoration: none; }
+    .logo span { color: var(--gold); }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 20px; font-size: 14px; font-weight: 600; }
+    .nav-links a { text-decoration: none; color: var(--navy); }
+
+    .hero { background: linear-gradient(135deg, var(--navy) 0%, var(--navy-dk) 100%); color: #fff; }
+    .hero .wrap { padding-block: 72px; }
+    .hero .eyebrow { color: var(--gold); font-weight: 700; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; }
+    .hero h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.15; margin: 12px 0 16px; max-width: 700px; }
+    .hero p { font-size: 18px; color: #dbe3f4; max-width: 620px; margin: 0 0 28px; }
+    .btn {
+      display: inline-block;
+      padding: 12px 22px;
+      border-radius: 6px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .btn-gold { background: var(--gold); color: var(--navy-dk); }
+    .btn-ghost { border: 1px solid #8ea0c7; color: #fff; margin-left: 8px; }
+
+    section { padding-block: 64px; }
+    section.tint { background: var(--tint); }
+    h2 { color: var(--navy); font-size: 28px; margin: 0 0 8px; }
+    .sub { color: var(--muted); margin: 0 0 32px; max-width: 640px; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
+    .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 22px; }
+    .card h3 { margin: 0 0 8px; color: var(--navy); font-size: 17px; }
+    .card p, .card li { color: var(--muted); font-size: 15px; margin: 0; }
+    .card ul { margin: 0; padding-left: 18px; }
+
+    .ways { counter-reset: way; list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
+    .ways li { counter-increment: way; display: flex; gap: 14px; align-items: flex-start; }
+    .ways li::before {
+      content: counter(way);
+      flex: none;
+      width: 30px; height: 30px;
+      border-radius: 50%;
+      background: var(--navy);
+      color: #fff;
+      font-weight: 700;
+      display: grid; place-items: center;
+    }
+
+    .person { display: flex; gap: 16px; align-items: flex-start; max-width: 560px; }
+    .avatar {
+      flex: none; width: 56px; height: 56px; border-radius: 50%;
+      background: var(--navy); color: #fff; font-weight: 800; font-size: 18px;
+      display: grid; place-items: center;
+    }
+    .role { color: var(--gold); font-weight: 700; font-size: 13px; margin-bottom: 6px; }
+    .book-callout {
+      margin-top: 28px; padding: 20px 22px; border-radius: 10px;
+      background: var(--navy-dk); color: #fff;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+    }
+    .book-callout p { margin: 0; color: #dbe3f4; }
+    .book-callout strong { color: #fff; }
+    button.btn { border: 0; cursor: pointer; font-family: inherit; font-size: 15px; background: transparent; }
+
+    .contact-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 32px; }
+    .hours td { padding: 4px 16px 4px 0; }
+
+    footer { background: var(--navy-dk); color: #aab6d3; font-size: 13px; text-align: center; padding: 28px 20px; }
+  </style>
+</head>
+<body>
+  <div class="demo-bar">
+    <span><strong>DEMO</strong> · Avansa AI receptionist for Sam Income Tax</span>
+    <span>Call the AI: <a class="call" href="tel:+14255178233">(425) 517-8233</a></span>
+    <span>or chat in the bottom-right corner</span>
+  </div>
+
+  <div class="top">
+    <div class="wrap">
+      <span>(206) 322-2226 · pro@samincometax.com</span>
+      <span>We're accepting new clients — free consultation</span>
+    </div>
+  </div>
+
+  <nav>
+    <div class="wrap">
+      <a class="logo" href="#">Sam <span>Income Tax</span></a>
+      <div class="nav-links">
+        <a href="#team">Book</a>
+        <a href="#services">Services</a>
+        <a href="#how">Work With Us</a>
+        <a href="#contact">Contact</a>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="wrap">
+      <div class="eyebrow">Bellevue, WA · Year-round service</div>
+      <h1>Tax preparation and accounting you can count on.</h1>
+      <p>Affordable, experienced, and friendly help for individuals, the self-employed, and small businesses — at tax time and all year long.</p>
+      <a class="btn btn-gold" href="tel:+14255178233">Schedule a free consultation</a>
+      <a class="btn btn-ghost" href="#services">Our services</a>
+    </div>
+  </header>
+
+  <section id="team">
+    <div class="wrap">
+      <h2>Book with our tax professional</h2>
+      <p class="sub">Call or chat any time — our AI receptionist checks live availability and books your appointment with Man Sam.</p>
+      <div class="card person">
+        <div class="avatar" aria-hidden="true">MS</div>
+        <div>
+          <h3>Man Sam</h3>
+          <div class="role">Tax Professional</div>
+          <p>Individual and business tax returns, tax planning, bookkeeping, and payroll — in person at Factoria Mall or over Zoom or Teams.</p>
+        </div>
+      </div>
+      <div class="book-callout">
+        <p><strong>Book a free consultation in under a minute.</strong> Call <strong>(425) 517-8233</strong> or open the chat.</p>
+        <div>
+          <a class="btn btn-gold" href="tel:+14255178233">Call to book</a>
+          <button class="btn btn-ghost" type="button" onclick="window.__avansaChat && window.__avansaChat.open()">Chat to book</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="services" class="tint">
+    <div class="wrap">
+      <h2>Services</h2>
+      <p class="sub">We go beyond tax compliance and proactively recommend tax-saving strategies to maximize your after-tax income.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>Individual Tax Preparation</h3>
+          <ul>
+            <li>Accurate returns, filed on time</li>
+            <li>E-file and direct deposit</li>
+            <li>Extensions and estimated taxes</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Business Tax Preparation</h3>
+          <ul>
+            <li>Federal and state business returns</li>
+            <li>Sales and payroll tax compliance</li>
+            <li>Entity selection: S-Corp, C-Corp, LLC</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Tax Planning</h3>
+          <p>Year-round strategies to defer income, reduce taxes on investments and retirement distributions, and keep more of what you make.</p>
+        </div>
+        <div class="card">
+          <h3>Bookkeeping &amp; Payroll</h3>
+          <ul>
+            <li>Payables, receivables, reconciliations</li>
+            <li>Bookkeeping clean-up, 1099s</li>
+            <li>Payroll processing and reports</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <h2>We can work with you in many ways</h2>
+      <p class="sub">Start a tax organizer online if you like, then choose whatever is easiest for you.</p>
+      <ol class="ways">
+        <li><span><strong>Mail in or drop off</strong> your documents at our Factoria Mall office.</span></li>
+        <li><span><strong>Email</strong> your documents to pro@samincometax.com.</span></li>
+        <li><span><strong>Upload</strong> through our secure client portal — anytime.</span></li>
+        <li><span><strong>Meet virtually</strong> over Zoom or Microsoft Teams (by appointment).</span></li>
+        <li><span><strong>Visit our office</strong> — appointments preferred.</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="contact">
+    <div class="wrap contact-grid">
+      <div>
+        <h2>Visit us</h2>
+        <p>4005 Factoria Square Mall SE<br />Bellevue, WA 98006<br />(inside Factoria Mall)</p>
+        <p>(206) 322-2226 · (206) 778-3361<br />pro@samincometax.com</p>
+      </div>
+      <div>
+        <h2>Hours</h2>
+        <table class="hours">
+          <tr><td>Monday – Saturday</td><td>10:00am – 6:00pm</td></tr>
+          <tr><td>Sunday</td><td>10:00am – 4:00pm</td></tr>
+        </table>
+        <p class="sub" style="margin-top:12px;">Appointments preferred. Extended hours by request during tax season. Closed on all holidays.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    © 2026 Sam Income Tax · Bellevue, WA · AI receptionist powered by <a href="/">Avansa</a>
+  </footer>
+
+  <!-- data-business-id matches SAM_INCOME_TAX in api/scripts/seed_prospects.py. -->
+  <script src="/widget.js" data-business-id="22222222-2222-2222-2222-222222222229"></script>
+</body>
+</html>

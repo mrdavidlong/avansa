@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pacific Northwest Golf Centers (DEMO) — Golf Lessons &amp; Club Fitting · Redmond, WA</title>
+  <meta name="robots" content="noindex" />
+  <link rel="icon" href="avansa-icon.svg" type="image/svg+xml" />
+  <style>
+    /* Prospect demo page for Pacific Northwest Golf Centers: a simple stand-in
+       built from their public content, with the Avansa chat widget on top.
+       Content mirrors the fact sheet in api/scripts/seed_prospects.py. */
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --green: #1f4d3a;
+      --green-dk: #123326;
+      --lime: #9bc53d;
+      --sand: #f6f3ea;
+      --ink: #1f2937;
+      --muted: #5b6472;
+      --line: #e5e2d8;
+    }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+      color: var(--ink);
+      background: #fff;
+      line-height: 1.6;
+    }
+    a { color: inherit; }
+
+    .demo-bar {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px;
+      padding: 8px 16px; background: #111827; color: #f9fafb; font-size: 13px;
+    }
+    .demo-bar strong { color: #fbbf24; }
+    .demo-bar .call { font-weight: 600; text-decoration: none; border-bottom: 1px solid #fbbf24; }
+
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+
+    nav { border-bottom: 1px solid var(--line); background: #fff; }
+    nav .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-block: 16px; }
+    .logo { font-size: 20px; font-weight: 800; color: var(--green); text-decoration: none; letter-spacing: -0.01em; }
+    .logo span { color: var(--lime); }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 20px; font-size: 14px; font-weight: 600; }
+    .nav-links a { text-decoration: none; color: var(--green); }
+
+    .hero { background: linear-gradient(135deg, var(--green) 0%, var(--green-dk) 100%); color: #fff; }
+    .hero .wrap { padding-block: 72px; }
+    .eyebrow { color: var(--lime); font-weight: 700; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; }
+    .hero h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.15; margin: 12px 0 16px; max-width: 720px; }
+    .hero p { font-size: 18px; color: #d7e6dc; max-width: 640px; margin: 0 0 28px; }
+    .btn {
+      display: inline-block; padding: 12px 22px; border-radius: 6px; font-weight: 700;
+      text-decoration: none; font-size: 15px; border: 0; cursor: pointer; font-family: inherit;
+    }
+    .btn-lime { background: var(--lime); color: var(--green-dk); }
+    .btn-ghost { background: transparent; border: 1px solid #8fb39f; color: #fff; }
+    .btn-green { background: var(--green); color: #fff; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
+
+    section { padding-block: 64px; }
+    section.tint { background: var(--sand); }
+    h2 { color: var(--green); font-size: 28px; margin: 0 0 8px; }
+    .sub { color: var(--muted); margin: 0 0 32px; max-width: 660px; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
+    .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 22px; }
+    .card h3 { margin: 0 0 4px; color: var(--green); font-size: 17px; }
+    .card p { color: var(--muted); font-size: 15px; margin: 0; }
+    .price { color: var(--green); font-weight: 700; font-size: 15px; margin-bottom: 8px; }
+
+    .team { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+    .person { display: flex; gap: 16px; align-items: flex-start; }
+    .avatar {
+      flex: none; width: 56px; height: 56px; border-radius: 50%;
+      background: var(--green); color: #fff; font-weight: 800; font-size: 18px;
+      display: grid; place-items: center;
+    }
+    .role { color: var(--lime); filter: brightness(0.75); font-weight: 700; font-size: 13px; margin-bottom: 6px; }
+
+    .book-callout {
+      margin-top: 28px; padding: 20px 22px; border-radius: 10px;
+      background: var(--green-dk); color: #fff;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+    }
+    .book-callout p { margin: 0; color: #d7e6dc; }
+    .book-callout strong { color: #fff; }
+
+    .contact-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 32px; }
+    .hours td { padding: 4px 16px 4px 0; }
+
+    footer { background: var(--green-dk); color: #a9c2b3; font-size: 13px; text-align: center; padding: 28px 20px; }
+  </style>
+</head>
+<body>
+  <div class="demo-bar">
+    <span><strong>DEMO</strong> · Avansa AI receptionist for Pacific Northwest Golf Centers</span>
+    <span>Call the AI: <a class="call" href="tel:+14255178066">(425) 517-8066</a></span>
+    <span>or chat in the bottom-right corner</span>
+  </div>
+
+  <nav>
+    <div class="wrap">
+      <a class="logo" href="#">Pacific Northwest <span>Golf Centers</span></a>
+      <div class="nav-links">
+        <a href="#team">Instructors</a>
+        <a href="#services">Lessons &amp; Fitting</a>
+        <a href="#contact">Visit</a>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="wrap">
+      <div class="eyebrow">Redmond, WA · PGA of America members</div>
+      <h1>Golf lessons and club fitting on TrackMan 4.</h1>
+      <p>Indoor instruction, practice, and custom club fitting for Redmond, Bellevue, and the greater Seattle area — the only public facility in the Pacific Northwest with PGA Tour-level TrackMan 4 simulators.</p>
+      <div class="btn-row">
+        <a class="btn btn-lime" href="tel:+14255178066">Book a lesson: (425) 517-8066</a>
+        <button class="btn btn-ghost" type="button" onclick="window.__avansaChat && window.__avansaChat.open()">Chat with us</button>
+      </div>
+    </div>
+  </header>
+
+  <section id="team">
+    <div class="wrap">
+      <h2>Book with our instructors</h2>
+      <p class="sub">Call or chat any time — our AI receptionist checks live availability and books you with Jeff or Tanner.</p>
+      <div class="team">
+        <div class="card person">
+          <div class="avatar" aria-hidden="true">JC</div>
+          <div>
+            <h3>Jeffrey (Jeff) Clay</h3>
+            <div class="role">Owner · Class A PGA Instructor · Master Club Fitter</div>
+            <p>20+ years teaching; former Head Professional at TPC Snoqualmie Ridge.</p>
+          </div>
+        </div>
+        <div class="card person">
+          <div class="avatar" aria-hidden="true">TC</div>
+          <div>
+            <h3>Tanner Clarke</h3>
+            <div class="role">PGA Director of Instruction · Master Club Fitter &amp; Builder</div>
+            <p>Over 20,000 lessons taught, with golfers of all ages including junior tournament players.</p>
+          </div>
+        </div>
+      </div>
+      <div class="book-callout">
+        <p><strong>Book with Jeff or Tanner in under a minute.</strong> Call <strong>(425) 517-8066</strong> or open the chat.</p>
+        <div class="btn-row">
+          <a class="btn btn-lime" href="tel:+14255178066">Call to book</a>
+          <button class="btn btn-ghost" type="button" onclick="window.__avansaChat && window.__avansaChat.open()">Chat to book</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="services" class="tint">
+    <div class="wrap">
+      <h2>Lessons &amp; club fitting</h2>
+      <p class="sub">Every lesson uses TrackMan 4 and video, and your swing data is saved to your free TrackMan account.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>Intro Lesson</h3>
+          <div class="price">$125 · 45 min</div>
+          <p>A first session to assess your swing and set a plan.</p>
+        </div>
+        <div class="card">
+          <h3>Individual Lesson</h3>
+          <div class="price">$200 · 45 min</div>
+          <p>Packages: 3 for $540, 5 for $800, 10 for $1,400.</p>
+        </div>
+        <div class="card">
+          <h3>Junior Lesson</h3>
+          <div class="price">$120 · 30 min</div>
+          <p>Coaching for young golfers, from beginners to tournament players.</p>
+        </div>
+        <div class="card">
+          <h3>Club Fitting</h3>
+          <div class="price">$100 · 1 hr &nbsp;/&nbsp; $200 · 2 hr &nbsp;/&nbsp; $250 · 2.5 hr</div>
+          <p>One part of the bag, the full bag, or the full bag with putter. Fitting fees are credited toward clubs bought here.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="contact">
+    <div class="wrap contact-grid">
+      <div>
+        <h2>Visit us</h2>
+        <p>8635 154th Avenue NE, Suite 130<br />Redmond, WA 98052</p>
+        <p>(425) 968-2477</p>
+        <p class="sub" style="margin:0;">Practice bays: $25 for 30 min, $40 for 1 hour, or $350 for 10 hours.</p>
+      </div>
+      <div>
+        <h2>Hours</h2>
+        <table class="hours">
+          <tr><td>Monday</td><td>8:00am – 6:00pm</td></tr>
+          <tr><td>Tuesday – Friday</td><td>8:00am – 8:00pm</td></tr>
+          <tr><td>Saturday</td><td>8:00am – 5:00pm</td></tr>
+          <tr><td>Sunday</td><td>9:00am – 5:00pm</td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    © 2026 Pacific Northwest Golf Centers · Redmond, WA · AI receptionist powered by <a href="/">Avansa</a>
+  </footer>
+
+  <!-- data-business-id matches PNW_GOLF in api/scripts/seed_prospects.py. -->
+  <script src="/widget.js" data-business-id="22222222-2222-2222-2222-222222222227"></script>
+</body>
+</html>

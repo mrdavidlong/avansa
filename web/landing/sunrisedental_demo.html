@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sunrise Dental of Bellevue (DEMO) — Family &amp; Cosmetic Dentistry · Bellevue, WA</title>
+  <meta name="robots" content="noindex" />
+  <link rel="icon" href="avansa-icon.svg" type="image/svg+xml" />
+  <style>
+    /* Prospect demo page for Sunrise Dental of Bellevue: a simple stand-in built
+       from their public content, with the Avansa chat widget on top. Content
+       mirrors the fact sheet in api/scripts/seed_prospects.py. */
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --teal: #0f6e73;
+      --teal-dk: #0a4c50;
+      --sun: #f2a541;
+      --tint: #f1f8f8;
+      --ink: #1f2937;
+      --muted: #5b6472;
+      --line: #dfeaea;
+    }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+      color: var(--ink);
+      background: #fff;
+      line-height: 1.6;
+    }
+    a { color: inherit; }
+
+    .demo-bar {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px;
+      padding: 8px 16px; background: #111827; color: #f9fafb; font-size: 13px;
+    }
+    .demo-bar strong { color: #fbbf24; }
+    .demo-bar .call { font-weight: 600; text-decoration: none; border-bottom: 1px solid #fbbf24; }
+
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+
+    nav { border-bottom: 1px solid var(--line); background: #fff; }
+    nav .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-block: 16px; }
+    .logo { font-size: 20px; font-weight: 800; color: var(--teal-dk); text-decoration: none; letter-spacing: -0.01em; }
+    .logo span { color: var(--sun); }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 20px; font-size: 14px; font-weight: 600; }
+    .nav-links a { text-decoration: none; color: var(--teal-dk); }
+
+    .hero { background: linear-gradient(135deg, var(--tint) 0%, #ffffff 100%); border-bottom: 1px solid var(--line); }
+    .hero .wrap { padding-block: 72px; }
+    .eyebrow { color: var(--teal); font-weight: 700; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; }
+    .hero h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.15; margin: 12px 0 16px; max-width: 700px; color: var(--teal-dk); }
+    .hero p { font-size: 18px; color: var(--muted); max-width: 620px; margin: 0 0 28px; }
+    .btn {
+      display: inline-block; padding: 12px 22px; border-radius: 999px; font-weight: 700;
+      text-decoration: none; font-size: 15px; border: 0; cursor: pointer; font-family: inherit;
+    }
+    .btn-teal { background: var(--teal); color: #fff; }
+    .btn-outline { background: #fff; border: 1px solid var(--teal); color: var(--teal); }
+    .btn-sun { background: var(--sun); color: #3b2503; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
+
+    section { padding-block: 64px; }
+    section.tint { background: var(--tint); }
+    h2 { color: var(--teal-dk); font-size: 28px; margin: 0 0 8px; }
+    .sub { color: var(--muted); margin: 0 0 32px; max-width: 660px; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
+    .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
+    .card h3 { margin: 0 0 4px; color: var(--teal-dk); font-size: 17px; }
+    .card p { color: var(--muted); font-size: 15px; margin: 0; }
+
+    .team { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+    .person { display: flex; gap: 16px; align-items: flex-start; }
+    .avatar {
+      flex: none; width: 56px; height: 56px; border-radius: 50%;
+      background: var(--teal); color: #fff; font-weight: 800; font-size: 18px;
+      display: grid; place-items: center;
+    }
+    .role { color: var(--teal); font-weight: 700; font-size: 13px; margin-bottom: 6px; }
+
+    .book-callout {
+      margin-top: 28px; padding: 20px 22px; border-radius: 14px;
+      background: var(--teal-dk); color: #fff;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+    }
+    .book-callout p { margin: 0; color: #cfe6e6; }
+    .book-callout strong { color: #fff; }
+
+    .offer { border-left: 4px solid var(--sun); }
+
+    .contact-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 32px; }
+    .hours td { padding: 4px 16px 4px 0; }
+
+    footer { background: var(--teal-dk); color: #b4d3d3; font-size: 13px; text-align: center; padding: 28px 20px; }
+  </style>
+</head>
+<body>
+  <div class="demo-bar">
+    <span><strong>DEMO</strong> · Avansa AI receptionist for Sunrise Dental of Bellevue</span>
+    <span>Call the AI: <a class="call" href="tel:+14255178216">(425) 517-8216</a></span>
+    <span>or chat in the bottom-right corner</span>
+  </div>
+
+  <nav>
+    <div class="wrap">
+      <a class="logo" href="#">Sunrise <span>Dental</span> of Bellevue</a>
+      <div class="nav-links">
+        <a href="#dentists">Our Dentists</a>
+        <a href="#services">Services</a>
+        <a href="#contact">Contact</a>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="wrap">
+      <div class="eyebrow">Bellevue, WA · Care You Can Trust</div>
+      <h1>Family, cosmetic, and restorative dentistry.</h1>
+      <p>From checkups and cleanings to crowns, implants, and veneers — with cone beam imaging, digital scans, and digital X-rays. New patients welcome.</p>
+      <div class="btn-row">
+        <a class="btn btn-teal" href="tel:+14255178216">Book a visit: (425) 517-8216</a>
+        <button class="btn btn-outline" type="button" onclick="window.__avansaChat && window.__avansaChat.open()">Chat with us</button>
+      </div>
+    </div>
+  </header>
+
+  <section id="dentists">
+    <div class="wrap">
+      <h2>Book with our dentists</h2>
+      <p class="sub">Call or chat any time — our AI receptionist checks live availability and books you with Dr. Im or Dr. Gu.</p>
+      <div class="team">
+        <div class="card person">
+          <div class="avatar" aria-hidden="true">EI</div>
+          <div>
+            <h3>Dr. Edward Im, D.D.S.</h3>
+            <div class="role">General Dentist</div>
+            <p>Grew up in Redmond, served as a US Army medical officer, and graduated with distinction from the Medical College of Virginia School of Dentistry.</p>
+          </div>
+        </div>
+        <div class="card person">
+          <div class="avatar" aria-hidden="true">GG</div>
+          <div>
+            <h3>Dr. Gina Gu, D.D.S., M.S.D., PhD</h3>
+            <div class="role">General Dentist · Advanced Orthodontic Training</div>
+            <p>More than 38 years in dentistry, an MSD from the University of Washington, and with Sunrise Dental since 2007.</p>
+          </div>
+        </div>
+      </div>
+      <div class="book-callout">
+        <p><strong>Book with Dr. Im or Dr. Gu in under a minute.</strong> Call <strong>(425) 517-8216</strong> or open the chat.</p>
+        <div class="btn-row">
+          <a class="btn btn-sun" href="tel:+14255178216">Call to book</a>
+          <button class="btn btn-outline" type="button" onclick="window.__avansaChat && window.__avansaChat.open()">Chat to book</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="services" class="tint">
+    <div class="wrap">
+      <h2>Services</h2>
+      <p class="sub">Costs depend on your exam and insurance — we give you an estimate before any treatment. We accept cash, checks, and credit cards, with financing through CareCredit.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>Checkups &amp; Cleanings</h3>
+          <p>Preventive care, exams, and X-rays for the whole family.</p>
+        </div>
+        <div class="card">
+          <h3>Emergency Care</h3>
+          <p>Toothaches, broken teeth, and urgent problems seen quickly.</p>
+        </div>
+        <div class="card">
+          <h3>Restorative</h3>
+          <p>Fillings, crowns, bridges, root canals, dentures, and dental implants.</p>
+        </div>
+        <div class="card">
+          <h3>Cosmetic</h3>
+          <p>Veneers, bonding, and tooth contouring.</p>
+        </div>
+        <div class="card offer">
+          <h3>New Patient Special</h3>
+          <p>Lifetime complimentary at-home teeth whitening after your first exam, X-rays, and cleaning.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="contact">
+    <div class="wrap contact-grid">
+      <div>
+        <h2>Visit us</h2>
+        <p>1200 112th Ave NE #C222<br />Bellevue, WA 98004</p>
+        <p>Phone (425) 450-9500 · Text (425) 484-7316</p>
+      </div>
+      <div>
+        <h2>Hours</h2>
+        <table class="hours">
+          <tr><td>Monday</td><td>9:00am – 5:00pm</td></tr>
+          <tr><td>Tuesday – Thursday</td><td>8:00am – 6:00pm</td></tr>
+          <tr><td>Friday</td><td>8:00am – 5:00pm</td></tr>
+          <tr><td>Saturday</td><td>9:00am – 5:00pm</td></tr>
+          <tr><td>Sunday</td><td>Closed</td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    © 2026 Sunrise Dental of Bellevue · Bellevue, WA · AI receptionist powered by <a href="/">Avansa</a>
+  </footer>
+
+  <!-- data-business-id matches SUNRISE_DENTAL in api/scripts/seed_prospects.py. -->
+  <script src="/widget.js" data-business-id="22222222-2222-2222-2222-222222222228"></script>
+</body>
+</html>
