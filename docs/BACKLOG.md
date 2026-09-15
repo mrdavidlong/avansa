@@ -365,9 +365,54 @@ is the wrong key for "what order did these turns happen in."
     or round-robin as a cheaper approximation; (c) stable final tiebreak on
     `provider.id` so repeat requests are reproducible. The ranking step is also where
     travel-time optimization belongs later ("prefer the tech already working near
-    that address"), which is the real win for field service. Note the customer never
-    picks a tech today — dedupe hides the alternatives — and that stays the right V1
-    call. Documented in `docs/ARCHITECTURE_DETAILS.md` §7; found 2026-07-27.
+    that address"), which is the real win for field service. Note a customer with no
+    preference never picks a tech — dedupe hides the alternatives — and that stays the
+    right V1 call; a customer who names someone gets only that person's slots via
+    `get_availability(provider_name=...)` (added 2026-09-15). Documented in
+    `docs/ARCHITECTURE_DETAILS.md` §7; found 2026-07-27.
+
+### Found while building the prospect demos (2026-09-15)
+
+Not fixed yet — each is either a product decision or larger than a demo-day fix.
+
+- **A requested provider is dropped on some follow-ups.** `get_availability` now
+  takes `provider_name`, but two paths re-query without it: the deterministic
+  near-time refinement in `run_chat_turn` (`api/app/agents/graph.py`, the
+  `_availability_refinement_from_message` branch calls `get_availability` with only
+  service + date), and the saved availability intent (`_save_last_availability_intent`
+  doesn't store the provider). So "I'd like Dr. Gu on Thursday" → "anything around
+  2pm?" can come back with Dr. Im. Fix: persist `provider_name` with the last offered
+  slots/intent and pass it through both paths; add a two-turn regression test.
+- **"next Tuesday" means the nearest Tuesday.** `_parse_date_preference`'s day-name
+  loop ignores "next"/"this", so on a Monday "next Tuesday" is tomorrow. Many callers
+  mean the Tuesday of next week. Pick a convention (or have the agent confirm the
+  date back when "next <weekday>" is within 7 days) and cover it in
+  `test_booking_tools.py`.
+- **Long scripts against the prod DB lose their connection.** Indexing prospect
+  knowledge from a laptop hit intermittent `asyncpg ConnectionDoesNotExistError` /
+  `SSLV3_ALERT_BAD_RECORD_MAC` through the Supabase pooler and needed re-runs.
+  `index_pending_sources` in `api/scripts/seed_prospects.py` holds one session for
+  every source; open a fresh session per source and retry a failed source once so a
+  dropped connection costs one page, not the run.
+- **Other prod voice assistants still run the old prompt.** Vapi assistants are
+  rendered and pushed from a local machine, so template changes only reach a phone
+  line when it's redeployed. The three prospect lines were redeployed on 2026-09-15;
+  every other prod assistant still lacks the Contact section, the bookable-provider
+  list, weekday-ordered hours, and the `provider_name` tool parameter. Run
+  `cd api && set -a && . ./.env.prod && set +a && make deploy-vapi` when ready.
+- **Lint/type debt isn't enforced.** `ruff check .` in `api/` reports ~380
+  pre-existing findings, mypy is missing stubs (e.g. `pytz`), and `pnpm lint` in
+  `web/app` has never been configured (it launches the ESLint setup prompt). Nothing
+  in CI gates on them, so new debt lands silently. Fix the autofixable bulk in one
+  mechanical commit, then add `ruff check` + `tsc` to CI.
+- **widget.js has no automated tests.** The closed-iframe shrink and
+  `window.__avansaChat.open()/close()` were verified by hand in Chrome. There's no
+  JS test runner in the repo; a Playwright smoke test (load a demo page, close the
+  widget, click behind it, reopen via `__avansaChat`) would guard the embed — needs
+  sign-off to add the dependency.
+- **Prospect demo page copy is duplicated from the seed.** The golf, dental, and tax
+  demo pages in `web/landing/` restate hours, prices, and bios from the fact sheets
+  in `api/scripts/seed_prospects.py`. If a prospect's details change, update both.
 
 ## Original build list (mostly done)
 
@@ -382,6 +427,6 @@ Weekly recovered-revenue email — the value-prove for retention
 Google Calendar adapter — for pilots that have it
 Dashboard polish — Inbox detail, lead drawer, booking edit forms
 
-Remove chat widget iframe → Shadow DOM (deferred; revisit when a real customer needs tighter visual integration) — Today the embeddable widget is an iframe: `web/landing/widget.js` injects a fixed 420×620 iframe whose src is the Next.js page `web/app/app/widget/page.tsx` (the chat UI), which calls `api/app/api/v1/chat.py`. Motivation to remove: styling/theming flexibility + sizing/overlay friction (the fixed rectangle clips, blocks clicks, and is hard to fluidly size/position). Proposed replacement: rewrite widget.js as self-contained vanilla JS mounting into a Shadow DOM root (port the ~400-line inline-styled UI + renderBody/LINK_RE link parsing; same /api/v1/chat/config + /message calls unchanged), then delete the now-dead `web/app/app/widget/page.tsx`. Pros: fluid sizing/positioning, easier theming to host look, lighter (no Next.js page boot). Cons: real UI rewrite; weaker isolation than an iframe (Shadow DOM still lets inherited props — font/color/line-height — and aggressive host !important/JS leak in, vs the iframe's hard wall); maintenance surface. **Key gotcha — CORS:** with the iframe every embed's API fetches share one origin (app.avansa.ai) so the fixed allowlist works; remove it and fetches come from arbitrary customer origins, and the global middleware's `allow_credentials=True` (api/app/main.py:117-126, settings.cors_origins) can't be combined with `*`. The public chat endpoints use no cookies, so give them an open CORS policy (any origin, allow_credentials=False) and verify the dashboard's authed calls still work. Decision (2026-06-20, zero customers): KEEP the iframe — the friction is real but unobserved with no live embeds, and most styling/sizing wins are achievable inside the iframe (responsive/collapsing iframe, vh/vw caps for mobile, free restyle of the inner component) without the rewrite or CORS risk. Flip the tradeoff when a customer's site demands integration an iframe can't give. Optional staging when we do it: `data-mode="inline"` flag keeping the iframe path as fallback.
+Remove chat widget iframe → Shadow DOM (deferred; revisit when a real customer needs tighter visual integration) — Today the embeddable widget is an iframe: `web/landing/widget.js` injects a fixed 420×620 iframe whose src is the Next.js page `web/app/app/widget/page.tsx` (the chat UI), which calls `api/app/api/v1/chat.py`. Motivation to remove: styling/theming flexibility + sizing/overlay friction (the fixed rectangle clips and is hard to fluidly size/position; click-blocking while closed was fixed 2026-09-15 — the widget reports `open` and widget.js shrinks the iframe to the launcher). Proposed replacement: rewrite widget.js as self-contained vanilla JS mounting into a Shadow DOM root (port the ~400-line inline-styled UI + renderBody/LINK_RE link parsing; same /api/v1/chat/config + /message calls unchanged), then delete the now-dead `web/app/app/widget/page.tsx`. Pros: fluid sizing/positioning, easier theming to host look, lighter (no Next.js page boot). Cons: real UI rewrite; weaker isolation than an iframe (Shadow DOM still lets inherited props — font/color/line-height — and aggressive host !important/JS leak in, vs the iframe's hard wall); maintenance surface. **Key gotcha — CORS:** with the iframe every embed's API fetches share one origin (app.avansa.ai) so the fixed allowlist works; remove it and fetches come from arbitrary customer origins, and the global middleware's `allow_credentials=True` (api/app/main.py:117-126, settings.cors_origins) can't be combined with `*`. The public chat endpoints use no cookies, so give them an open CORS policy (any origin, allow_credentials=False) and verify the dashboard's authed calls still work. Decision (2026-06-20, zero customers): KEEP the iframe — the friction is real but unobserved with no live embeds, and most styling/sizing wins are achievable inside the iframe (responsive/collapsing iframe, vh/vw caps for mobile, free restyle of the inner component) without the rewrite or CORS risk. Flip the tradeoff when a customer's site demands integration an iframe can't give. Optional staging when we do it: `data-mode="inline"` flag keeping the iframe path as fallback.
 
 Returning-customer continuity (V1.5) — phone number as the durable identity key for BOTH webchat and phone. When the agent has the caller's phone (caller ID on phone; asked in-chat on webchat), look up the business-scoped Customer's open lead + active booking and link them onto the current conversation (conversation.customer_id / lead_id) so reschedule/cancel work across sessions. Yields many-conversations → one lead/booking. Hybrid memory: full replay within a live session, summary + lead/booking state for a phone-identified return (no verbatim transcript replay). Gate booking access behind a lightweight verification (name-on-file match) — phone-only lookup is weak auth (CLAUDE.md §3). Browser localStorage conversation-resume is optional/deferred, keyed per businessId, 7-day window — not the backbone. Touch points: lead_tools.py:80 (extend match or add identify_customer tool), graph.py:89/273, vapi.py:163/235, concierge.j2, web/app/app/widget/page.tsx:49. Tests: extend tests/agents/test_booking_tools.py + a lookup/identify test. See deep-dive: docs/ARCHITECTURE_DETAILS.md §2 (Conversation State & Agent Memory).

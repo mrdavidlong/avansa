@@ -42,6 +42,7 @@ make dev            # API with autoreload
 make test           # pytest
 make migrate        # alembic upgrade head
 make seed           # insert the sample business
+uv run python scripts/seed_prospects.py   # prospect demos (golf, dental, tax); prod-safe, see its docstring
 psql avansa         # open the dev DB directly (for the SQL in §3/§4)
 ```
 
@@ -198,7 +199,7 @@ The ones actually worth keeping in your head (symptom → cause → fix):
 |---|---|---|
 | **Vapi calls fail; `Invalid signature` 401s** on `/vapi/webhook` | `VAPI_WEBHOOK_SECRET` on Railway ≠ the secret bound to the Vapi assistant/org | Railway → Variables; re-sync per [PRODUCTION_SETUP.md](PRODUCTION_SETUP.md) → webhook auth. In dev, verification is skipped. |
 | **API won't start / DB connection errors on Railway** | Using the IPv6 direct Supabase host (Railway can't reach it) | Use the Supabase **Session pooler** URI (`…pooler.supabase.com:5432`, user `postgres.<ref>`). |
-| **500s or "relation does not exist" in prod** | Migrations not applied to the prod DB | `make migrate-prod` (reads `api/.env.prod`). |
+| **500s or "relation does not exist" in prod** | Migrations not applied to the prod DB | `cd api && make migrate-prod` (reads `api/.env.prod`; the Makefile lives in `api/`, so running it from the repo root fails with "No rule to make target"). |
 | **AI won't ask a time or book anything** | `booking_mode` is `none` (the default for a new business — pure message-taker) | Settings → Appointment Booking; pick `booking_link` or `calendar`. |
 | **AI says a day is full, or won't offer a requested time of day** | Either the agent dropped the customer's constraint before calling the tool, or the calendar really is booked | See "Availability answers that look wrong" below — one log line tells you which. |
 | **Phone agent "paused," no tools** | `agents.voice_agent_enabled = false` | Settings → Concierge Agent → enable; it redeploys to Vapi. |
