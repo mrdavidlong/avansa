@@ -70,9 +70,10 @@ class NativeCalendarAdapter(BookingAdapter):
         )
 
         # Load providers for this business.
-        providers_result = await db.execute(
-            select(Provider).where(Provider.business_id == _UUID(request.business_id))
-        )
+        provider_query = select(Provider).where(Provider.business_id == _UUID(request.business_id))
+        if request.provider_id is not None:
+            provider_query = provider_query.where(Provider.id == _UUID(request.provider_id))
+        providers_result = await db.execute(provider_query)
         providers = providers_result.scalars().all()
         if not providers:
             log.warning("availability.no_providers", business_id=request.business_id)

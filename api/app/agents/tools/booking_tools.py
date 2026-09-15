@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import structlog
 from langchain_core.tools import tool
 from sqlalchemy import select
@@ -14,6 +16,11 @@ from app.agents.context import (
 )
 from app.agents.tools.tool_logger import write_tool_log
 from app.models import Booking, Business, Conversation, Lead, Provider, ServiceCatalogItem
+
+if TYPE_CHECKING:
+    from uuid import UUID
+
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 log = structlog.get_logger()
 MAX_AVAILABILITY_SLOTS = 6
@@ -594,12 +601,52 @@ def _parse_date_preference(preference: str, today: "date | None" = None) -> tupl
     return None
 
 
+async def _resolve_requested_provider(
+    db: AsyncSession, business_id: UUID, provider_name: str
+) -> Provider | str:
+    """Match a customer-requested team member to one of the business's providers.
+
+    Matching is a case-insensitive substring match on the provider's name, with
+    honorifics stripped from the request so "Dr. Gu" matches "Dr. Gina Gu".
+
+    Args:
+        db: Session scoped to the current request.
+        business_id: The tenant whose providers are searched.
+        provider_name: The name as the customer said it.
+
+    Returns:
+        The single matching Provider, or a message for the agent to relay when
+        no provider or more than one provider matches.
+    """
+    import re
+
+    result = await db.execute(
+        select(Provider).where(Provider.business_id == business_id).order_by(Provider.name)
+    )
+    providers = list(result.scalars().all())
+    search_term = re.sub(r"^(dr|doctor|mr|mrs|ms)\.?\s+", "", provider_name.strip(), flags=re.IGNORECASE)
+    matches = [p for p in providers if search_term.lower() in p.name.lower()]
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        roster = ", ".join(p.name for p in providers) or "no bookable team members"
+        return (
+            f"No team member named '{provider_name}' can be booked here. "
+            f"Bookable team members: {roster}. Ask the customer who they'd like to see."
+        )
+    return (
+        f"More than one team member matches '{provider_name}': "
+        f"{', '.join(p.name for p in matches)}. Ask the customer which one they mean."
+    )
+
+
 @tool
 @serialize_session
 async def get_availability(
     service_type: str,
     date_preference: str = "this week",
     for_reschedule: bool = False,
+    provider_name: str | None = None,
 ) -> str:
     """Check available appointment slots for a service.
 
@@ -614,6 +661,9 @@ async def get_availability(
             booking. The tool auto-detects this case anyway (any active booking
             on the conversation's lead is excluded from overlap), so this is
             purely diagnostic — safe to omit.
+        provider_name: Optional. The team member the customer asked to see
+            (e.g. "Dr. Gu", "Tanner"). Only that person's slots are returned.
+            Omit when the customer has no preference.
     """
     from datetime import datetime, timedelta
     from uuid import UUID
@@ -626,6 +676,7 @@ async def get_availability(
         "service_type": service_type,
         "date_preference": date_preference,
         "for_reschedule": for_reschedule,
+        "provider_name": provider_name,
     }
 
     try:
@@ -642,6 +693,20 @@ async def get_availability(
 
         if service is None:
             return f"No service matching '{service_type}' found in the catalog. Ask the customer to clarify."
+
+        requested_provider_id: str | None = None
+        if provider_name and provider_name.strip():
+            requested_provider = await _resolve_requested_provider(db, biz_uuid, provider_name)
+            if isinstance(requested_provider, str):
+                await write_tool_log(
+                    db=db,
+                    business_id=business_id,
+                    tool_name="get_availability",
+                    input_data=inputs,
+                    error=f"Unresolved provider_name: {provider_name}",
+                )
+                return requested_provider
+            requested_provider_id = str(requested_provider.id)
 
         business = await db.get(Business, biz_uuid)
         local_tz = pytz.timezone(business.timezone if business else "America/Los_Angeles")
@@ -792,6 +857,7 @@ async def get_availability(
                 local_start_time=exact_local_start_time,
                 after_start_time=after_start_time,
                 exclude_booking_ids=exclude_booking_ids,
+                provider_id=requested_provider_id,
             )
         )
         if relative_anchor_time:
@@ -850,6 +916,7 @@ async def get_availability(
                     local_start_time=exact_local_start_time,
                     after_start_time=fallback_after_start_time,
                     exclude_booking_ids=exclude_booking_ids,
+                    provider_id=requested_provider_id,
                 )
             )
             if relative_anchor_time:

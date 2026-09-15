@@ -3005,3 +3005,129 @@ async def test_google_calendar_create_marks_booking_errored_with_reason_when_tok
         _select(Integration).where(Integration.business_id == business_id)
     )
     assert remaining is None
+
+
+async def _seed_two_dentists_same_hours(db: AsyncSession) -> tuple[uuid.UUID, date]:
+    """Seed a business whose two providers share identical hours on one day.
+
+    Returns the business id and the day both providers work.
+    """
+    business_id = uuid.uuid4()
+    target_day = date.today() + timedelta(days=7)
+    db.add(
+        Business(
+            id=business_id,
+            name="Sunrise Dental of Bellevue",
+            timezone="America/Los_Angeles",
+            vertical="dental",
+            plan="standard",
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            business_id=business_id,
+            name="Checkup & Cleaning",
+            duration_min=60,
+        )
+    )
+    for name in ("Dr. Edward Im", "Dr. Gina Gu"):
+        provider_id = uuid.uuid4()
+        db.add(Provider(id=provider_id, business_id=business_id, name=name, skills_json=[]))
+        db.add(
+            ProviderAvailability(
+                provider_id=provider_id,
+                weekday=target_day.weekday(),
+                start_time=time(9, 0),
+                end_time=time(12, 0),
+            )
+        )
+    await db.flush()
+    return business_id, target_day
+
+
+@pytest.mark.parametrize(
+    ("provider_name", "expected_provider", "hidden_provider"),
+    [
+        ("Dr. Gu", "Dr. Gina Gu", "Dr. Edward Im"),
+        ("gina", "Dr. Gina Gu", "Dr. Edward Im"),
+        ("Doctor Im", "Dr. Edward Im", "Dr. Gina Gu"),
+    ],
+    ids=["honorific-last-name", "lowercase-first-name", "spelled-out-doctor"],
+)
+async def test_get_availability_filters_to_requested_provider(
+    db: AsyncSession, provider_name: str, expected_provider: str, hidden_provider: str
+) -> None:
+    # Regression: slots are deduped by time and the alphabetically-first provider
+    # wins, so a customer asking for Dr. Gu only ever saw Dr. Im's slots.
+    business_id, target_day = await _seed_two_dentists_same_hours(db)
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": "Checkup",
+                "date_preference": target_day.isoformat(),
+                "provider_name": provider_name,
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    slot_lines = [line for line in result.splitlines() if line.strip()[:2] in ("1.", "2.")]
+    assert slot_lines
+    assert all(f"with {expected_provider}" in line for line in slot_lines)
+    assert hidden_provider not in "\n".join(slot_lines)
+
+
+async def test_get_availability_without_provider_name_keeps_one_provider_per_time(
+    db: AsyncSession,
+) -> None:
+    business_id, target_day = await _seed_two_dentists_same_hours(db)
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await get_availability.ainvoke(
+            {"service_type": "Checkup", "date_preference": target_day.isoformat()}
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    slot_lines = [line for line in result.splitlines() if line.strip()[:2] in ("1.", "2.")]
+    assert len(slot_lines) == 2
+    assert all("with Dr. Edward Im" in line for line in slot_lines)
+
+
+@pytest.mark.parametrize(
+    ("provider_name", "expected_phrases"),
+    [
+        ("Dr. Smith", ["No team member named 'Dr. Smith'", "Dr. Edward Im, Dr. Gina Gu"]),
+        ("Dr.", ["More than one team member matches", "Dr. Edward Im, Dr. Gina Gu"]),
+    ],
+    ids=["unknown-name", "ambiguous-name"],
+)
+async def test_get_availability_unresolved_provider_asks_to_clarify(
+    db: AsyncSession, provider_name: str, expected_phrases: list[str]
+) -> None:
+    business_id, target_day = await _seed_two_dentists_same_hours(db)
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": "Checkup",
+                "date_preference": target_day.isoformat(),
+                "provider_name": provider_name,
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    for phrase in expected_phrases:
+        assert phrase in result
+    assert "provider_id=" not in result

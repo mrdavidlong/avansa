@@ -6,15 +6,15 @@ import json
 import re
 import uuid
 
+import httpx
 import pytest
 import pytest_asyncio
 import respx
-import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.config import AgentConfigService
-from app.models import Agent, Business, Conversation, ServiceCatalogItem
+from app.models import Agent, Business, Conversation, Provider, ServiceCatalogItem
 
 BUSINESS_ID = uuid.uuid4()
 _svc = AgentConfigService()
@@ -393,3 +393,116 @@ async def test_booking_link_mode_grounds_real_url_in_prompt(db: AsyncSession) ->
     # ask for a preferred time (regression: it was asking "when would you prefer?").
     assert "Preferred appointment day and time window" not in prompt
     assert "Do NOT ask for a preferred time" in prompt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("business_phone", "expect_contact_section"),
+    [("+14254509500", True), (None, False)],
+    ids=["phone-on-file", "no-phone"],
+)
+async def test_render_system_prompt_grounds_contact_phone(
+    db: AsyncSession, seeded: Business, business_phone: str | None, expect_contact_section: bool
+) -> None:
+    # Regression: with no phone in the prompt, the model invented an office
+    # number when a chat customer asked how to call the business.
+    seeded.business_phone = business_phone
+    await db.flush()
+
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
+
+    assert ("# Contact" in prompt) is expect_contact_section
+    if business_phone:
+        assert f"Phone: {business_phone}" in prompt
+    assert "Never make up phone numbers" in prompt
+
+
+@pytest.mark.parametrize(
+    ("stored_hours", "expected_text"),
+    [
+        (
+            {
+                "sunday": {"open": "10:00", "close": "16:00"},
+                "monday": {"open": "09:00", "close": "17:00"},
+                "saturday": {"open": "09:00", "close": "13:00"},
+            },
+            "Monday: 09:00–17:00\nSaturday: 09:00–13:00\nSunday: 10:00–16:00",
+        ),
+        (
+            {"Mon–Sat": {"open": "10:00 AM", "close": "7:00 PM"}, "Friday": "By appointment"},
+            "Friday: By appointment\nMon–Sat: 10:00 AM–7:00 PM",
+        ),
+        (
+            {"tuesday": {"open": "08:00", "close": "18:00"}},
+            "Tuesday: 08:00–18:00",
+        ),
+    ],
+    ids=["sunday-stored-first", "free-form-label-after-weekdays", "single-day"],
+)
+def test_hours_text_lists_weekdays_in_calendar_order(
+    stored_hours: dict[str, object], expected_text: str
+) -> None:
+    # Regression: JSONB returns keys in its own order, so the prompt listed
+    # Sunday before Monday.
+    assert _svc._hours_text({"hours": stored_hours}) == expected_text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("booking_mode", "provider_names", "expected_names"),
+    [
+        ("calendar", ["Dr. Gina Gu", "Dr. Edward Im"], ["Dr. Edward Im", "Dr. Gina Gu"]),
+        ("calendar", [], []),
+        ("none", ["Dr. Edward Im"], []),
+        ("preferred_time", ["Dr. Edward Im"], []),
+    ],
+    ids=["calendar-lists-sorted", "calendar-no-providers", "none-mode", "preferred-time-mode"],
+)
+async def test_render_system_prompt_lists_bookable_providers(
+    db: AsyncSession,
+    booking_mode: str,
+    provider_names: list[str],
+    expected_names: list[str],
+) -> None:
+    # Regression: "which dentists can I book with?" got a vague answer because
+    # the prompt never named the providers get_availability books with.
+    biz_id = uuid.uuid4()
+    db.add(
+        Business(
+            id=biz_id,
+            name="Sunrise Dental of Bellevue",
+            timezone="America/Los_Angeles",
+            vertical="dental",
+            plan="pilot",
+            settings_json={"booking_mode": booking_mode},
+        )
+    )
+    for name in provider_names:
+        db.add(Provider(business_id=biz_id, name=name, skills_json={}))
+    await db.flush()
+
+    prompt = await _svc.render_system_prompt(str(biz_id), db)
+
+    assert ("# Team members you can book with" in prompt) is bool(expected_names)
+    listed = re.findall(r"^- (Dr\. .+)$", prompt, flags=re.MULTILINE)
+    assert listed == expected_names
+
+
+@pytest.mark.asyncio
+async def test_render_vapi_get_availability_accepts_optional_provider_name(
+    db: AsyncSession, seeded: Business, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Voice callers ask for a specific person too; the Vapi schema must expose
+    # the same optional filter the chat tool has.
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "webhook_url", "https://example.ngrok-free.dev")
+    vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
+
+    availability_tool = next(
+        tool["function"]
+        for tool in vapi_json["model"]["tools"]
+        if tool.get("function", {}).get("name") == "get_availability"
+    )
+    assert "provider_name" in availability_tool["parameters"]["properties"]
+    assert "provider_name" not in availability_tool["parameters"]["required"]

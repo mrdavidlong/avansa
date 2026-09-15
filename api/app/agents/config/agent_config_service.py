@@ -25,6 +25,7 @@ from app.models import (
     DEFAULT_BUSINESS_HOURS,
     Agent,
     Business,
+    Provider,
     ServiceCatalogItem,
     business_booking_link_url,
     business_booking_mode,
@@ -54,6 +55,18 @@ _TONE_BLOCKS: dict[str, str] = {
         "conversational while staying efficient."
     ),
 }
+
+# Calendar order for settings_json.hours keys. JSONB doesn't preserve insertion
+# order, so rendering keys as stored can list Sunday before Monday.
+_WEEKDAY_ORDER: tuple[str, ...] = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
 
 _VAPI_VOICE_DEFAULTS = {
     "provider": "11labs",
@@ -101,10 +114,26 @@ class AgentConfigService:
         return business, agent, services
 
     def _hours_text(self, settings_json: dict[str, Any]) -> str:
-        """Build a human-readable hours string from settings_json."""
+        """Build a human-readable hours string from settings_json.
+
+        Args:
+            settings_json: The business settings; ``hours`` maps a period label
+                (usually a lowercase weekday, but free-form labels like
+                "Mon–Sat" are allowed) to ``{"open": "HH:MM", "close": "HH:MM"}``
+                or a plain string.
+
+        Returns:
+            One line per period. Weekday keys come first in Monday→Sunday order;
+            any other labels follow in their stored order.
+        """
         hours = settings_json.get("hours", {}) or DEFAULT_BUSINESS_HOURS
+        weekday_rank = {day: rank for rank, day in enumerate(_WEEKDAY_ORDER)}
+        # sorted() is stable, so non-weekday labels (all ranked last) keep their order.
+        ordered_periods = sorted(
+            hours.items(), key=lambda item: weekday_rank.get(item[0].lower(), len(_WEEKDAY_ORDER))
+        )
         lines = []
-        for period, times in hours.items():
+        for period, times in ordered_periods:
             if isinstance(times, dict):
                 lines.append(
                     f"{period.title()}: {times.get('open', '?')}–{times.get('close', '?')}"
@@ -112,6 +141,17 @@ class AgentConfigService:
             else:
                 lines.append(f"{period.title()}: {times}")
         return "\n".join(lines) if lines else "Contact us for hours."
+
+    async def _bookable_provider_names(self, business_id: UUID, db: AsyncSession) -> list[str]:
+        """Return the names of the business's providers, alphabetically.
+
+        In calendar mode these are the people get_availability books with, so the
+        prompt lists them for "who can I see?" questions.
+        """
+        result = await db.execute(
+            select(Provider.name).where(Provider.business_id == business_id).order_by(Provider.name)
+        )
+        return list(result.scalars().all())
 
     async def render_system_prompt(
         self, business_id: str, db: AsyncSession, for_vapi: bool = False
@@ -142,6 +182,15 @@ class AgentConfigService:
         # are still resolved by get_availability, not the model (see concierge.j2).
         today = None if for_vapi else now_local.strftime("%A, %B %-d, %Y at %-I:%M %p")
 
+        booking_mode = business_booking_mode(business)
+        # Only calendar mode books specific people; the other modes hand the
+        # request to the team, so naming providers there would imply a booking.
+        provider_names = (
+            await self._bookable_provider_names(business.id, db)
+            if booking_mode == "calendar"
+            else []
+        )
+
         template = _jinja_env.get_template("concierge.j2")
         return template.render(
             business=business,
@@ -156,7 +205,8 @@ class AgentConfigService:
             # Single source of truth for scheduling behavior — drives intake
             # step 5, the tool list, and the style rules. One of BOOKING_MODES;
             # see app.models.business_booking_mode.
-            booking_mode=business_booking_mode(business),
+            booking_mode=booking_mode,
+            provider_names=provider_names,
             # The owner's actual scheduling URL (booking_link mode only; None
             # otherwise). Grounding the real URL in the prompt stops the model
             # from inventing a placeholder link in web chat — it copies this
@@ -366,6 +416,13 @@ class AgentConfigService:
                                     "'tomorrow', 'this week', 'Monday at 4pm', 'earliest next Tuesday', "
                                     "'latest next Tuesday', 'around 2pm', 'a little earlier than 5pm'. Do NOT resolve "
                                     "or compute the date yourself; the booking system always knows the current date."
+                                ),
+                            },
+                            "provider_name": {
+                                "type": "string",
+                                "description": (
+                                    "Only when the caller asks for a specific team member (e.g. 'Dr. Gu'); "
+                                    "returns just that person's slots. Omit when they have no preference."
                                 ),
                             },
                         },

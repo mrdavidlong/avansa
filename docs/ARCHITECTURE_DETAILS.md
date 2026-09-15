@@ -966,8 +966,14 @@ rather than a byproduct of sorting:
   and it needs the same seam.
 
 Tracked as BACKLOG #21. Note this is separate from *offering* multiple providers
-— today dedupe means the customer never chooses a tech, which is the right V1
-call for a "just book me someone" flow.
+— when the customer has no preference, dedupe means they never choose a tech, which
+is the right V1 call for a "just book me someone" flow. When they **do** ask for a
+specific person ("can I see Dr. Gu?"), the agent passes `provider_name` to
+`get_availability`; `_resolve_requested_provider` matches it to one provider
+(case-insensitive, honorifics like "Dr." stripped) and the adapter only walks that
+provider, so dedupe can't hide them. No match, or more than one, returns a
+clarifying message instead of slots. In calendar mode the prompt also lists the
+bookable providers by name (`concierge.j2` → "Team members you can book with").
 
 **Overlap check for `create_booking`** —
 [`_raise_if_overlap`, `native.py:251`](../api/app/adapters/booking/native.py#L251):

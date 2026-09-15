@@ -51,6 +51,9 @@ class AvailabilityRequest:
     # Used during reschedule so the customer's own existing booking doesn't
     # block the slot they're trying to move into.
     exclude_booking_ids: tuple[str, ...] = ()
+    # Restrict slots to one provider (UUID string) when the customer asked for a
+    # specific person; None searches every provider at the business.
+    provider_id: str | None = None
 
 
 @dataclass
