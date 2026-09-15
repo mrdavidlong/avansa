@@ -178,9 +178,9 @@ async def main() -> None:
                 # placeholder (e.g. legacy seed values) and should not block
                 # a real provisioning run — Vapi returns both together, so a
                 # missing id means the number was never created through us.
-                settings = biz.settings_json or {}
-                existing_number = settings.get("vapi_phone_number")
-                existing_id = settings.get("vapi_phone_number_id")
+                business_settings = biz.settings_json or {}
+                existing_number = business_settings.get("vapi_phone_number")
+                existing_id = business_settings.get("vapi_phone_number_id")
                 if existing_number and existing_id:
                     skipped.append((biz_name, biz_id, f"already has {existing_number}"))
                     print(f"Skipped: {biz_name} ({biz_id}) already has {existing_number}")
