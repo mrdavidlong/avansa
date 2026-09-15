@@ -30,6 +30,17 @@
   // sizing we report the granted size back so the widget can clamp its panel.
   var MIN_W = 420;
   var MIN_H = 620;
+  // Footprint while the panel is closed: the 52px launcher bubble plus its 20px
+  // margins and a little shadow room. Keeping the full panel-sized iframe here
+  // would swallow clicks on the host page's bottom-right corner.
+  var CLOSED_W = 96;
+  var CLOSED_H = 96;
+  var widgetOpen = true; // the widget auto-opens on load
+
+  function setClosedSize() {
+    iframe.style.width = CLOSED_W + "px";
+    iframe.style.height = CLOSED_H + "px";
+  }
 
   function clampIframe(w, h) {
     var gw = Math.max(MIN_W, Math.min(w, window.innerWidth));
@@ -48,14 +59,33 @@
     if (e.source !== iframe.contentWindow) return;
     var d = e.data;
     if (!d || d.source !== "avansa-widget" || d.type !== "resize") return;
-    clampIframe(d.width, d.height);
+    // Older widget builds omit `open`; treat that as open (the previous behavior).
+    widgetOpen = d.open !== false;
+    if (widgetOpen) {
+      clampIframe(d.width, d.height);
+    } else {
+      setClosedSize();
+    }
   });
 
   // Re-clamp to the viewport if the host window shrinks below the iframe.
   window.addEventListener("resize", function () {
+    if (!widgetOpen) return;
     clampIframe(
       parseInt(iframe.style.width, 10) || MIN_W,
       parseInt(iframe.style.height, 10) || MIN_H,
     );
   });
+
+  // Page-level control so host pages can wire their own buttons, e.g.
+  // onclick="window.__avansaChat.open()".
+  function sendCommand(type) {
+    if (iframe.contentWindow) {
+      iframe.contentWindow.postMessage({ source: "avansa-widget-host", type: type }, "*");
+    }
+  }
+  window.__avansaChat = {
+    open: function () { sendCommand("open"); },
+    close: function () { sendCommand("close"); },
+  };
 })();

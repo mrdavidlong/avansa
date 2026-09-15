@@ -107,18 +107,24 @@ function ChatWidget() {
   // Ask the embedding page (widget.js) to grow/shrink the iframe so the panel
   // never gets clipped. No-ops when the page is viewed directly (not in an
   // iframe), where the window itself already provides the bounds.
-  const requestIframeSize = useCallback((raw: { w: number; h: number }) => {
-    if (typeof window === "undefined" || window.parent === window) return;
-    window.parent.postMessage(
-      {
-        source: "avansa-widget",
-        type: "resize",
-        width: raw.w + GAP_X,
-        height: raw.h + GAP_Y,
-      },
-      "*",
-    );
-  }, []);
+  // `open` tells widget.js whether to size for the panel or shrink the iframe
+  // to just the launcher, so a closed widget doesn't block the host page.
+  const requestIframeSize = useCallback(
+    (raw: { w: number; h: number }, isOpen = true) => {
+      if (typeof window === "undefined" || window.parent === window) return;
+      window.parent.postMessage(
+        {
+          source: "avansa-widget",
+          type: "resize",
+          open: isOpen,
+          width: raw.w + GAP_X,
+          height: raw.h + GAP_Y,
+        },
+        "*",
+      );
+    },
+    [],
+  );
 
   // Make the iframe body transparent so only the widget UI is visible
   useEffect(() => {
@@ -142,8 +148,12 @@ function ChatWidget() {
     }
     function onMessage(e: MessageEvent) {
       const d = e.data;
-      if (d && d.source === "avansa-widget-host" && d.type === "bounds") {
+      if (!d || d.source !== "avansa-widget-host") return;
+      if (d.type === "bounds") {
         applyBounds(d.width, d.height);
+      } else if (d.type === "open" || d.type === "close") {
+        // Sent by window.__avansaChat.open()/close() on the host page.
+        setOpen(d.type === "open");
       }
     }
     window.addEventListener("resize", onResize);
@@ -206,7 +216,7 @@ function ChatWidget() {
   // When the panel opens, ask the parent to size the iframe to fit it (and to
   // shrink back when closed), so the embedded iframe always matches the panel.
   useEffect(() => {
-    requestIframeSize(open ? rawRef.current : { w: 0, h: 0 });
+    requestIframeSize(open ? rawRef.current : { w: 0, h: 0 }, open);
   }, [open, requestIframeSize]);
 
   // Auto-open and show configured greeting on mount (ref guard prevents double-fire in React Strict Mode)
