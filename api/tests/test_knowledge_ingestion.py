@@ -44,6 +44,20 @@ async def seed_business(db: AsyncSession) -> Business:
     return biz
 
 
+@pytest.fixture
+def no_openai_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove the OpenAI key from both places _embed looks for it.
+
+    Clearing os.environ alone isn't enough: settings loads OPENAI_API_KEY from
+    api/.env at import, so on a machine with a real key these tests would call
+    the live embeddings API and then fail to store the vector in SQLite.
+    """
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "openai_api_key", None)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+
 async def _make_source(
     db: AsyncSession,
     source_type: str,
@@ -182,15 +196,12 @@ async def test_fetch_url_http_error_propagates() -> None:
 
 
 async def test_ingest_text_source_no_openai_key(
-    db: AsyncSession, seed_business: Business
+    db: AsyncSession, seed_business: Business, no_openai_key: None
 ) -> None:
     """Ingestion without OPENAI_API_KEY stores chunks with embedding=None and marks indexed."""
     src = await _make_source(db, "text", content="We are open Mon–Fri 8am–6pm. Emergency service available.")
 
-    with patch.dict(os.environ, {}, clear=True):
-        # Ensure OPENAI_API_KEY is absent
-        os.environ.pop("OPENAI_API_KEY", None)
-        await ingest_source(src.id, db)
+    await ingest_source(src.id, db)
 
     await db.refresh(src)
     assert src.status == "indexed"
@@ -253,16 +264,16 @@ async def test_ingest_marks_failed_on_error(
 # ── ingest_source: url type ────────────────────────────────────────────────────
 
 
-async def test_ingest_url_source(db: AsyncSession, seed_business: Business) -> None:
+async def test_ingest_url_source(
+    db: AsyncSession, seed_business: Business, no_openai_key: None
+) -> None:
     """URL source should fetch, chunk, store content column, and mark indexed."""
     src = await _make_source(db, "url", source_uri="https://example.com")
 
     fetched_html = "<html><body><p>" + "We offer HVAC services in Bellevue and Kirkland. " * 5 + "</p></body></html>"
 
     with patch("app.services.knowledge_ingestion._fetch_raw_html", new=AsyncMock(return_value=fetched_html)):
-        with patch.dict(os.environ, {}, clear=True):
-            os.environ.pop("OPENAI_API_KEY", None)
-            await ingest_source(src.id, db)
+        await ingest_source(src.id, db)
 
     await db.refresh(src)
     assert src.status == "indexed"
@@ -281,14 +292,12 @@ async def test_ingest_url_source(db: AsyncSession, seed_business: Business) -> N
 
 
 async def test_ingest_empty_text_produces_no_chunks(
-    db: AsyncSession, seed_business: Business
+    db: AsyncSession, seed_business: Business, no_openai_key: None
 ) -> None:
     """An empty text source should index to zero chunks but still mark indexed."""
     src = await _make_source(db, "text", content="")
 
-    with patch.dict(os.environ, {}, clear=True):
-        os.environ.pop("OPENAI_API_KEY", None)
-        await ingest_source(src.id, db)
+    await ingest_source(src.id, db)
 
     await db.refresh(src)
     assert src.status == "indexed"
