@@ -1034,3 +1034,38 @@ correctly; the instruction was wrong.
    (out-of-scope request, customer explicitly asks for a person). Confirm
    from `tool_logs`, not from the reply text — the agent can describe an
    escalation it never performed.
+
+## L21 — A prompt change isn't shipped until every live Vapi assistant is redeployed
+
+**Date:** 2026-09-25
+**Correction from David:** *"in the future, if the updated prompt needs to be
+pushed to vapi, you should do it automatically without me telling you
+explicitly."*
+
+Vapi stores each assistant's system prompt and tool schema at Vapi, not read
+live from our DB. Web chat renders the prompt per request, so a prompt change
+takes effect there on deploy — but every phone line keeps its old copy until
+`scripts/deploy_vapi_assistant.py` pushes it. I shipped the provider/hours/
+contact prompt fixes, redeployed only the three prospect assistants, and left
+Mike's HVAC and NuMe stale for ten days, then reported the redeploy as an
+optional manual step for the founder.
+
+1. **Treat the redeploy as part of the change, not a follow-up.** Any edit to
+   `concierge.j2`, `render_system_prompt`, `render_vapi_assistant`, or a tool
+   schema means every business with a `vapi_assistant_id` is now out of date.
+   Redeploy them in the same session and verify, the same way we run
+   migrations rather than handing over a "you should run this" note.
+2. **Prove staleness instead of guessing it.** `GET /assistant/{id}` returns
+   the live prompt and tool list; diff it against
+   `render_vapi_assistant(business_id, db)`. "Prompt lines differing: 0 and
+   tools identical" for every row is the check — `vapi_deployed_at` only says
+   when a push happened, not whether the content still matches.
+3. **Check what the new prompt will now assert before pushing it.** The added
+   Contact section plus "never make up phone numbers" turned Mike's HVAC's
+   `+1 425-555-0100` seed placeholder into a number the agent would confidently
+   read out to callers. A prompt change can make previously-inert bad data
+   load-bearing, so audit the fields the new sections render.
+4. **Scope the blast radius deliberately.** `make deploy-vapi` pushes every
+   business at once; `--business-id` pushes one. Prefer per-business pushes
+   when only some are stale, so an unrelated business's line doesn't change
+   as a side effect of an unrelated fix.

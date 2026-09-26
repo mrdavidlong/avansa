@@ -394,12 +394,18 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   `index_pending_sources` in `api/scripts/seed_prospects.py` holds one session for
   every source; open a fresh session per source and retry a failed source once so a
   dropped connection costs one page, not the run.
-- **Other prod voice assistants still run the old prompt.** Vapi assistants are
-  rendered and pushed from a local machine, so template changes only reach a phone
-  line when it's redeployed. The three prospect lines were redeployed on 2026-09-15;
-  every other prod assistant still lacks the Contact section, the bookable-provider
-  list, weekday-ordered hours, and the `provider_name` tool parameter. Run
-  `cd api && set -a && . ./.env.prod && set +a && make deploy-vapi` when ready.
+- **No automated check that live Vapi assistants match the rendered prompt.** Vapi
+  assistants are rendered and pushed from a local machine, so a template change only
+  reaches a phone line when that business is redeployed — and nothing warns when one
+  drifts. On 2026-09-25 a manual diff of `GET /assistant/{id}` against
+  `render_vapi_assistant()` found Mike's HVAC (1 month) and NuMe (4 months) stale;
+  both were redeployed, so every prod business with a phone line now matches. Still
+  stale by choice: Glow Med Spa and Smith & Partners, which have assistants but no
+  phone numbers, so they're chat-only (chat renders the prompt per request). Worth a
+  `scripts/check_vapi_drift.py` that exits non-zero on any diff, so a stale line is
+  caught by a command rather than by a caller. Redeploy one business with
+  `cd api && set -a && . ./.env.prod && set +a && uv run python
+  scripts/deploy_vapi_assistant.py --business-id <id>`; `make deploy-vapi` does all.
 - **Lint/type debt isn't enforced.** `ruff check .` in `api/` reports ~380
   pre-existing findings, mypy is missing stubs (e.g. `pytz`), and `pnpm lint` in
   `web/app` has never been configured (it launches the ESLint setup prompt). Nothing

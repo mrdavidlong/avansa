@@ -198,6 +198,24 @@ make deploy-vapi
 
 This calls `python scripts/deploy_vapi_assistant.py`, which PATCHes the business's Vapi assistant with the latest generated config.
 
+**A prompt change isn't shipped until this runs.** Vapi keeps its own copy of each
+assistant's prompt and tool schema; only web chat re-renders per request. So any edit
+to `concierge.j2`, `render_system_prompt`, `render_vapi_assistant`, or a tool schema
+leaves every phone line on the old prompt until it's redeployed — treat the redeploy
+as part of the change, like running a migration. Push one business with
+`uv run python scripts/deploy_vapi_assistant.py --business-id <id>` when only some are
+stale, so an unrelated line doesn't change as a side effect.
+
+To find which lines have drifted, fetch `GET https://api.vapi.ai/assistant/{id}` for
+each business with a `settings_json.vapi_assistant_id` and diff
+`model.messages[0].content` plus the tool names against
+`await AgentConfigService().render_vapi_assistant(str(business_id), db)`.
+`settings_json.vapi_deployed_at` only records when a push happened, not whether the
+content still matches. Note that new prompt sections can make stale DB fields
+load-bearing: adding the Contact section turned Mike's HVAC's 555 placeholder
+`business_phone` into a number the agent would read out to callers, so check the
+fields a new section renders before pushing.
+
 ---
 
 ## Allowed Assistants — what to set, and when
