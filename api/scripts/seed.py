@@ -261,7 +261,12 @@ async def seed(session: AsyncSession) -> None:
             name="Mike's HVAC",
             timezone="America/Los_Angeles",
             vertical="hvac",
-            business_phone="+14255550100",
+            # The demo business's public number is its own Avansa line, so when
+            # the agent is asked "what's your number?" it gives a number that
+            # actually answers. A 555 placeholder here reads as a real number to
+            # the agent (the prompt's Contact section is authoritative), so it
+            # would confidently tell callers to dial a dead line.
+            business_phone="+14258328394",
             plan="standard",
             settings_json={
                 **default_business_settings(),
