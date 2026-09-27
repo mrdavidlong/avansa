@@ -1,0 +1,60 @@
+name: CI
+
+# Gates Railway's "Wait for CI" (docs/BACKLOG.md, deploy-pipeline plan): once
+# this workflow exists and has run at least once, Railway can be told to wait
+# for it to go green before deploying a push to main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  api:
+    name: API tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned to 3.12 to match the Dockerfile / Railway runtime, not the
+      # local dev venv (3.14) — CI should mirror what actually ships.
+      # api/Dockerfile:4 and docs/BACKLOG.md track closing that version gap;
+      # bump both together when that happens, not just this one.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v3
+
+      - run: uv sync --extra dev
+
+      # --ignore=tests/test_api_chat.py: that file makes real, unmocked,
+      # billable LLM calls (confirmed in docs/BACKLOG.md) — the opposite of
+      # what a deploy gate should depend on. Drop this once the tracked fix
+      # (stub run_chat_turn) lands; everything else here matches `make test`.
+      - run: uv run pytest -v --ignore=tests/test_api_chat.py
+
+  web:
+    name: Web typecheck
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/app
+    steps:
+      - uses: actions/checkout@v4
+
+      # version omitted: reads packageManager ("pnpm@9.12.1") from package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+          cache-dependency-path: web/app/pnpm-lock.yaml
+
+      # Matches vercel.json's own installCommand.
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck

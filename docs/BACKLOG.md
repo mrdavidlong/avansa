@@ -456,11 +456,35 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   caught by a command rather than by a caller. Redeploy one business with
   `cd api && set -a && . ./.env.prod && set +a && uv run python
   scripts/deploy_vapi_assistant.py --business-id <id>`; `make deploy-vapi` does all.
-- **Lint/type debt isn't enforced.** `ruff check .` in `api/` reports ~380
-  pre-existing findings, mypy is missing stubs (e.g. `pytz`), and `pnpm lint` in
-  `web/app` has never been configured (it launches the ESLint setup prompt). Nothing
-  in CI gates on them, so new debt lands silently. Fix the autofixable bulk in one
-  mechanical commit, then add `ruff check` + `tsc` to CI.
+- **Lint/type debt isn't enforced — partially shipped 2026-09-27.**
+  `.github/workflows/ci.yml` now gates every push/PR to `main` on `pytest`
+  (backend) and `tsc` (frontend). Deliberately still NOT gating on `ruff
+  check`, `mypy`, or `pnpm lint`: `ruff check .` in `api/` reports ~380
+  pre-existing findings, mypy is missing stubs (e.g. `pytz`), and `pnpm lint`
+  in `web/app` has never been configured (it launches the ESLint setup
+  prompt — would just hang in CI). Adding any of these to CI today makes it
+  red from unrelated pre-existing debt, not a real regression. Fix the
+  autofixable bulk in one mechanical commit, configure `pnpm lint`
+  non-interactively, *then* add `ruff check` + `mypy` + `pnpm lint` as CI
+  steps in `ci.yml`.
+- **`api/railway.json` (Config as Code) is deprecated — migrate before
+  2026-12-01.** Shipped 2026-09-27 as the fix for a real incident: code
+  querying new columns deployed before its own migration ran, since nothing
+  tied a Railway deploy to `alembic upgrade head`. `deploy.preDeployCommand`
+  now runs the migration before the container starts, for any deploy trigger
+  (push or a manual dashboard click — both hit this incident). Railway's
+  Config as Code format stops being read after 2026-12-01; existing files
+  keep working until then. Replacement is
+  [Infrastructure as Code](https://docs.railway.com/infrastructure-as-code)
+  (`.railway/railway.ts`, a `preDeploy` field on the service definition) —
+  same one line of behavior, different file format. Do this migration well
+  before the deadline, not the week of.
+- **`.github/workflows/ci.yml` excludes `tests/test_api_chat.py`.** That file
+  makes real, unmocked, billable LLM calls (see "`test_api_chat.py` makes
+  real LLM calls" below) — the opposite of what a deploy gate should depend
+  on. Once that file is fixed to stub `run_chat_turn`, drop the
+  `--ignore=tests/test_api_chat.py` flag in `ci.yml` so the full suite runs
+  in CI.
 - **widget.js has no automated tests.** The closed-iframe shrink and
   `window.__avansaChat.open()/close()` were verified by hand in Chrome. There's no
   JS test runner in the repo; a Playwright smoke test (load a demo page, close the

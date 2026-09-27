@@ -90,3 +90,35 @@ existing `handoff_to_human` tool.
 - Migration `49b9087bedef` verified round-trip (up/down/up) against real Postgres
 - Lint: no NEW ruff errors introduced (baseline 385→383 after this branch); no
   NEW format violations; ESLint not configured in this repo (pre-existing gap)
+
+---
+
+# Deploy pipeline: auto-deploy + migration gate + CI (2026-09-27)
+
+Plan: `~/.claude/plans/how-about-making-the-purrfect-puffin.md` (overwrote the
+earlier sentiment/escalation plan in the same file — different task).
+
+Triggered by a real incident: pushed code querying new columns before the
+matching migration ran on prod; nothing tied a Railway deploy to `alembic
+upgrade head`. Fixed live (`make migrate-prod`); this is the "make it
+structurally impossible to repeat" follow-up.
+
+- [x] `api/railway.json` — `deploy.preDeployCommand: ["uv run alembic upgrade head"]`
+- [x] `.github/workflows/ci.yml` — two jobs (api: pytest on 3.12; web: tsc),
+      deliberately excludes `test_api_chat.py` (real LLM calls) and
+      ruff/mypy/pnpm-lint (pre-existing debt, would start CI red)
+- [x] `docs/BACKLOG.md` — dated item for the railway.json → Infrastructure as
+      Code migration (before 2026-12-01); dated item for the test_api_chat.py
+      CI exclusion; updated the existing lint-debt item to reflect CI's
+      narrower-than-full scope
+- [x] `docs/PRODUCTION_SETUP.md` / `docs/OPERATIONS.md` — migrations
+      documented as automatic-on-deploy now; `make migrate-prod` reframed as
+      the manual/break-glass path
+
+## Still needs the user (no Railway API access from here)
+- [ ] Confirm Railway's service settings actually have auto-deploy-on-push
+      enabled (this session's evidence strongly suggests yes, unverified)
+- [ ] After first deploy with `railway.json`: check Build/Deploy logs for the
+      pre-deploy `alembic upgrade head` step actually running
+- [ ] After `ci.yml` has run once on GitHub: enable Railway's "Wait for CI"
+      toggle in service settings (only appears once a workflow has run)

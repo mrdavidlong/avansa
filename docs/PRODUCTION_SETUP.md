@@ -61,9 +61,19 @@ on ES256 by default, no env var needed.
 
 ### 1c. Run Migrations
 
-**Recommended — `make migrate-prod`.** Save the prod connection string once in
-`api/.env.prod` (gitignored, so the secret is never committed) and you won't
-have to hunt for it again:
+**As of 2026-09-27, this runs automatically on every deploy** —
+`api/railway.json`'s `deploy.preDeployCommand` runs `alembic upgrade head`
+before the new container starts serving, for any deploy trigger (a push to
+`main` or a manual "Deploy" click in the Railway dashboard). You should not
+need to do this by hand for a routine schema change; if you don't see it
+running, check the deploy's Build/Deploy logs for the pre-deploy step before
+falling back to the manual path below.
+
+**Manual / break-glass — `make migrate-prod`.** Still the right tool for the
+very first migration on a brand-new environment (before the service and its
+`railway.json` exist), or to apply a migration out-of-band without waiting on
+a deploy. Save the prod connection string once in `api/.env.prod` (gitignored,
+so the secret is never committed) and you won't have to hunt for it again:
 
 ```bash
 cd api
@@ -71,8 +81,8 @@ cp .env.prod.example .env.prod      # then paste the real Session-pooler URI int
 make migrate-prod                   # applies `alembic upgrade head` to prod
 ```
 
-Run `make migrate-prod` again after every future schema change — it's the same
-`alembic upgrade head`, just pointed at prod, and is a no-op when already at head.
+It's the same `alembic upgrade head`, just pointed at prod, and is a no-op
+when already at head — safe to re-run any time you're unsure.
 
 **One-off alternative** (no `.env.prod` file):
 
