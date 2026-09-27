@@ -485,6 +485,17 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   on. Once that file is fixed to stub `run_chat_turn`, drop the
   `--ignore=tests/test_api_chat.py` flag in `ci.yml` so the full suite runs
   in CI.
+- **`test_next_available_day_keeps_both_options_on_that_day` is flaky —
+  deselected in CI.** Found by `ci.yml`'s first real run (2026-09-27): it asks
+  for slots "today" against the real wall clock and asserts two options land
+  on the same day, which fails whenever fewer than two slots remain before
+  the seeded business's closing time "today" — true whenever CI happens to
+  run late enough in the day. Passed reliably in every local run this session
+  because those all happened to run earlier in the day. Fix: freeze or inject
+  "now" in `tests/agents/test_availability_coverage.py` (matching however
+  other date-sensitive tests in this suite handle it) instead of depending on
+  the real clock, then drop the `-k 'not test_next_available_day...'`
+  deselect in `ci.yml`.
 - **widget.js has no automated tests.** The closed-iframe shrink and
   `window.__avansaChat.open()/close()` were verified by hand in Chrome. There's no
   JS test runner in the repo; a Playwright smoke test (load a demo page, close the

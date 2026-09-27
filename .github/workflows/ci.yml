@@ -35,7 +35,15 @@ jobs:
       # billable LLM calls (confirmed in docs/BACKLOG.md) — the opposite of
       # what a deploy gate should depend on. Drop this once the tracked fix
       # (stub run_chat_turn) lands; everything else here matches `make test`.
-      - run: uv run pytest -v --ignore=tests/test_api_chat.py
+      #
+      # -k 'not test_next_available_day_keeps_both_options_on_that_day':
+      # pre-existing flaky test, found by CI's first real run (docs/BACKLOG.md)
+      # — it asks for slots "today" against the real wall clock, so it fails
+      # whenever fewer than 2 slots remain before the seeded business's
+      # closing time "today," which depends on what time of day CI happens to
+      # run. Unrelated to this deploy-pipeline work; drop this once the test
+      # is fixed to use a frozen/injected "now" instead of the real clock.
+      - run: uv run pytest -v --ignore=tests/test_api_chat.py -k 'not test_next_available_day_keeps_both_options_on_that_day'
 
   web:
     name: Web typecheck
@@ -46,8 +54,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # version omitted: reads packageManager ("pnpm@9.12.1") from package.json.
+      # version pinned explicitly — auto-detecting from package.json's
+      # packageManager field doesn't work here: `defaults.run.working-directory`
+      # above only applies to `run:` steps, not `uses:` actions, so
+      # pnpm/action-setup looks for package.json at the repo root, which has
+      # no packageManager field (only web/app/package.json does). Found by
+      # CI's first real run — failed with "No pnpm version is specified."
+      # Keep this in sync with web/app/package.json's packageManager pin.
       - uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.1
 
       - uses: actions/setup-node@v4
         with:
