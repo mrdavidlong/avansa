@@ -38,9 +38,7 @@ async def client(db: AsyncSession) -> AsyncIterator[AsyncClient]:
 
     app.dependency_overrides[get_db] = _override_db
     try:
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as ac:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
             yield ac
     finally:
         app.dependency_overrides.pop(get_db, None)
@@ -121,7 +119,7 @@ async def test_get_conversation_scores_and_returns_sentiment(
 
     async def _fake_score(_db, _conversation_id):
         return ConversationSentiment(
-            sentiment="frustrated", score=21, reason="Customer was left waiting."
+            sentiment="negative", score=21, reason="Customer was left waiting."
         )
 
     monkeypatch.setattr(sentiment_mod, "score_conversation_sentiment", _fake_score)
@@ -130,9 +128,10 @@ async def test_get_conversation_scores_and_returns_sentiment(
 
     assert resp.status_code == 200
     sentiment = resp.json()["sentiment"]
-    assert sentiment["label"] == "frustrated"
+    assert sentiment["label"] == "negative"
     assert sentiment["score"] == 21
     assert sentiment["reason"] == "Customer was left waiting."
+    assert sentiment["prompt_version"] == sentiment_mod.SENTIMENT_PROMPT_VERSION
 
 
 async def test_get_conversation_survives_sentiment_failure(
@@ -173,3 +172,126 @@ async def test_get_conversation_is_tenant_scoped(
 
     assert resp.status_code == 404
     assert conversation.state_json.get("sentiment") is None
+
+
+async def test_list_conversations_filters_by_escalation_status(
+    client: AsyncClient, db: AsyncSession, seed_business: Business
+) -> None:
+    """?escalation_status=needs_review returns only flagged conversations."""
+    flagged = await _seed_conversation_with_message(db, seed_business, body="Wants a callback.")
+    flagged.escalation_status = "needs_review"
+    flagged.escalation_trigger = "customer_requested"
+    flagged.escalation_reason = "Wants a callback."
+    unflagged = await _seed_conversation_with_message(db, seed_business, body="All good.")
+    await db.flush()
+
+    resp = await client.get("/api/v1/conversations", params={"escalation_status": "needs_review"})
+
+    assert resp.status_code == 200
+    ids = {row["id"] for row in resp.json()}
+    assert ids == {str(flagged.id)}
+    assert str(unflagged.id) not in ids
+
+
+async def test_list_conversations_escalation_filter_is_tenant_scoped(
+    client: AsyncClient, db: AsyncSession, seed_business: Business
+) -> None:
+    """A flagged conversation on another business must never leak into the filter."""
+    other = Business(
+        id=uuid.uuid4(),
+        name="Rival Plumbing",
+        timezone="America/Los_Angeles",
+        vertical="plumbing",
+        plan="standard",
+    )
+    db.add(other)
+    await db.flush()
+    other_flagged = await _seed_conversation_with_message(db, other, body="Escalated elsewhere.")
+    other_flagged.escalation_status = "needs_review"
+    other_flagged.escalation_trigger = "agent_judgment"
+    await db.flush()
+
+    resp = await client.get("/api/v1/conversations", params={"escalation_status": "needs_review"})
+
+    assert resp.status_code == 200
+    assert resp.json() == []
+
+
+async def test_patch_conversation_marks_handled(
+    client: AsyncClient, db: AsyncSession, seed_business: Business
+) -> None:
+    """Marking handled stamps escalation_handled_at and clears the review state."""
+    conversation = await _seed_conversation_with_message(db, seed_business)
+    conversation.escalation_status = "needs_review"
+    conversation.escalation_trigger = "agent_judgment"
+    conversation.escalation_reason = "Complaint about past work."
+    await db.flush()
+
+    resp = await client.patch(
+        f"/api/v1/conversations/{conversation.id}", json={"escalation_status": "handled"}
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["escalation_status"] == "handled"
+    assert body["escalation_handled_at"] is not None
+    # The reason is display-only history, not cleared by resolving.
+    assert body["escalation_reason"] == "Complaint about past work."
+
+
+async def test_patch_conversation_reopen_clears_handled_at(
+    client: AsyncClient, db: AsyncSession, seed_business: Business
+) -> None:
+    """Setting needs_review again (a fresh escalation) clears any prior handled stamp."""
+    from datetime import UTC, datetime
+
+    conversation = await _seed_conversation_with_message(db, seed_business)
+    conversation.escalation_status = "handled"
+    conversation.escalation_handled_at = datetime.now(UTC)
+    await db.flush()
+
+    resp = await client.patch(
+        f"/api/v1/conversations/{conversation.id}", json={"escalation_status": "needs_review"}
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["escalation_status"] == "needs_review"
+    assert body["escalation_handled_at"] is None
+
+
+async def test_patch_conversation_rejects_bogus_status(
+    client: AsyncClient, db: AsyncSession, seed_business: Business
+) -> None:
+    """A status outside the closed enum 422s rather than silently no-op'ing."""
+    conversation = await _seed_conversation_with_message(db, seed_business)
+
+    resp = await client.patch(
+        f"/api/v1/conversations/{conversation.id}", json={"escalation_status": "ignored"}
+    )
+
+    assert resp.status_code == 422
+
+
+async def test_patch_conversation_is_tenant_scoped(
+    client: AsyncClient, db: AsyncSession, seed_business: Business
+) -> None:
+    """A conversation belonging to another business 404s rather than being patched."""
+    other = Business(
+        id=uuid.uuid4(),
+        name="Rival Plumbing",
+        timezone="America/Los_Angeles",
+        vertical="plumbing",
+        plan="standard",
+    )
+    db.add(other)
+    await db.flush()
+    conversation = await _seed_conversation_with_message(db, other)
+
+    resp = await client.patch(
+        f"/api/v1/conversations/{conversation.id}", json={"escalation_status": "handled"}
+    )
+
+    assert resp.status_code == 404
+    await db.refresh(conversation)
+    assert conversation.escalation_status is None

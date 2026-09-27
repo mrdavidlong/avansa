@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import run_vapi_tool_call
 from app.agents.config import AgentConfigService
+from app.agents.sentiment import ensure_conversation_sentiment
 from app.agents.summarize import ensure_lead_summary
 from app.core.config import settings
 from app.core.database import get_db
@@ -144,9 +145,7 @@ def _verify_vapi_signature(
     expected_secret = settings.vapi_webhook_secret.encode()
 
     # Path A — shared-secret header match (matches the current Vapi UI).
-    if secret_header and hmac.compare_digest(
-        expected_secret, secret_header.encode()
-    ):
+    if secret_header and hmac.compare_digest(expected_secret, secret_header.encode()):
         return True
 
     # Path B — HMAC-SHA256 signature (legacy, still supported via
@@ -266,10 +265,7 @@ async def vapi_webhook(
             assistant_id=assistant_id,
             business_id=business_id_str,
             tool_count=len(tool_calls),
-            tool_names=[
-                tc.get("function", {}).get("name", "")
-                for tc in tool_calls
-            ],
+            tool_names=[tc.get("function", {}).get("name", "") for tc in tool_calls],
         )
 
         if business_id_str:
@@ -457,6 +453,38 @@ async def vapi_webhook(
             persisted_messages_count=persisted_messages_count,
         )
 
+        # `conv.status = "closed"` above plus this flush leaves `updated_at`
+        # expired: it has a server-side `onupdate=func.now()`, so SQLAlchemy
+        # can't know the new value without a refetch. ensure_conversation_sentiment
+        # reads conv.updated_at synchronously (to pin it after writing sentiment);
+        # an expired attribute accessed outside an explicit await raises
+        # MissingGreenlet under asyncio rather than lazy-loading. Targeted
+        # refresh only — never a bare db.refresh(conv), which would also touch
+        # `customer` (lazy="raise") and trade this crash for that one
+        # (tasks/lessons.md L19).
+        await db.refresh(conv, attribute_names=["updated_at"])
+
+        # Score sentiment now rather than waiting for someone to open the
+        # conversation. Deliberately OUTSIDE the `if conv.lead_id:` block below:
+        # summaries are per-lead, but sentiment is per-conversation, and an
+        # out-of-scope call that never created a lead still has a customer who
+        # felt something — exactly the kind of call an owner wants flagged.
+        # force=True for the same reason as the summary: the end-of-call
+        # transcript is the canonical record. Only the LLM call inside
+        # score_conversation_sentiment is self-guarded; a DB-level failure
+        # elsewhere in the scoring path would propagate, so this call site
+        # wraps it explicitly — same pattern as GET /conversations/{id}
+        # (api/v1/conversations.py) and the summary block just below.
+        try:
+            await ensure_conversation_sentiment(db, conv, force=True)
+        except Exception as exc:
+            log.warning(
+                "vapi.end_of_call.sentiment_error",
+                call_id=call_id,
+                conversation_id=str(conv.id),
+                error=str(exc),
+            )
+
         # Generate the conversation summary on call end. force=True because
         # the end-of-call transcript is the canonical record of the call —
         # any earlier summary (from the agent's update_lead_intake or an
@@ -523,9 +551,7 @@ async def vapi_webhook(
         if business_id_str and call_id:
             try:
                 result = await db.execute(
-                    select(Conversation).where(
-                        Conversation.external_thread_id == call_id
-                    )
+                    select(Conversation).where(Conversation.external_thread_id == call_id)
                 )
                 conv = result.scalar_one_or_none()
                 if conv and call_status in ("ended", "busy", "no-answer", "failed"):

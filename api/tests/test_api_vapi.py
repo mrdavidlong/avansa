@@ -88,7 +88,10 @@ async def test_end_of_call_persists_transcript(
         {
             "artifact": {
                 "messages": [
-                    {"role": "system", "content": "Use the business timezone when interpreting dates."},
+                    {
+                        "role": "system",
+                        "content": "Use the business timezone when interpreting dates.",
+                    },
                     {"role": "user", "content": "I need AC repair"},
                     {"role": "assistant", "content": "I can help with that. What's your address?"},
                     {"role": "user", "content": "123 Main St, Bellevue"},
@@ -110,9 +113,7 @@ async def test_end_of_call_persists_transcript(
     assert conv.system_prompt == "Use the business timezone when interpreting dates."
 
     # Verify 3 message rows were persisted.
-    msg_result = await db.execute(
-        select(Message).where(Message.conversation_id == conv.id)
-    )
+    msg_result = await db.execute(select(Message).where(Message.conversation_id == conv.id))
     messages = msg_result.scalars().all()
     assert len(messages) == 3
     assert messages[0].sender_type == "customer"
@@ -220,11 +221,10 @@ def _make_payload() -> dict:
 
 
 @pytest.mark.asyncio
-async def test_webhook_dev_mode_skips_auth(
-    client: AsyncClient, seed_business: Business
-) -> None:
+async def test_webhook_dev_mode_skips_auth(client: AsyncClient, seed_business: Business) -> None:
     """ENV=dev short-circuits signature verification (default test env)."""
     from app.core.config import settings as app_settings
+
     original = app_settings.env
     app_settings.env = "dev"  # type: ignore[assignment]
     try:
@@ -240,6 +240,7 @@ async def test_webhook_prod_rejects_when_no_secret_configured(
 ) -> None:
     """ENV=prod + VAPI_WEBHOOK_SECRET unset ⇒ every request 401."""
     from app.core.config import settings as app_settings
+
     orig_env, orig_secret = app_settings.env, app_settings.vapi_webhook_secret
     app_settings.env = "prod"  # type: ignore[assignment]
     app_settings.vapi_webhook_secret = None  # type: ignore[assignment]
@@ -257,6 +258,7 @@ async def test_webhook_prod_accepts_x_vapi_secret_header(
 ) -> None:
     """The header Vapi's HTTP-Headers UI typically sets (e.g. X-Vapi-Secret)."""
     from app.core.config import settings as app_settings
+
     orig_env, orig_secret = app_settings.env, app_settings.vapi_webhook_secret
     app_settings.env = "prod"  # type: ignore[assignment]
     app_settings.vapi_webhook_secret = "shared-secret-value"  # type: ignore[assignment]
@@ -278,6 +280,7 @@ async def test_webhook_prod_accepts_authorization_bearer(
 ) -> None:
     """Alternative shape: Authorization: Bearer <secret> (more conventional)."""
     from app.core.config import settings as app_settings
+
     orig_env, orig_secret = app_settings.env, app_settings.vapi_webhook_secret
     app_settings.env = "prod"  # type: ignore[assignment]
     app_settings.vapi_webhook_secret = "shared-secret-value"  # type: ignore[assignment]
@@ -299,6 +302,7 @@ async def test_webhook_prod_rejects_wrong_secret(
 ) -> None:
     """A header is present but with the wrong value ⇒ 401, not 200."""
     from app.core.config import settings as app_settings
+
     orig_env, orig_secret = app_settings.env, app_settings.vapi_webhook_secret
     app_settings.env = "prod"  # type: ignore[assignment]
     app_settings.vapi_webhook_secret = "shared-secret-value"  # type: ignore[assignment]
@@ -323,6 +327,7 @@ async def test_webhook_prod_accepts_legacy_hmac_signature(
     import hmac as hmac_mod
 
     from app.core.config import settings as app_settings
+
     orig_env, orig_secret = app_settings.env, app_settings.vapi_webhook_secret
     app_settings.env = "prod"  # type: ignore[assignment]
     app_settings.vapi_webhook_secret = "shared-secret-value"  # type: ignore[assignment]
@@ -344,3 +349,82 @@ async def test_webhook_prod_accepts_legacy_hmac_signature(
         app_settings.env = orig_env  # type: ignore[assignment]
         app_settings.vapi_webhook_secret = orig_secret  # type: ignore[assignment]
     assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_end_of_call_scores_sentiment_without_a_lead(
+    client: AsyncClient, seed_business: Business, db: AsyncSession, monkeypatch
+) -> None:
+    """Sentiment is scored eagerly at end-of-call, even for a call with no lead.
+
+    Regression guard for the eager-scoring call site living OUTSIDE the
+    `if conv.lead_id:` block: an out-of-scope call that never created a lead
+    still has a customer who felt something, and that conversation must not be
+    silently skipped just because summarization (which is per-lead) is.
+    """
+    from app.agents import sentiment as sentiment_mod
+    from app.agents.sentiment import ConversationSentiment
+
+    async def _fake_score(_db, _conversation_id):
+        return ConversationSentiment(
+            sentiment="negative", score=15, reason="Told we don't service their area."
+        )
+
+    monkeypatch.setattr(sentiment_mod, "score_conversation_sentiment", _fake_score)
+
+    payload = _webhook_payload(
+        "end-of-call-report",
+        {
+            "artifact": {
+                "messages": [
+                    {"role": "user", "content": "Do you service Portland?"},
+                    {"role": "assistant", "content": "Sorry, we only cover the Seattle area."},
+                ]
+            }
+        },
+    )
+    resp = await client.post("/api/v1/vapi/webhook", json=payload)
+    assert resp.status_code == 200
+
+    conv_result = await db.execute(
+        select(Conversation).where(Conversation.external_thread_id == CALL_ID)
+    )
+    conv = conv_result.scalar_one_or_none()
+    assert conv is not None
+    assert conv.lead_id is None  # the case under test: no lead was ever created
+    assert conv.sentiment is not None
+    assert conv.sentiment["label"] == "negative"
+    assert conv.sentiment["score"] == 15
+
+
+@pytest.mark.asyncio
+async def test_end_of_call_survives_sentiment_failure(
+    client: AsyncClient, seed_business: Business, db: AsyncSession, monkeypatch
+) -> None:
+    """A scoring failure must never break the end-of-call webhook.
+
+    Vapi retries a non-2xx webhook response, and a retried end-of-call-report
+    would re-persist the transcript. ensure_conversation_sentiment already
+    swallows its own errors; this proves that guarantee holds through the full
+    webhook, not just in isolation.
+    """
+    from app.agents import sentiment as sentiment_mod
+
+    async def _boom(_db, _conversation_id):
+        raise RuntimeError("provider exploded")
+
+    monkeypatch.setattr(sentiment_mod, "score_conversation_sentiment", _boom)
+
+    payload = _webhook_payload(
+        "end-of-call-report",
+        {"artifact": {"messages": [{"role": "user", "content": "hello"}]}},
+    )
+    resp = await client.post("/api/v1/vapi/webhook", json=payload)
+
+    assert resp.status_code == 200
+    conv_result = await db.execute(
+        select(Conversation).where(Conversation.external_thread_id == CALL_ID)
+    )
+    conv = conv_result.scalar_one_or_none()
+    assert conv is not None
+    assert conv.sentiment is None

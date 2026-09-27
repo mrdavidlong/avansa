@@ -1,5 +1,6 @@
 """Conversation (inbox) endpoints."""
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
@@ -14,6 +15,7 @@ from app.core.database import get_db
 from app.models import Conversation, Message
 from app.schemas import (
     ConversationRead,
+    ConversationUpdate,
     ConversationWithMessages,
     MessageCreate,
     MessageRead,
@@ -30,11 +32,19 @@ async def list_conversations(
     db: AsyncSession = Depends(get_db),
     limit: int = 50,
     lead_id: UUID | None = None,
+    escalation_status: str | None = None,
 ) -> list[Conversation]:
-    """List recent conversations for this business, newest first."""
+    """List recent conversations for this business, newest first.
+
+    ``escalation_status`` is an unvalidated string, not the ``ConversationUpdate``
+    Literal: a bogus filter value should return an empty list, not 422 an
+    otherwise-working Inbox page over a typo'd query param.
+    """
     stmt = select(Conversation).where(Conversation.business_id == user.business_id)
     if lead_id is not None:
         stmt = stmt.where(Conversation.lead_id == lead_id)
+    if escalation_status is not None:
+        stmt = stmt.where(Conversation.escalation_status == escalation_status)
     stmt = (
         stmt.options(selectinload(Conversation.customer), selectinload(Conversation.messages))
         .order_by(Conversation.updated_at.desc())
@@ -105,3 +115,40 @@ async def post_message(
     await db.flush()
     await db.refresh(message)
     return message
+
+
+@router.patch("/{conversation_id}", response_model=ConversationRead)
+async def update_conversation(
+    conversation_id: UUID,
+    payload: ConversationUpdate,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Conversation:
+    """Owner resolves or reopens an escalation from the Inbox.
+
+    The only field this accepts today is ``escalation_status``; there is
+    nothing else on a conversation an owner can edit through this endpoint.
+    """
+    conversation = await db.get(Conversation, conversation_id)
+    if conversation is None or conversation.business_id != user.business_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+
+    conversation.escalation_status = payload.escalation_status
+    # Unlike ensure_conversation_sentiment's write, updated_at is deliberately
+    # left to its normal onupdate here: an owner resolving an escalation is
+    # real activity, not a derived read, so bumping it to the top of the
+    # updated_at-sorted Inbox is correct (contrast api/agents/sentiment.py's
+    # pin, which exists precisely because scoring is NOT activity).
+    if payload.escalation_status == "handled":
+        conversation.escalation_handled_at = datetime.now(UTC)
+    else:
+        conversation.escalation_handled_at = None
+
+    await db.flush()
+    # Targeted refresh only, per tasks/lessons.md L19: escalation_status and
+    # escalation_handled_at were just set in Python and are still valid — only
+    # updated_at needs a refetch, since its onupdate=func.now() is server-side
+    # and the flush above expired it. A bare db.refresh(conversation) would
+    # also touch `customer` (lazy="raise") and trade this bug for that one.
+    await db.refresh(conversation, attribute_names=["updated_at"])
+    return conversation
