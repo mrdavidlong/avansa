@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
@@ -15,7 +16,11 @@ const channelBadgeClass: Record<string, string> = {
 const statusBadgeClass: Record<string, string> = {
   open: "bg-blue-50 text-blue-700",
   closed: "bg-slate-100 text-slate-600",
-  escalated: "bg-amber-50 text-amber-700",
+};
+
+const escalationTriggerLabel: Record<string, string> = {
+  customer_requested: "Customer asked for a person",
+  agent_judgment: "The AI flagged this one",
 };
 
 // Sentiment badge styling + label meanings live in @/lib/sentiment, shared with
@@ -62,6 +67,13 @@ export default async function InboxConversationPage({
 }) {
   requireAuth();
   const { id } = await params;
+
+  // Closes over id for the server action below.
+  async function markHandled() {
+    "use server";
+    await (await serverApi()).updateConversation(id, { escalation_status: "handled" });
+    redirect(`/inbox/${id}`);
+  }
 
   let conversation: ConversationWithMessages;
   let lead: Lead | null = null;
@@ -110,6 +122,27 @@ export default async function InboxConversationPage({
           </Link>
         }
       />
+
+      {conversation.escalation_status === "needs_review" && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="font-semibold">
+            Needs human —{" "}
+            {escalationTriggerLabel[conversation.escalation_trigger ?? ""] ??
+              "Flagged for follow-up"}
+          </div>
+          {conversation.escalation_reason && (
+            <div className="mt-1">{conversation.escalation_reason}</div>
+          )}
+          <form action={markHandled} className="mt-2">
+            <button
+              type="submit"
+              className="rounded-md bg-amber-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800 transition-colors"
+            >
+              Mark handled
+            </button>
+          </form>
+        </div>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <Card>
@@ -243,6 +276,16 @@ export default async function InboxConversationPage({
                   </>
                 )}
               </div>
+              {conversation.escalation_status === "handled" && (
+                <div className="flex items-center justify-between py-2">
+                  <dt className="text-slate-500">Escalation</dt>
+                  <dd className="text-right text-xs text-slate-500">
+                    Handled
+                    {conversation.escalation_handled_at &&
+                      ` ${formatDate(conversation.escalation_handled_at, tz)}`}
+                  </dd>
+                </div>
+              )}
               <div className="flex items-center justify-between py-2">
                 <dt className="text-slate-500">Customer</dt>
                 <dd className="text-right font-medium text-slate-800">

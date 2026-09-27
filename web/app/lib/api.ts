@@ -165,11 +165,20 @@ export interface Booking {
  * schemaless JSONB column — render defensively.
  */
 export interface ConversationSentiment {
-  label: "positive" | "neutral" | "negative" | "frustrated" | string | null;
+  // Widened to `string` on purpose: a conversation scored by an older prompt
+  // can still hold a retired label (e.g. `frustrated`) until it is rescored.
+  label: "positive" | "neutral" | "negative" | string | null;
   score: number | null; // 0-100; 0 = very negative, 50 = neutral
   reason: string | null; // one sentence on what drove the score; display only
+  prompt_version: number | null; // which scorer prompt produced this read
   updated_at: string | null;
 }
+
+export type EscalationStatus = "needs_review" | "handled";
+// customer_requested — the customer asked for a person.
+// agent_judgment — the agent decided one was needed (complaint, out of
+// scope, unresolved upset, or its own uncertainty).
+export type EscalationTrigger = "customer_requested" | "agent_judgment";
 
 export interface Conversation {
   id: string;
@@ -183,6 +192,12 @@ export interface Conversation {
   status: string;
   external_thread_id: string | null;
   sentiment: ConversationSentiment | null;
+  // null = nothing needed. Set by the handoff_to_human agent tool; cleared or
+  // reopened by an owner via updateConversation.
+  escalation_status: EscalationStatus | null;
+  escalation_trigger: EscalationTrigger | null;
+  escalation_reason: string | null; // the agent's own sentence; display only
+  escalation_handled_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -333,10 +348,13 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
 
     getOverview: () => request<OverviewData>("/api/v1/overview"),
 
-    listConversations: (leadId?: string) =>
-      request<Conversation[]>(
-        `/api/v1/conversations${leadId ? `?lead_id=${leadId}` : ""}`
-      ),
+    listConversations: (opts?: { leadId?: string; escalationStatus?: EscalationStatus }) => {
+      const params = new URLSearchParams();
+      if (opts?.leadId) params.set("lead_id", opts.leadId);
+      if (opts?.escalationStatus) params.set("escalation_status", opts.escalationStatus);
+      const qs = params.toString();
+      return request<Conversation[]>(`/api/v1/conversations${qs ? `?${qs}` : ""}`);
+    },
 
     listLeads: (stage?: LeadStage) =>
       request<Lead[]>(`/api/v1/leads${stage ? `?stage=${stage}` : ""}`),
@@ -351,6 +369,12 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
 
     getConversation: (id: string) =>
       request<ConversationWithMessages>(`/api/v1/conversations/${id}`),
+
+    updateConversation: (id: string, data: { escalation_status: EscalationStatus }) =>
+      request<Conversation>(`/api/v1/conversations/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }),
 
     listBookings: (upcomingOnly = true) =>
       request<Booking[]>(`/api/v1/bookings?upcoming_only=${upcomingOnly}`),

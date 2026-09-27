@@ -15,14 +15,15 @@ const channelLabels: Record<string, string> = {
 const statusBadgeClass: Record<string, string> = {
   open: "bg-blue-50 text-blue-700",
   closed: "bg-slate-100 text-slate-600",
-  escalated: "bg-amber-50 text-amber-700",
 };
 
-async function getConversations(): Promise<{
+async function getConversations(needsHumanOnly: boolean): Promise<{
   conversations: Partial<Conversation>[];
 }> {
   try {
-    const conversations = await (await serverApi()).listConversations();
+    const conversations = await (await serverApi()).listConversations(
+      needsHumanOnly ? { escalationStatus: "needs_review" } : undefined
+    );
     return { conversations };
   } catch (err) {
     // Surface real failures in Vercel runtime logs instead of masking with
@@ -50,13 +51,11 @@ function formatDate(iso: string | undefined, tz: string | null) {
 }
 
 /**
- * Explains the Sentiment column: what the four labels mean, and specifically
- * how `negative` differs from `frustrated`.
+ * Explains the Sentiment column and doubles as its colour key.
  *
- * That distinction is the whole point of the column — `frustrated` is the only
- * label that implies the AI underperformed and a human should follow up — but
- * two coloured words don't convey it on their own, so it's spelled out here
- * and doubles as the colour key.
+ * The clarification that earns its space is that sentiment is about the
+ * customer's feeling and nothing else — a `negative` conversation is not by
+ * itself a to-do. "Needs human" is the column that asks for action.
  */
 function SentimentLegend() {
   return (
@@ -82,13 +81,11 @@ function SentimentLegend() {
         })}
       </ul>
       <p className="mt-2 text-xs text-slate-500">
-        <span className="font-medium text-amber-700">Negative</span> vs{" "}
-        <span className="font-medium text-red-700">frustrated</span> is the one
-        that matters: a customer can be unhappy because their furnace died or
-        because we don&rsquo;t cover their area — nothing to fix there.{" "}
-        <span className="font-medium text-red-700">Frustrated</span> means the
-        AI itself let them down: they repeated themselves, were misunderstood,
-        or asked for a human. Those are the ones worth calling back.
+        A <span className="font-medium text-amber-700">negative</span>{" "}
+        conversation isn&rsquo;t automatically something to fix — a customer can
+        be unhappy because their furnace died or because we don&rsquo;t cover
+        their area. For the ones that actually need you, see the{" "}
+        <span className="font-medium text-amber-700">Needs human</span> column.
       </p>
     </div>
   );
@@ -137,6 +134,35 @@ function SentimentCell({
   );
 }
 
+/**
+ * "Needs human" badge for one row. Blank (not a badge) when nothing is
+ * flagged — most conversations never need this column to say anything.
+ */
+function EscalationCell({
+  status,
+  trigger,
+  reason,
+}: {
+  status: string | null | undefined;
+  trigger: string | null | undefined;
+  reason: string | null | undefined;
+}) {
+  if (status !== "needs_review") {
+    return <span className="text-slate-300">—</span>;
+  }
+  const triggerLabel =
+    trigger === "customer_requested" ? "Customer asked for a person" : "AI flagged this one";
+  const tooltip = [triggerLabel, reason].filter(Boolean).join("\n\n");
+  return (
+    <span
+      className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700"
+      title={tooltip}
+    >
+      Needs human
+    </span>
+  );
+}
+
 function conversationTitle(conversation: Partial<Conversation>) {
   return (
     conversation.customer_name ??
@@ -145,11 +171,17 @@ function conversationTitle(conversation: Partial<Conversation>) {
   );
 }
 
-export default async function InboxPage() {
+export default async function InboxPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ view?: string }>;
+}) {
   requireAuth();
+  const params = await searchParams;
+  const needsHumanOnly = params?.view === "needs_human";
   const sapi = await serverApi();
   const [{ conversations }, business] = await Promise.all([
-    getConversations(),
+    getConversations(needsHumanOnly),
     // Load business once per page render so every timestamp renders in the
     // owner's local time. Null on failure so the page still renders — falls
     // back to UTC display rather than crashing the inbox.
@@ -171,9 +203,33 @@ export default async function InboxPage() {
 
       <Card className="overflow-hidden">
         <CardHeader>
-          <h2 className="text-sm font-semibold text-slate-900">
-            Conversations ({conversations.length})
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Conversations ({conversations.length})
+            </h2>
+            <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-1 text-sm">
+              <Link
+                href="/inbox"
+                className={`rounded px-3 py-1 font-medium ${
+                  !needsHumanOnly
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                All
+              </Link>
+              <Link
+                href="/inbox?view=needs_human"
+                className={`rounded px-3 py-1 font-medium ${
+                  needsHumanOnly
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                Needs human
+              </Link>
+            </div>
+          </div>
         </CardHeader>
         <CardContent className="p-0">
           <table className="w-full text-sm">
@@ -185,6 +241,7 @@ export default async function InboxPage() {
                 <th className="whitespace-nowrap px-5 py-3 font-medium">
                   Sentiment (0&ndash;100)
                 </th>
+                <th className="whitespace-nowrap px-5 py-3 font-medium">Needs Human</th>
                 <th className="px-5 py-3 font-medium">Latest Message</th>
                 <th className="px-5 py-3 font-medium">Lead ID</th>
                 <th className="px-5 py-3 font-medium">Updated</th>
@@ -266,6 +323,13 @@ export default async function InboxPage() {
                       </span>
                     )}
                   </td>
+                  <td className="px-5 py-3">
+                    <EscalationCell
+                      status={conversation.escalation_status}
+                      trigger={conversation.escalation_trigger}
+                      reason={conversation.escalation_reason}
+                    />
+                  </td>
                   <td className="max-w-xl px-5 py-3 text-slate-600">
                     {conversation.id && live ? (
                       <Link href={`/inbox/${conversation.id}`} className="block text-slate-600">
@@ -306,8 +370,8 @@ export default async function InboxPage() {
               ))}
               {conversations.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-5 py-8 text-center text-sm text-slate-400">
-                    No conversations yet.
+                  <td colSpan={8} className="px-5 py-8 text-center text-sm text-slate-400">
+                    {needsHumanOnly ? "Nothing needs a human right now." : "No conversations yet."}
                   </td>
                 </tr>
               )}

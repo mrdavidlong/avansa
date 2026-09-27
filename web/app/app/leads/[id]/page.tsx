@@ -99,7 +99,7 @@ export default async function LeadDetailPage({
     // timestamp shows 7-8 hours off for a Pacific business.
     const [fetchedLead, conversations, fetchedBookings, business] = await Promise.all([
       sapi.getLead(id),
-      sapi.listConversations(id),
+      sapi.listConversations({ leadId: id }),
       sapi.listBookings(false).catch(() => [] as Booking[]),
       sapi.getBusiness().catch(() => null),
     ]);
