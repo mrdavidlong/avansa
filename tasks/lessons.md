@@ -987,6 +987,22 @@ await db.flush()
    *losing* a write; L19 is about a write that succeeds and then poisons
    the response.
 
+**Second instance, found via TDD (2026-09-26):** adding eager
+`ensure_conversation_sentiment(..., force=True)` to the Vapi end-of-call
+webhook (`api/app/api/v1/vapi.py`) hit this from the *write* side instead
+of the read side. The webhook sets `conv.status = "closed"` and flushes
+(to persist transcript messages) before the new call — that UPDATE alone
+expires `updated_at`, so `ensure_conversation_sentiment`'s own read of
+`conv.updated_at` (to pin it, per rule above) raised `MissingGreenlet`
+before the function got anywhere near its LLM call. Rule 4 predicted
+this exactly: the unit tests for `ensure_conversation_sentiment` all
+passed throughout, because none of them flush an unrelated column change
+immediately beforehand; only the webhook endpoint test (asserting a 200
+and reading the persisted row back) caught it. Fixed the same way rule 1
+prescribes: `await db.refresh(conv, attribute_names=["updated_at"])`
+before the call, not a bare `db.refresh(conv)` — `Conversation.customer`
+is `lazy="raise"` and a bare refresh would touch it.
+
 ## L20 — A tool's docstring is a prompt; describe unmet needs, not moods
 
 **Trigger:** writing or editing the docstring of an agent `@tool`, or any

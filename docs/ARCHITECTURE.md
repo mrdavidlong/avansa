@@ -50,7 +50,8 @@ the linked PRD/BACKLOG sections.
 | Agent authoring (Settings UI) | ✅ V1 | Owner edits tone, instructions, intake, opening line |
 | SMS booking link + STOP opt-out | ✅ V1 | Outbound: texts the booking link. Inbound SMS handles **only** STOP/HELP/START compliance keywords — there is **no chat conversation over SMS** |
 | Owner dashboard (inbox, leads, bookings) | ✅ V1 | Review / edit / cancel |
-| Conversation sentiment scoring | ✅ V1 | How the *customer* felt, scored per conversation with a label, a 0–100 score, and a one-line reason. Shown on the conversation detail page. Scored lazily when a conversation is opened; cached in `conversations.state_json`. Not yet filterable or aggregated — see §11 and BACKLOG |
+| Conversation sentiment scoring | ✅ V1 | How the *customer* felt (`positive`/`neutral`/`negative`), scored per conversation with a 0–100 score and a one-line reason. Shown on the conversation detail page. Scored eagerly at end-of-call for phone, lazily on open for chat; cached in `conversations.state_json`. Not yet filterable or aggregated — see §11 and BACKLOG |
+| Conversation escalation ("Needs human") | ✅ V1 | Whether a human needs to call the customer back — a separate question from sentiment. Set by the `handoff_to_human` agent tool, live during the conversation. Real columns on `conversations` (filterable/countable from day one); Inbox badge + filter + "Mark handled" action. See §11 |
 | Lead scoring | ⏳ V1.5 | Rank **leads** (likelihood-to-book / urgency / value) so owners work the hottest first. The `leads.score` column exists but **nothing computes it** yet. Distinct from conversation sentiment above: that scores *how a conversation went*, this would score *how promising a lead is*. (PRD §9) |
 | Dynamic intake per service | ⏳ V1.5 | Ask different intake questions depending on the service, driven by each service's `intake_schema_json` (e.g. Botox asks "pregnant or nursing?"). The column is **seeded but not read** yet — intake is a fixed set today. |
 | Follow-up automation | ⏳ V1.5 | Auto-create and send timed SMS nudges (missed-call recovery, quote follow-up, appointment reminder, review request). The table + review API exist, but **nothing generates or sends** them. (PRD §8.5, §10) |
@@ -659,56 +660,80 @@ V1.1.
 ### Conversation sentiment (V1)
 
 `tool_logs` records *what the agent did*; sentiment records *how the customer
-took it*. An owner can't read every transcript, so each conversation gets a
+felt*. An owner can't read every transcript, so each conversation gets a
 sentiment read — a label, a 0–100 score, and one sentence naming the moment that
 drove it ([`api/app/agents/sentiment.py`](../api/app/agents/sentiment.py)).
 
-**The four labels, and why there are four.** The useful split isn't
-positive/negative — it's *what kind* of unhappy:
+**Three labels, one question: how did the customer feel.**
 
-| Label | Means | Is there something to fix? |
-|---|---|---|
-| `positive` | Got what they needed | No |
-| `neutral` | Transactional, no strong signal | No |
-| `negative` | Unhappy, but **the agent didn't cause it** — their equipment is broken, they won't say what's wrong, we're out of area, price or times didn't work | Usually not |
-| `frustrated` | **The agent handled them badly** — they repeated themselves, were misunderstood, went in circles, or asked for a human | **Yes** — worth a callback |
+| Label | Means |
+|---|---|
+| `positive` | Got what they needed |
+| `neutral` | Transactional, no strong signal |
+| `negative` | Unhappy by the end, whatever the cause |
 
-That distinction is the point of the feature: it separates "this person is
-unhappy" from "we made this person unhappy." The score is the sortable number;
-the sentence is what makes it actionable.
+An earlier version carried a fourth label, `frustrated`, meaning "the agent
+handled them badly" — a second question loaded onto the same axis, which is
+why the prompt needed several paragraphs to arbitrate the boundary (~80 of 90
+unhappy conversations got labelled `frustrated` under the first wording; a
+rewrite requiring evidence in the customer's own messages brought that to 8).
+**That question moved to a separate, explicit state as of 2026-09-26 —
+[conversation escalation](#conversation-escalation-v1) below — rather than
+being inferred from a sentiment label.** Sentiment now answers only how the
+customer felt; whether someone needs to call them back is escalation's job.
 
-**`negative` is the default for any unhappy customer; `frustrated` has to be
-earned.** The first prompt defined `negative` narrowly by outcome examples
-(area, price, times), which left nowhere to put "customer is unhappy about their
-own broken AC" — so the model reached for `frustrated`, and ~80 of 90 unhappy
-conversations were labelled as agent failures. Rewritten to require *evidence in
-the customer's own messages* before `frustrated`, the same corpus produced 8.
-A rare label is what makes it worth acting on. Two traps the prompt now names
-explicitly: the severity of the customer's underlying problem is not their
-sentiment toward us, and **the agent escalating is not evidence the customer was
-frustrated** — that's the agent's choice, not the customer's complaint.
-
-**When it runs.** Lazily, on `GET /conversations/{id}`, gated on freshness: it
-rescores only when nothing is stored or a message is newer than the stored read.
-Web chat has no "conversation ended" event (§5), so opening the thread is the
-only reliable trigger. The freshness rule is also what handles a customer who
-books happily and *then* sours — the later messages invalidate the earlier score.
+**When it runs.** Eagerly at end-of-call for phone (`api/app/api/v1/vapi.py`,
+alongside the lead summary), and lazily on `GET /conversations/{id}` for chat,
+gated on freshness: it rescores when nothing is stored, when the stored
+`prompt_version` doesn't match the current scoring prompt, or when a message is
+newer than the stored read. Chat still has no "conversation ended" event (§5),
+so opening the thread is its only reliable trigger. The freshness rule is also
+what handles a customer who books happily and *then* sours — the later
+messages invalidate the earlier score.
 
 **Deliberate V1 limits**, all in [BACKLOG.md](BACKLOG.md):
 
 - Cached in `conversations.state_json`, not its own column — so it **can't be
-  filtered, sorted, or aggregated**. Promoting it is the first follow-up and a
-  prerequisite for an "unhappy customers this week" view.
-- Because scoring is lazy, the inbox **list** shows no badge until a conversation
-  has been opened.
+  filtered, sorted, or aggregated**. Promoting it is queued alongside the
+  Overview KPI tile that would actually consume it.
+- Chat's badge can still be stale until someone opens the thread (phone is
+  covered by the eager end-of-call scoring above).
 - One score for the whole conversation, so "rough start, ended happy" and
   "booked, then soured" can land on the same number. A `trajectory` field is the
   queued fix.
-- The label boundary is defined by prompt wording and verified by hand — it
-  belongs in the golden-conversation eval harness below.
 
 Scoring uses `background_model` (§1), a surface separate from chat and voice so
 it can be tuned for cost without touching either.
+
+### Conversation escalation (V1)
+
+Answers a different question from sentiment: *does a human need to get back to
+this customer.* Four columns on `conversations` — `escalation_status`
+(`None | needs_review | handled`), `escalation_trigger`
+(`customer_requested | agent_judgment`), `escalation_reason` (free text, display
+only), `escalation_handled_at` — written by the `handoff_to_human` agent tool
+the moment it decides a handoff is needed, live during the conversation, not
+inferred after the fact.
+
+Real columns, not `state_json`, from day one — unlike sentiment, this needed to
+be filterable and countable immediately: the Inbox's "Needs human" filter and
+badge are the whole point of the feature. An owner clears it with "Mark
+handled"; a *fresh* escalation on an already-handled conversation reopens it
+(`escalation_status` back to `needs_review`, `escalation_handled_at` cleared) —
+a new problem, not a continuation of a resolved one.
+
+Deliberately **not** a `conversations.status` value: `status` is the
+phone-session lifecycle field, overwritten with `"closed"` at end of call,
+which would erase an escalation seconds after the most common case — a handoff
+at the end of a phone call.
+
+**Deliberate V1 limit:** only the live tool sets this. A conversation the agent
+should have escalated but didn't — it judged wrong over the whole arc, the
+customer abandoned mid-call, or it promised a follow-up in prose without
+calling the tool — goes unflagged. A post-hoc reviewer pass (one more field on
+the existing sentiment call) is queued in [BACKLOG.md](BACKLOG.md) to catch
+these; it is also what would restore the signal the removed `frustrated`
+sentiment label used to carry.
 
 ### Tracing — recommendation: start with LangSmith
 Right now there's no step-by-step trace of the agent's reasoning beyond the audit
@@ -728,15 +753,15 @@ log. The plan (to enable immediately after this docs pass):
   switching later is cheap.
 
 ### Testing & evaluation — the stance
-We test the deterministic layers well (tool logic, prompt rendering, API — 379
-tests), but there is **no golden-conversation set and no automated quality
-eval yet** — that's the known gap. Sentiment scoring makes it sharper: the
-`negative` vs `frustrated` boundary above is a *model judgment* with nothing
-asserting it stays put across a prompt or model change. The direction: **golden multi-turn
-conversations** (assert the right tools fire and the right outcome is reached) as
-the first step, then **LLM-as-judge** scoring for tone/accuracy/rule-following,
-then **outcome metrics** from `tool_logs`. The full layered plan (what exists vs.
-planned, fixtures, tooling) lives in
+We test the deterministic layers well (tool logic, prompt rendering, API), but
+there is **no golden-conversation set and no automated quality eval yet** —
+that's the known gap. Sentiment and escalation both make it sharper: a
+sentiment label and an escalation trigger are each a *model judgment* with
+nothing asserting either stays put across a prompt or model change. The
+direction: **golden multi-turn conversations** (assert the right tools fire and
+the right outcome is reached) as the first step, then **LLM-as-judge** scoring
+for tone/accuracy/rule-following, then **outcome metrics** from `tool_logs`.
+The full layered plan (what exists vs. planned, fixtures, tooling) lives in
 [OPERATIONS.md §4](OPERATIONS.md) — testing/eval is a quality-process concern, so
 its detail belongs there.
 

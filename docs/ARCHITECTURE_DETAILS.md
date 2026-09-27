@@ -13,6 +13,7 @@ data flows, and the exact code locations. For running/debugging the system see
 2. [Agent Runtime — LangGraph ReAct](#agent-runtime)
 3. [Conversation State & Agent Memory](#conversation-state)
    · [3b. Conversation sentiment](#conversation-sentiment)
+   · [3c. Conversation escalation](#conversation-escalation)
 4. [DB → System Prompt: how config becomes context](#db-to-system-prompt)
 5. [Tool Injection — the ContextVar pattern](#tool-injection)
 6. [The Tools](#tools)
@@ -471,20 +472,23 @@ is exposed separately and more deliberately — as a typed `sentiment` field on
 ### 3b. Conversation sentiment {#conversation-sentiment}
 
 **What and why.** `tool_logs` records what the agent did; sentiment records how
-the customer took it. Owners can't read every transcript, so each conversation
-gets a label, a 0–100 score, and one sentence naming the moment that drove it —
-[`app/agents/sentiment.py`](../api/app/agents/sentiment.py). The product
-rationale and the four labels are in
-[ARCHITECTURE.md §11](ARCHITECTURE.md); this section is the mechanics.
+the customer *felt* — one question only. Owners can't read every transcript, so
+each conversation gets a label, a 0–100 score, and one sentence naming the
+moment that drove it — [`app/agents/sentiment.py`](../api/app/agents/sentiment.py).
+The product rationale is in [ARCHITECTURE.md §11](ARCHITECTURE.md); this
+section is the mechanics. **Whether a human needs to follow up is a separate
+question, answered by escalation (§3c), not by a sentiment label** — see that
+section for why they were split.
 
 **Shape written into `state_json["sentiment"]`:**
 
 ```jsonc
 {
-  "label": "frustrated",        // positive | neutral | negative | frustrated
+  "label": "negative",          // positive | neutral | negative
   "score": 30,                  // 0-100; 0 = very negative, 50 = neutral
   "reason": "The customer was repeatedly asked for their name despite already providing their address.",
-  "updated_at": "2026-07-28T22:47:00.738143+00:00"   // ISO; drives the freshness gate
+  "prompt_version": 2,          // which SENTIMENT_PROMPT_VERSION produced this read
+  "updated_at": "2026-09-26T22:47:00.738143+00:00"   // ISO; drives the freshness gate
 }
 ```
 
@@ -503,7 +507,7 @@ they're written as *instructions*, not as notes to us. The `score` field carries
 reaching the database. A result that isn't a parsed model (some provider/parser
 combinations degrade to a raw dict) is rejected and logged.
 
-**Two guards worth knowing:**
+**Three guards worth knowing:**
 
 1. **Customer must have spoken.** Every conversation opens with the AI's
    greeting, so a visitor who loaded the widget and left still has a non-empty
@@ -519,14 +523,26 @@ combinations degrade to a raw dict) is rejected and logged.
    existing value is no history change, so SQLAlchemy omits it from the UPDATE
    and the onupdate wins anyway. `flag_modified(conv, "updated_at")` is what
    forces it into the SET clause.
+3. **`SENTIMENT_PROMPT_VERSION` gates the freshness check too.** A stored blob
+   whose version doesn't match the current constant is treated as stale and
+   rescored, same as a missing value — this is what retires labels from a
+   retired prompt (notably the removed `frustrated` label below) without a
+   data migration. Bump the constant only when the same transcript would now
+   score differently — a wording tweak with the same meaning shouldn't trigger
+   a full corpus rescore, and every bump is one billable LLM call per
+   conversation.
 
-**Freshness / when it runs.** Lazily, from `GET /conversations/{id}`
-([`conversations.py`](../api/app/api/v1/conversations.py)). Rescore when
-`force=True`, when nothing is stored, or when the newest `Message.created_at` is
-later than the stored `updated_at`. Web chat has no terminal event (§10), so
-opening the thread is the only reliable trigger — voice *could* score eagerly at
-`end-of-call-report` but deliberately doesn't yet (BACKLOG), to keep `vapi.py`
-untouched.
+**Freshness / when it runs.** Eagerly for phone, at `end-of-call-report`
+([`vapi.py`](../api/app/api/v1/vapi.py), `force=True`, alongside the lead
+summary) — deliberately **outside** the `if conv.lead_id:` block, since
+sentiment is per-conversation while the summary is per-lead, and an
+out-of-scope call that never created a lead still has a customer who felt
+something. Lazily for chat, from `GET /conversations/{id}`
+([`conversations.py`](../api/app/api/v1/conversations.py)): rescore when
+`force=True`, when nothing is stored, when `prompt_version` doesn't match, or
+when the newest `Message.created_at` is later than the stored `updated_at`.
+Web chat has no terminal event (§10), so opening the thread is its only
+reliable trigger.
 
 The message-timestamp gate is also what handles **"customer books happily, then
 sours"**: the post-booking turns are newer than the stored read, so the next
@@ -534,19 +550,93 @@ view rescores rather than showing the mid-conversation score. Note the tie
 problem in BACKLOG (`created_at` is transaction time) makes this comparison
 coarser than it looks, though it errs toward rescoring.
 
+**A subtlety in the eager end-of-call path:** by the time sentiment scoring
+runs, `vapi.py` has already set `conv.status = "closed"` and flushed the
+transcript messages — that flush alone expires `conv.updated_at` (its
+`onupdate=func.now()` is server-side, so SQLAlchemy can't know the new value
+without a refetch), and `ensure_conversation_sentiment` reads `conv.updated_at`
+synchronously to pin it (guard 2 above). Reading an expired attribute outside
+an explicit `await` raises `MissingGreenlet` under asyncio. The fix is a
+*targeted* refresh right before the call —
+`await db.refresh(conv, attribute_names=["updated_at"])` — never a bare
+`db.refresh(conv)`, which would also touch `Conversation.customer`
+(`lazy="raise"`) and trade this crash for a different one. Same failure class
+as guard 2 and [lessons.md L19](../tasks/lessons.md), hit one step earlier.
+
 **Model surface.** Uses `settings.background_model`, separate from `chat_model`
 and `voice_model` (§2) — nobody waits on this call, so it's tuned for cost.
 
-**Backfill.** Because scoring is lazy, conversations nobody has opened show no
-badge in the list. [`scripts/backfill_sentiment.py`](../api/scripts/backfill_sentiment.py)
+**Backfill.** [`scripts/backfill_sentiment.py`](../api/scripts/backfill_sentiment.py)
 walks existing conversations and scores them once; it reuses the same freshness
-gate, so re-running is cheap, and `--dry-run` / `--limit` / `--business-id` keep
+gate (so a `prompt_version` bump is what makes a re-run pick up everything
+scored by a retired prompt), and `--dry-run` / `--limit` / `--business-id` keep
 it controllable.
 
 **Known limits** (all in [BACKLOG.md](BACKLOG.md)): it lives in `state_json`, so
-it can't be filtered or aggregated; one score per conversation loses the arc; and
-the `negative`/`frustrated` boundary is prompt-defined with no eval asserting it
-holds across a model change.
+it can't be filtered or aggregated; one score per conversation loses the arc.
+
+### 3c. Conversation escalation {#conversation-escalation}
+
+**What and why.** A separate question from sentiment: *does a human need to
+call this customer back.* Where sentiment is inferred post-hoc from a
+transcript, escalation is set **live**, by the agent's own tool call —
+`handoff_to_human` in
+[`messaging.py:27`](../api/app/agents/tools/messaging.py#L27) (§6 below has the
+full tool writeup). Four columns on `conversations` (migration
+`49b9087bedef`, 2026-09-26):
+
+```jsonc
+escalation_status:      "needs_review" | "handled" | null   // null = nothing needed
+escalation_trigger:     "customer_requested" | "agent_judgment" | null
+escalation_reason:      "Wants to dispute last month's invoice."  // free text; display only
+escalation_handled_at:  "2026-09-26T23:32:23Z" | null
+```
+
+**Real columns, not `state_json`, unlike sentiment (§3b) — and that
+difference is deliberate, not an inconsistency.** Escalation needed to be
+filterable and countable from day one: the Inbox's "Needs human" badge and
+filter are the entire point of the feature. Sentiment doesn't need that yet,
+so it stayed in the cheaper, migration-free `state_json` path — see
+[BACKLOG.md](BACKLOG.md) for the promotion plan once a feature (the Overview
+KPI tile) actually needs to query on it.
+
+**`trigger` is a closed enum for counting; `reason` is free text for reading.**
+The tool's `reason` argument was already free text before this; `trigger` is
+new, and maps directly onto the tool's own docstring bullets: "the customer
+asks to speak to a person" → `customer_requested`; the other four (unresolved
+complaint, past-work dispute, out of scope, agent uncertainty) →
+`agent_judgment`. The Vapi tool schema in
+[`agent_config_service.py`](../api/app/agents/config/agent_config_service.py)
+carries the identical enum — a guarded pair of tests
+([`test_handoff_instructions.py`](../api/tests/agents/test_handoff_instructions.py))
+keep the two from drifting the way the wording once did.
+
+**Re-escalation always reopens.** `handoff_to_human` unconditionally sets
+`escalation_handled_at = None` whenever it fires, even if the conversation was
+previously `handled` — a fresh escalation is a new problem, not a continuation
+of a resolved one.
+
+**Deliberately not a `conversations.status` value.** `status` is the
+phone-session lifecycle field (`"open"` at creation, `"closed"` only at end of
+call — §10/§11); a `status="escalated"` value would be overwritten by
+`"closed"` seconds after the single most common case, a handoff at the end of
+a phone call. Separate columns keep "call closed **and** needs human"
+representable.
+
+**The non-UUID conversation id.** On the Vapi tool-call path,
+`current_conversation_id` (§5) falls back to the raw `call_id` string when
+conversation resolution failed upstream (`vapi.py`) — not a parseable UUID.
+`handoff_to_human` guards the `UUID(...)` parse and still writes its
+`tool_logs` audit row either way, so a malformed conversation id degrades the
+Inbox flag, never the audit trail.
+
+**Known limit** (in [BACKLOG.md](BACKLOG.md)): only the live tool sets this.
+A post-hoc reviewer pass — one more field on the existing sentiment call —
+is queued to catch what the live agent misses (judged wrong over the whole
+arc, the customer abandoned, or a promised follow-up that never called the
+tool). It is also what would restore the signal the removed `frustrated`
+sentiment label used to carry, this time as its own, honestly-separate field
+rather than folded into sentiment.
 
 ### How far back the agent remembers
 
@@ -880,8 +970,14 @@ reports being told a day was full.
 calendar-mode change paths.
 
 ### `handoff_to_human` — [`messaging.py:27`](../api/app/agents/tools/messaging.py#L27)
-Logs the escalation to `tool_logs` and returns a message for the agent to deliver.
-**No actual call transfer in V1** — the agent just says a human will follow up.
+Takes `reason` (free text) and `trigger` (`customer_requested | agent_judgment`,
+a closed enum). Writes the audit `tool_logs` row, then — best-effort, guarded
+against a non-UUID `current_conversation_id` — sets
+`conversations.escalation_status = "needs_review"` plus `trigger`/`reason`, so
+it surfaces on the Inbox (§3c has the full mechanics). Returns a message for
+the agent to deliver. **No actual call transfer in V1** — the agent just says
+a human will follow up, and the Inbox badge is what makes that promise
+reachable.
 
 ---
 
@@ -1151,6 +1247,10 @@ Business
  │    ├── system_prompt        snapshot of the rendered prompt (audit/debug)
  │    ├── state_json           { last_offered_slots, last_availability_intent, sentiment } — the only mutable JSON;
  │    │                         two writers (booking tools + sentiment), so merge per key, never overwrite the object
+ │    ├── escalation_status    null | needs_review | handled — real column, NOT state_json (§3c);
+ │    │                         set live by handoff_to_human, cleared by an owner via PATCH
+ │    ├── escalation_trigger   customer_requested | agent_judgment
+ │    ├── escalation_reason, escalation_handled_at
  │    ├── lead_id, customer_id  FKs
  │    └── Messages       direction: in | out;  sender_type: customer | ai | owner;
  │                        tool_calls_json (raw LLM tool blocks, for debug — not re-executed)
@@ -1218,6 +1318,9 @@ metric · `ToolLog` is append-only, never updated or deleted.
 | Sentiment scorer / freshness gate | [`sentiment.py`](../api/app/agents/sentiment.py) |
 | Sentiment backfill script | [`scripts/backfill_sentiment.py`](../api/scripts/backfill_sentiment.py) |
 | Sentiment badge styling + label meanings (UI) | [`web/app/lib/sentiment.ts`](../web/app/lib/sentiment.ts) |
+| Escalation columns migration | [`49b9087bedef_add_conversation_escalation_fields.py`](../api/alembic/versions/20260926_2253_49b9087bedef_add_conversation_escalation_fields.py) |
+| Escalation Inbox filter + badge (UI) | [`web/app/app/inbox/page.tsx`](../web/app/app/inbox/page.tsx) |
+| "Mark handled" server action (UI) | [`web/app/app/inbox/[id]/page.tsx`](../web/app/app/inbox/%5Bid%5D/page.tsx) |
 | ContextVar definitions | [`context.py:32`](../api/app/agents/context.py#L32) |
 | `get_tools(mode)` toolset | [`tools/__init__.py:12`](../api/app/agents/tools/__init__.py#L12) |
 | `create_lead` | [`lead_tools.py:52`](../api/app/agents/tools/lead_tools.py#L52) |

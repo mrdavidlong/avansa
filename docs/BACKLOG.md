@@ -87,10 +87,15 @@ and #21 by number, so the existing numbering can't shift.)
 
 - **Promote sentiment out of `state_json` into real columns.** Prerequisite for
   *any* filtering, sorting, or aggregation — a JSONB key can't be indexed
-  usefully for "show me this week's frustrated conversations." Add
+  usefully for "show me this week's negative conversations." Add
   `sentiment`, `sentiment_score`, `sentiment_reason`, `sentiment_updated_at` to
   `conversations` plus an index on the label. The `state_json` blob was chosen
-  to avoid a migration on a deadline, and is display-only by design.
+  to avoid a migration on a deadline, and is display-only by design. Escalation
+  (`escalation_status` et al., 2026-09-26) took the column-promotion path
+  already, since it needed to be filterable from day one — sentiment doesn't
+  yet, so it stayed in `state_json` deliberately. Do this alongside the
+  Overview KPI tile below, its actual reason to exist: promoting the columns
+  with no consuming feature is plumbing with no payoff.
 - **Sentiment trajectory** (`improving | stable | declining`) as a fourth field
   in the same structured call — near-zero marginal cost, since the model already
   reads the whole transcript in one pass. Distinguishes "rough start, ended
@@ -100,41 +105,98 @@ and #21 by number, so the existing numbering can't shift.)
   during the build — the model spontaneously wrote *"...satisfied after being
   booked, despite initial frustration with the interaction"*, i.e. it already
   perceives the arc and we're discarding it.
-- **Real-time sentiment for web chat.** Chat has no terminal event, so the score
-  only refreshes when an owner opens the thread — the Inbox *list* can show a
-  stale or absent badge, which is backwards from "spot the unhappy customer at a
-  glance." Recompute in a FastAPI `BackgroundTask` after each chat turn; copy
-  `_run_ingest` in `api/app/api/v1/knowledge.py:273`, which opens its own
-  `AsyncSessionLocal` because the request session is already closed by then.
+- **Real-time sentiment for web chat.** Phone is covered as of 2026-09-26:
+  `ensure_conversation_sentiment(..., force=True)` runs eagerly in the Vapi
+  end-of-call webhook (`api/app/api/v1/vapi.py`), outside the `if conv.lead_id:`
+  block so an out-of-scope call still gets scored. Chat still has no terminal
+  event, so its score only refreshes when an owner opens the thread — the
+  Inbox *list* can show a stale or absent badge for chat specifically, which is
+  backwards from "spot the unhappy customer at a glance." Recompute in a
+  FastAPI `BackgroundTask` after each chat turn; copy `_run_ingest` in
+  `api/app/api/v1/knowledge.py:273`, which opens its own `AsyncSessionLocal`
+  because the request session is already closed by then.
 - **Overview KPI tile** — avg sentiment / negative-conversation count this week.
   Needs the column promotion first.
-- **Stamp scores with a prompt version, and re-score when it changes.** The
-  label definitions live only in `_SYSTEM_PROMPT`, and a stored score is just a
-  label + number with no record of which prompt produced it. When the
-  `negative`/`frustrated` boundary was rewritten on 2026-07-28, the 90 unhappy
-  conversations were re-scored by hand and the remaining ~180 neutral/positive
-  ones were not — so the corpus is currently scored by two different prompt
-  versions with no way to tell which is which. Add a `prompt_version` field to
-  the stored blob and have the freshness gate treat a version mismatch as
-  stale, so a prompt change re-scores lazily on its own.
+- **Stamp scores with a prompt version, and re-score when it changes — SHIPPED
+  2026-09-26.** `SENTIMENT_PROMPT_VERSION` in `api/app/agents/sentiment.py`
+  (currently `2`, bumped for the `frustrated`-label removal below); the
+  freshness gate rescores lazily on a mismatch, and a pre-versioning blob (no
+  key at all) always counts as a mismatch. This is exactly the mechanism that
+  retired the 2026-07-28 half-rescored corpus described below, this time
+  without needing to hand-pick which conversations to redo.
 - **The `reason` can be confidently wrong.** In the case that prompted the
   prompt rewrite, the model wrote *"did not receive immediate assistance or
   resolution"* about a conversation where the agent replied immediately — a
   fluent, plausible, false sentence shown to the owner as fact. The label was
   fixable by prompt; this failure mode isn't, and it argues for keeping `reason`
-  strictly display-only (never aggregated, never used to drive automation) and
-  for including reason-accuracy in the eval set below.
-- **Eager scoring at end of call** — `ensure_conversation_sentiment(..., force=True)`
-  beside `ensure_lead_summary` at `api/app/api/v1/vapi.py:469`, so phone
-  conversations are scored without anyone opening them.
+  strictly display-only (never aggregated, never used to drive automation).
+  Any future eval harness for this feature should score reason-accuracy
+  alongside label-accuracy for exactly this reason.
 - **Fold sentiment into the summarize call.** Both run at the same moments over
   the same transcript. Merging them halves post-conversation LLM cost, but
   couples sentiment to the booking and end-of-call write paths — only worth
   doing once `with_structured_output` has proven itself in production.
-- **Eval set for the label boundary.** `negative` (unhappy with the outcome) vs
-  `frustrated` (unhappy with the interaction) is currently defined only by prompt
-  wording and spot-checked by hand. It's the distinction that makes the feature
-  actionable, so it belongs in the golden-conversation harness (item 2 above).
+- **Post-hoc reviewer pass — catch escalations the live agent never fired.**
+  2026-09-26 shipped only the *live* signal: `handoff_to_human` sets
+  `escalation_status` mid-conversation, decided turn-by-turn with only what's
+  happened so far. A second pass over the finished transcript — one more
+  field on the existing sentiment call, at near-zero marginal LLM cost since
+  the transcript is already being read — would catch what the live agent
+  misses:
+  1. **The agent judged wrong over the whole arc.** No single turn looked
+     escalation-worthy, but the transcript as a whole clearly is (the customer
+     repeated their address three times and the agent kept asking). This is
+     the class the removed `frustrated` sentiment label used to catch —
+     collapsing sentiment to three labels removed the only signal for "the
+     agent mishandled this and never admitted it," and this reviewer is what
+     would restore it.
+  2. **The customer abandoned** — hung up or closed the chat mid-intake,
+     before the agent had a turn in which to decide.
+  3. **The anti-escalation guardrail fired correctly and the conversation
+     still died.** `handoff_to_human`'s docstring deliberately tells the agent
+     not to escalate on vague unhappiness — ask what's wrong first. Customer
+     never says, conversation ends. Correct live behavior, still wants a
+     callback.
+  4. **The agent promised follow-up in prose but never called the tool.** It
+     tells the customer "a team member will follow up" with no
+     `escalation_status` written — a trust-P0 gap (PRD §11) only a transcript
+     read catches.
+
+  The cost is timing, not tokens: phone gets this eagerly at end-of-call
+  (alongside sentiment), but web chat has no terminal event, so it inherits
+  the same staleness as "Real-time sentiment for web chat" above. A reviewer
+  hit must never downgrade a live `needs_review`/`handled` state that
+  `handoff_to_human` or an owner already set — it should only ever raise a
+  `None` conversation to `needs_review`, with its own trigger value (e.g.
+  `reviewer_inferred`) so the Inbox can still tell a live handoff from a
+  caught one.
+- **The agent-tuning dimension — attribute an AI shortfall and suggest a fix.**
+  A third, later axis beyond sentiment (how did the customer feel) and
+  escalation (does someone need to call them back): *did the AI itself
+  underperform, and whose prompt needs tuning* — Avansa's system prompt
+  (`concierge.j2`) or the business's own custom instructions
+  (`agents.instructions` / `agents.intake_instructions`,
+  `api/app/models/__init__.py:510-514`, edited at Settings → AI Receptionist,
+  rendered at `concierge.j2:144-148`). In some cases a conversation is
+  negative, needs human follow-up, *and* both prompts need a look — this is
+  the round-2 work the user (2026-09-26) explicitly asked to defer:
+  1. **Round 1 (this item): classify, don't suggest.** Emit a structured,
+     countable category per conversation (not free text) — e.g. "misread the
+     service catalog," "ignored an explicit instruction," "hallucinated a
+     policy," "looped on already-given information" — plus an attribution of
+     *whose* prompt is implicated, split the same way blame is split above:
+     `avansa` (the shared `concierge.j2`) vs `business` (this business's own
+     custom instructions). A business only ever sees its own attribution, with
+     a nudge toward Settings → AI Receptionist; platform-attributed gaps are
+     stored and queryable but have no dashboard surface yet (no admin role
+     exists), so they're read via script/query until one does.
+  2. **Round 2 (deferred): cluster, then suggest.** Root-cause analysis and a
+     drafted prompt fix, but only after clustering across many conversations,
+     never from one. "The `reason` can be confidently wrong" above documents
+     the model producing a fluent, plausible, false sentence about a
+     conversation it had just read in full — a single-conversation "suggested
+     fix" pointed at a live system prompt inherits that exact failure mode,
+     and clustering is the mitigation, not an optional refinement.
 
 ### `test_api_chat.py` makes real LLM calls
 
@@ -263,35 +325,23 @@ is the wrong key for "what order did these turns happen in."
     be captured. Found while smoke-testing prod on 2026-07-25. Touch points:
     `concierge.j2` intake block; a golden conversation covering out-of-order intake
     (see item 2).
-16. **Escalations are invisible in the dashboard** — `handoff_to_human`
-    (`api/app/agents/tools/messaging.py:27`) only writes a `tool_logs` row; it never
-    marks the conversation or the lead, and there's no tool-log viewer yet (item 4),
-    so an owner can only find an escalation by reading the transcript. The agent
-    promises the customer "a team member will follow up" (PRD §11 trust) and nothing
-    in the product makes that promise reachable — the comment at `messaging.py:51-54`
-    already concedes this. **Design — keep escalation orthogonal to
-    `conversations.status`.** `status` is a phone-session lifecycle field (`"open"` at
-    creation, `chat.py:98`/`vapi.py:180`; `"closed"` only at end of call,
-    `vapi.py:423`/`:532`; web chat never closes), so a `status="escalated"` value would
-    be overwritten by `"closed"` seconds after the most common case — an end-of-call
-    handoff. Instead add `conversations.escalated_at` / `escalation_reason` /
-    `escalation_resolved_at` (one Alembic migration; index `escalated_at`), giving
-    *none / needs human / handled* plus an audit trail and a queryable handoff rate for
-    item 2. `handoff_to_human` sets them — it already runs with
-    `current_conversation_id` in context on both the chat and Vapi paths, but must
-    guard the non-UUID fallback at `vapi.py:327` (`conversation_id = call_id`). Derive the **lead** flag from its
-    linked conversations rather than copying it onto the lead, so handoffs that fire
-    *before* `create_lead` (out-of-scope calls) still show. UI: amber "Needs human"
-    badge on the Inbox list + detail and the Leads list + detail — the dead
-    `escalated` branch in `statusBadgeClass` (`web/app/app/inbox/page.tsx:14-18`,
-    `inbox/[id]/page.tsx:14-18`) becomes reachable; reuse the `needsFollowup` banner
-    shape at `leads/[id]/page.tsx:178-193`. Plus a "Mark handled" server action
-    mirroring `updateStage` (`leads/[id]/page.tsx:82-87`) — without it every escalation
-    stays amber forever and the badge stops meaning anything — and a "Needs human"
-    Inbox filter copying the `searchParams` pattern at `bookings/page.tsx:25-33`. Tests:
-    new `api/tests/agents/test_handoff_to_human.py` following the ContextVar setup in
-    `tests/agents/test_lead_tools.py:1-72`. ~1 day. Found while reviewing the handoff
-    path on 2026-07-25.
+16. **Escalations are invisible in the dashboard — SHIPPED 2026-09-26.**
+    `conversations.escalation_status` / `escalation_trigger` / `escalation_reason` /
+    `escalation_handled_at` (migration `49b9087bedef`), written by
+    `handoff_to_human` (`api/app/agents/tools/messaging.py`), with the non-UUID
+    `vapi.py:327` fallback guarded. Amber "Needs human" badge + filter on the
+    Inbox list (`web/app/app/inbox/page.tsx`) and a banner + "Mark handled"
+    server action on the detail page (`inbox/[id]/page.tsx`). Tests in
+    `api/tests/agents/test_handoff_to_human.py`.
+    Shipped differently from the original design in two ways, both deliberate:
+    (a) no `escalated_at` — a live escalation happens within minutes of the
+    conversation, so `created_at`/`updated_at` were judged good enough for age
+    and recency (a multi-day web-chat thread would make this a poor proxy;
+    add the column if that bites); (b) the **lead-list surface was dropped** —
+    this shipped as an Inbox-only feature, so an escalation on a conversation
+    that never became a lead (an out-of-scope call) is still findable, but
+    there is no "Needs human" badge/filter on `/leads` yet. Worth adding if
+    owners start expecting to triage from the Leads view instead of the Inbox.
 17. **Dev/prod Python split — decide 3.12 vs 3.14** — the local `api/.venv` is built
     on Python 3.14 (uv, homebrew `python@3.14`) while `api/Dockerfile:7` pins
     `FROM python:3.12-slim`, so production runs a minor behind dev.
