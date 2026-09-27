@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Literal
 from uuid import UUID
 
 import structlog
@@ -24,7 +25,9 @@ log = structlog.get_logger()
 
 @tool
 @serialize_session
-async def handoff_to_human(reason: str) -> str:
+async def handoff_to_human(
+    reason: str, trigger: Literal["customer_requested", "agent_judgment"]
+) -> str:
     """Escalate this conversation to a human team member.
 
     Use when:
@@ -42,7 +45,14 @@ async def handoff_to_human(reason: str) -> str:
     could have booked in the same conversation.
 
     Args:
-        reason: A brief description of why escalation is needed.
+        reason: A brief description of why escalation is needed — specific
+            enough that a human reading it later knows what to call about
+            ("wants to dispute last month's invoice", not just "upset").
+        trigger: "customer_requested" if the customer directly asked to speak
+            to a person. "agent_judgment" for every other case above (an
+            unresolved complaint, a past-work dispute, an out-of-scope
+            request, or your own uncertainty) — cases where you decided a
+            human was needed, not the customer.
     """
     db = db_session.get()
     business_id = current_business_id.get()
@@ -51,15 +61,38 @@ async def handoff_to_human(reason: str) -> str:
         db=db,
         business_id=business_id,
         tool_name="handoff_to_human",
-        input_data={"reason": reason},
+        input_data={"reason": reason, "trigger": trigger},
         output_data={"status": "escalated"},
     )
 
-    log.info("agent.handoff_to_human", reason=reason)
+    # Best-effort: mark the conversation so it surfaces in the owner's Inbox.
+    # The tool_logs row above is the durable audit record regardless of
+    # whether this succeeds — current_conversation_id falls back to the raw
+    # Vapi call_id (not a UUID) when conversation resolution failed upstream
+    # (api/v1/vapi.py), and that must not stop the handoff from being logged.
+    conversation_id_raw = current_conversation_id.get()
+    try:
+        conv = await db.get(Conversation, UUID(conversation_id_raw))
+    except ValueError:
+        conv = None
+        log.warning(
+            "agent.handoff_to_human.non_uuid_conversation_id",
+            conversation_id=conversation_id_raw,
+        )
+    if conv is not None:
+        conv.escalation_status = "needs_review"
+        conv.escalation_trigger = trigger
+        conv.escalation_reason = reason
+        # A fresh escalation is a new problem even if a prior one on this
+        # same conversation was already marked handled — always reopen.
+        conv.escalation_handled_at = None
+        await db.flush()
+
+    log.info("agent.handoff_to_human", reason=reason, trigger=trigger)
     # "One business day" matches reality today — there's no push-notification
-    # path to the owner on handoff (just a tool_logs row), so promising "one
-    # business hour" sets the customer up to feel ghosted. Tighten this when
-    # the owner-notification work lands.
+    # path to the owner on handoff (just this conversation flag), so promising
+    # "one business hour" sets the customer up to feel ghosted. Tighten this
+    # when the owner-notification work lands.
     return (
         "Escalation recorded. Tell the customer: "
         "'I'll make sure a team member follows up with you shortly — "

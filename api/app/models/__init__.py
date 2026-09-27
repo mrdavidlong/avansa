@@ -59,10 +59,7 @@ def default_business_settings() -> dict[str, Any]:
     # mode from the Appointment Booking tab once they're ready; that's the
     # upsell moment.
     return {
-        "hours": {
-            day: hours.copy()
-            for day, hours in DEFAULT_BUSINESS_HOURS.items()
-        },
+        "hours": {day: hours.copy() for day, hours in DEFAULT_BUSINESS_HOURS.items()},
         "booking_mode": DEFAULT_BOOKING_MODE,
     }
 
@@ -248,6 +245,24 @@ class Conversation(Base, UUIDPKMixin, TimestampMixin):
     channel: Mapped[str] = mapped_column(String(16), nullable=False)  # chat | phone | sms
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="open")
     external_thread_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    # Escalation — "a human needs to get back to this customer". Deliberately
+    # NOT a `status` value: `status` is the phone-session lifecycle field and is
+    # overwritten with "closed" at end of call (api/v1/vapi.py), which would
+    # erase an escalation seconds after the most common case (a handoff at the
+    # end of a call). Separate columns also keep "call closed AND needs human"
+    # representable. Written by the handoff_to_human tool; cleared by an owner.
+    escalation_status: Mapped[str | None] = mapped_column(String(16), index=True)
+    # None = nothing needed | needs_review | handled
+    escalation_trigger: Mapped[str | None] = mapped_column(String(32))
+    # Why the agent escalated, as a countable value:
+    #   customer_requested — the customer asked for a person
+    #   agent_judgment     — the agent decided one was needed (complaint,
+    #                        out of scope, unresolved upset, its own uncertainty)
+    escalation_reason: Mapped[str | None] = mapped_column(Text)
+    # The agent's own sentence on what to follow up about ("wants to dispute
+    # last month's invoice"). Display only — never filtered or aggregated on.
+    escalation_handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When an owner marked it handled. None while it still needs review.
     system_prompt: Mapped[str | None] = mapped_column(Text)
     state_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
 
@@ -417,7 +432,9 @@ class Booking(Base, UUIDPKMixin, TimestampMixin):
     provider: Mapped["Provider | None"] = relationship(
         "Provider", lazy="raise", foreign_keys=[provider_id]
     )
-    start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    start_time: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
     end_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="scheduled")
     # scheduled | completed | cancelled | no_show
@@ -531,8 +548,10 @@ class KnowledgeSource(Base, UUIDPKMixin, TimestampMixin):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     # pending | indexing | indexed | failed | crawling
-    source_uri: Mapped[str | None] = mapped_column(Text)   # URL for url type; original filename for pdf
-    content: Mapped[str | None] = mapped_column(Text)      # fetched/extracted text for all types
+    source_uri: Mapped[str | None] = mapped_column(
+        Text
+    )  # URL for url type; original filename for pdf
+    content: Mapped[str | None] = mapped_column(Text)  # fetched/extracted text for all types
     crawl_mode: Mapped[str] = mapped_column(String(32), nullable=False, server_default="exact")
     # exact | path | domain
     crawl_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)

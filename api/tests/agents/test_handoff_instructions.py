@@ -48,6 +48,18 @@ def test_chat_docstring_still_allows_genuine_escalations() -> None:
         assert trigger in doc, f"lost a legitimate escalation trigger: {trigger}"
 
 
+def test_chat_tool_requires_a_trigger_value() -> None:
+    """trigger is a required, closed enum — never free text.
+
+    It is the field the Inbox filters and counts on, so it must not degrade to
+    a loose string the way `reason` deliberately does.
+    """
+    args = handoff_to_human.args
+    assert args["trigger"]["enum"] == ["customer_requested", "agent_judgment"]
+    assert "trigger" in handoff_to_human.tool_call_schema.model_fields
+    assert handoff_to_human.tool_call_schema.model_fields["trigger"].is_required()
+
+
 @pytest.mark.parametrize(
     "phrase",
     [
@@ -70,7 +82,28 @@ def test_vapi_description_matches_the_chat_rules(phrase: str) -> None:
     with open(source, encoding="utf-8") as f:
         text = f.read().lower()
 
-    # Narrow to the handoff_to_human tool definition block.
+    # Narrow to the handoff_to_human tool definition block. Widened from the
+    # original 1200 chars once the trigger parameter's own description was
+    # added below the block's `reason` field.
     start = text.index('"name": "handoff_to_human"')
-    block = text[start : start + 1200]
+    block = text[start : start + 2100]
     assert phrase in block, f"Vapi handoff description is missing: {phrase}"
+
+
+def test_vapi_schema_also_requires_a_trigger_value() -> None:
+    """The Vapi tool schema must carry the same closed enum as chat.
+
+    Regression guard: chat reads handoff_to_human's docstring/args; voice reads
+    this hand-written schema. Adding `trigger` to one and not the other would
+    let the phone agent escalate with no trigger at all.
+    """
+    from app.agents.config import agent_config_service as svc
+
+    source = svc.__file__
+    with open(source, encoding="utf-8") as f:
+        text = f.read()
+
+    start = text.index('"name": "handoff_to_human"')
+    block = text[start : start + 2100]
+    assert '"customer_requested", "agent_judgment"' in block
+    assert '"required": ["reason", "trigger"]' in block

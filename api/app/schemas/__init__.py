@@ -175,9 +175,10 @@ class ConversationSentimentRead(BaseModel):
     treat an unrecognized ``label`` as "no badge".
     """
 
-    label: str | None = None  # positive | neutral | negative | frustrated
+    label: str | None = None  # positive | neutral | negative
     score: int | None = None  # 0-100; 0 = very negative, 50 = neutral
     reason: str | None = None  # one sentence; display only, never filtered on
+    prompt_version: int | None = None  # which scorer prompt produced this read
     updated_at: datetime | None = None  # when this read was generated
 
 
@@ -193,6 +194,10 @@ class ConversationRead(ORMSchema):
     status: str
     external_thread_id: str | None
     sentiment: ConversationSentimentRead | None = None
+    escalation_status: str | None = None  # None | needs_review | handled
+    escalation_trigger: str | None = None  # customer_requested | agent_judgment
+    escalation_reason: str | None = None  # the agent's own sentence; display only
+    escalation_handled_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -201,6 +206,18 @@ class ConversationWithMessages(ConversationRead):
     system_prompt: str | None = None
     state_json: dict[str, Any] = Field(default_factory=dict)
     messages: list[MessageRead] = Field(default_factory=list)
+
+
+class ConversationUpdate(BaseModel):
+    """Owner action on a conversation's escalation state.
+
+    The only mutation an owner can make today is resolving an escalation —
+    there is no way to *create* one from the dashboard, since escalation is
+    always the agent's own judgment (handoff_to_human). A bogus value 422s
+    via the Literal rather than silently no-op'ing.
+    """
+
+    escalation_status: Literal["needs_review", "handled"]
 
 
 # ── Lead ─────────────────────────────────────────────────────────

@@ -635,8 +635,18 @@ class AgentConfigService:
                             "type": "object",
                             "properties": {
                                 "reason": {"type": "string"},
+                                "trigger": {
+                                    "type": "string",
+                                    "enum": ["customer_requested", "agent_judgment"],
+                                    "description": (
+                                        "'customer_requested' if the customer directly asked to "
+                                        "speak to a person. 'agent_judgment' for every other case "
+                                        "above — an unresolved complaint, a past-work dispute, an "
+                                        "out-of-scope request, or your own uncertainty."
+                                    ),
+                                },
                             },
-                            "required": ["reason"],
+                            "required": ["reason", "trigger"],
                         },
                     },
                 },

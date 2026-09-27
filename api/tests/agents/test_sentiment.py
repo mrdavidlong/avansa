@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import sentiment as sentiment_mod
 from app.agents.sentiment import (
+    SENTIMENT_PROMPT_VERSION,
     STATE_KEY,
     ConversationSentiment,
     ensure_conversation_sentiment,
@@ -72,6 +73,33 @@ async def _seed_conversation(
     return conv
 
 
+def _stored(
+    label: str,
+    score: int,
+    reason: str,
+    updated_at: str | None = None,
+    prompt_version: int | None = SENTIMENT_PROMPT_VERSION,
+) -> dict:
+    """Build a cached sentiment blob as ``ensure_conversation_sentiment`` writes it.
+
+    ``prompt_version`` defaults to the current one so a test exercising the
+    *timestamp* freshness rule isn't silently rescored by the version rule
+    instead. Pass an older int (or None, for a pre-versioning blob) to exercise
+    the version rule on purpose.
+    """
+    blob = {
+        "label": label,
+        "score": score,
+        "reason": reason,
+        "updated_at": updated_at
+        if updated_at is not None
+        else datetime.now(timezone.utc).isoformat(),
+    }
+    if prompt_version is not None:
+        blob["prompt_version"] = prompt_version
+    return blob
+
+
 def _stub_scorer(monkeypatch, result, counter: dict | None = None):
     """Replace the LLM-backed scorer with a canned result, counting calls."""
 
@@ -84,13 +112,13 @@ def _stub_scorer(monkeypatch, result, counter: dict | None = None):
 
 
 async def test_scores_when_missing(db: AsyncSession, monkeypatch) -> None:
-    """No stored sentiment → score and persist all four keys."""
+    """No stored sentiment → score and persist every key."""
     conv = await _seed_conversation(db)
     calls = {"count": 0}
     _stub_scorer(
         monkeypatch,
         ConversationSentiment(
-            sentiment="frustrated", score=18, reason="Customer said nobody called back."
+            sentiment="negative", score=18, reason="Customer said nobody called back."
         ),
         calls,
     )
@@ -99,15 +127,16 @@ async def test_scores_when_missing(db: AsyncSession, monkeypatch) -> None:
 
     assert calls["count"] == 1
     stored = conv.state_json[STATE_KEY]
-    assert stored["label"] == "frustrated"
+    assert stored["label"] == "negative"
     assert stored["score"] == 18
     assert stored["reason"] == "Customer said nobody called back."
+    assert stored["prompt_version"] == SENTIMENT_PROMPT_VERSION
     assert stored["updated_at"] is not None
 
 
 @pytest.mark.parametrize(
     ("label", "score"),
-    [("positive", 92), ("neutral", 50), ("negative", 30), ("frustrated", 12)],
+    [("positive", 92), ("neutral", 50), ("negative", 30)],
 )
 async def test_all_labels_round_trip(db: AsyncSession, monkeypatch, label: str, score: int) -> None:
     """Every label the model may emit survives the write/read round trip."""
@@ -152,14 +181,7 @@ async def test_skips_when_fresh(db: AsyncSession, monkeypatch) -> None:
     conv = await _seed_conversation(
         db,
         message_offset=timedelta(minutes=-10),
-        state_json={
-            STATE_KEY: {
-                "label": "neutral",
-                "score": 50,
-                "reason": "Already scored.",
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }
-        },
+        state_json={STATE_KEY: _stored("neutral", 50, "Already scored.")},
     )
     calls = {"count": 0}
     _stub_scorer(
@@ -184,22 +206,22 @@ async def test_rescores_when_newer_message_arrives(db: AsyncSession, monkeypatch
         db,
         message_offset=timedelta(minutes=5),
         state_json={
-            STATE_KEY: {
-                "label": "positive",
-                "score": 85,
-                "reason": "Booked without friction.",
-                "updated_at": (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(),
-            }
+            STATE_KEY: _stored(
+                "positive",
+                85,
+                "Booked without friction.",
+                updated_at=(datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(),
+            )
         },
     )
     _stub_scorer(
         monkeypatch,
-        ConversationSentiment(sentiment="frustrated", score=22, reason="Complained after booking."),
+        ConversationSentiment(sentiment="negative", score=22, reason="Complained after booking."),
     )
 
     await ensure_conversation_sentiment(db, conv)
 
-    assert conv.state_json[STATE_KEY]["label"] == "frustrated"
+    assert conv.state_json[STATE_KEY]["label"] == "negative"
     assert conv.state_json[STATE_KEY]["score"] == 22
 
 
@@ -208,14 +230,7 @@ async def test_force_overrides_freshness(db: AsyncSession, monkeypatch) -> None:
     conv = await _seed_conversation(
         db,
         message_offset=timedelta(minutes=-10),
-        state_json={
-            STATE_KEY: {
-                "label": "neutral",
-                "score": 50,
-                "reason": "Mid-call partial.",
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }
-        },
+        state_json={STATE_KEY: _stored("neutral", 50, "Mid-call partial.")},
     )
     _stub_scorer(
         monkeypatch,
@@ -229,14 +244,7 @@ async def test_force_overrides_freshness(db: AsyncSession, monkeypatch) -> None:
 
 async def test_no_write_when_scorer_returns_none(db: AsyncSession, monkeypatch) -> None:
     """Empty transcript / failed call → leave any stored value untouched."""
-    existing = {
-        STATE_KEY: {
-            "label": "positive",
-            "score": 80,
-            "reason": "Earlier read.",
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }
-    }
+    existing = {STATE_KEY: _stored("positive", 80, "Earlier read.")}
     conv = await _seed_conversation(db, state_json=dict(existing))
     _stub_scorer(monkeypatch, None)
 
@@ -307,12 +315,7 @@ async def test_unparseable_stamp_triggers_rescore(db: AsyncSession, monkeypatch)
         db,
         message_offset=timedelta(minutes=-10),
         state_json={
-            STATE_KEY: {
-                "label": "neutral",
-                "score": 50,
-                "reason": "Legacy blob.",
-                "updated_at": "not-a-timestamp",
-            }
+            STATE_KEY: _stored("neutral", 50, "Legacy blob.", updated_at="not-a-timestamp")
         },
     )
     _stub_scorer(
@@ -329,3 +332,54 @@ async def test_score_out_of_range_is_rejected() -> None:
     """The 0-100 bound is enforced by the schema, so a bad model can't persist."""
     with pytest.raises(ValueError):
         ConversationSentiment(sentiment="positive", score=140, reason="Too high.")
+
+
+@pytest.mark.parametrize(
+    "stale_version",
+    [
+        pytest.param(SENTIMENT_PROMPT_VERSION - 1, id="older-version"),
+        pytest.param(None, id="pre-versioning-blob"),
+    ],
+)
+async def test_prompt_version_mismatch_triggers_rescore(
+    db: AsyncSession, monkeypatch, stale_version: int | None
+) -> None:
+    """A blob scored by an older prompt must be rescored, not trusted.
+
+    This is what retires labels the current prompt can no longer produce — the
+    removed ``frustrated`` among them — without needing a data migration. Both
+    an explicitly older version and a blob written before versioning existed
+    (no key at all) must rescore.
+    """
+    conv = await _seed_conversation(
+        db,
+        message_offset=timedelta(minutes=-10),
+        state_json={
+            STATE_KEY: _stored(
+                "frustrated", 12, "Scored by the retired prompt.", prompt_version=stale_version
+            )
+        },
+    )
+    calls = {"count": 0}
+    _stub_scorer(
+        monkeypatch,
+        ConversationSentiment(sentiment="negative", score=25, reason="Rescored."),
+        calls,
+    )
+
+    await ensure_conversation_sentiment(db, conv)
+
+    assert calls["count"] == 1
+    assert conv.state_json[STATE_KEY]["label"] == "negative"
+    assert conv.state_json[STATE_KEY]["prompt_version"] == SENTIMENT_PROMPT_VERSION
+
+
+async def test_retired_label_is_rejected_by_the_schema() -> None:
+    """``frustrated`` can no longer be produced.
+
+    Regression guard on the split: "the AI mishandled this" is now an explicit
+    escalation on the conversation, not a sentiment label, and the scorer must
+    not be able to reintroduce it.
+    """
+    with pytest.raises(ValueError):
+        ConversationSentiment(sentiment="frustrated", score=12, reason="Retired label.")

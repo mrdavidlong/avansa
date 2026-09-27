@@ -1,8 +1,16 @@
 """Conversation sentiment scoring.
 
 Owners can't read every transcript. This scores how the *customer* felt in a
-given conversation so the inbox can surface the ones worth a human callback —
-the caller who had to repeat themselves, or who booked and then soured.
+given conversation, so the inbox can show at a glance which threads ended badly.
+
+Scope is deliberately narrow: this answers "how did the customer feel", and
+nothing else. Whether a human needs to call the customer back is a separate,
+explicit state on the conversation (``escalation_status``), written by the
+``handoff_to_human`` tool while the conversation is still live — not inferred
+from a label here. An earlier version of this module carried a fourth label,
+``frustrated``, meant to mark "the receptionist handled them badly"; it loaded
+two different questions onto one axis and needed most of the system prompt to
+arbitrate between them. It was removed in favour of the split.
 
 Deliberately separate from ``summarize.py`` even though both make a one-shot
 LLM call over a transcript: the summarizer sits on the booking path
@@ -14,6 +22,15 @@ Results are cached in ``conversations.state_json`` under ``STATE_KEY`` rather
 than in dedicated columns, so this needs no migration. That is a deliberate
 trade for display-only data; promoting it to real columns is a prerequisite for
 filtering or aggregating on sentiment (see docs/BACKLOG.md).
+
+Each cached blob is stamped with ``SENTIMENT_PROMPT_VERSION``, and the freshness gate
+treats a version mismatch as stale. That is what retires labels produced by an
+older prompt — notably the removed ``frustrated`` — without a data migration:
+they rescore lazily when a conversation is opened, and
+``scripts/backfill_sentiment.py`` forces the rest. Until a row is rescored its
+stored label still renders, harmlessly: ``ConversationSentimentRead.label`` is
+typed ``str | None`` and the frontend's ``sentimentPresentation`` falls back to
+unstyled for a label it doesn't recognize.
 """
 
 from __future__ import annotations
@@ -41,6 +58,29 @@ log = structlog.get_logger()
 # column (last_offered_slots, last_availability_intent).
 STATE_KEY = "sentiment"
 
+# Versions this module's scoring prompt (_SYSTEM_PROMPT below and the
+# ConversationSentiment field descriptions) — NOT the receptionist's prompt in
+# concierge.j2. The two are unrelated: rewriting how the agent talks to customers
+# doesn't invalidate a stored read of a conversation that already happened, but
+# redefining what "negative" means invalidates every label ever written.
+#
+# Bump only when the same transcript would now get a different label: the label set
+# changes, or a label's definition does. A typo fix or a reworded sentence that
+# means the same thing must NOT bump it — every bump re-scores the whole corpus at
+# one billable LLM call per conversation.
+#
+# Stamped onto every cached blob; the freshness gate treats a mismatch as stale, so
+# a real change re-scores lazily on its own instead of leaving two prompt
+# generations mixed together with no way to tell them apart (the mess described in
+# docs/BACKLOG.md, where half a corpus was re-scored by hand and half wasn't).
+#
+# Not captured here: the model itself (settings.background_model). Switching
+# LLM_PROVIDER between openai and anthropic also changes how a transcript scores,
+# and this constant won't notice. Bump manually if that ever matters.
+#   1 -> four labels, positive|neutral|negative|frustrated (retired 2026-09-26)
+#   2 -> three labels; "needs a human" moved to conversations.escalation_status
+SENTIMENT_PROMPT_VERSION = 2
+
 
 class ConversationSentiment(BaseModel):
     """One LLM-produced sentiment read of a customer conversation.
@@ -49,17 +89,14 @@ class ConversationSentiment(BaseModel):
     written as instructions to the model rather than as notes to us.
     """
 
-    sentiment: Literal["positive", "neutral", "negative", "frustrated"] = Field(
+    sentiment: Literal["positive", "neutral", "negative"] = Field(
         description=(
             "The customer's overall sentiment by the end of the conversation. "
-            "'negative' is the default for an unhappy customer: they are "
-            "displeased, but the receptionist did not cause it — a broken "
-            "system, an unstated grievance, out of service area, price, or no "
-            "suitable times. 'frustrated' is narrower and requires EVIDENCE in "
-            "the customer's own messages that the receptionist handled them "
-            "badly: they repeated information already given, were "
-            "misunderstood, went in circles, or themselves asked for a human. "
-            "Without such evidence, use 'negative', not 'frustrated'."
+            "'positive' — they got what they needed. 'neutral' — transactional, "
+            "no strong feeling either way. 'negative' — they were unhappy by the "
+            "end, whatever the cause. Judge only how the customer felt; do not "
+            "consider whether a human should follow up, which is recorded "
+            "separately."
         )
     )
     score: int = Field(
@@ -81,26 +118,19 @@ class ConversationSentiment(BaseModel):
 
 _SYSTEM_PROMPT = (
     "You score how the CUSTOMER felt during a conversation with a service "
-    "business's AI receptionist. Score the customer's sentiment toward the "
-    "business and the interaction — never the receptionist's tone, and never "
-    "the severity of the customer's underlying problem. A customer with an "
-    "urgent breakdown who gets fast, clear help is POSITIVE: judge the service "
-    "they received, not the trouble they called about.\n\n"
-    "Separate dissatisfaction the receptionist DID NOT cause from "
-    "dissatisfaction it DID. An unhappy customer is NEGATIVE by default — "
-    "their equipment is broken, they won't say what's wrong, we don't cover "
-    "their area, the price or the available times don't work. The receptionist "
-    "may have done everything right.\n\n"
-    "Reserve FRUSTRATED for when the transcript shows the receptionist "
-    "actually handled them badly: the customer repeated information they had "
-    "already given, was misunderstood, went in circles, or asked for a human "
-    "themselves. If you cannot point to a specific moment where the "
-    "receptionist failed them, it is NEGATIVE, not FRUSTRATED.\n\n"
-    "The receptionist offering to escalate, or saying a team member will "
-    "follow up, is NOT evidence of frustration — that is the receptionist's "
-    "choice, not the customer's complaint. Judge only what the customer said "
-    "and did.\n\n"
-    "Judge the conversation as it ended, not as it began."
+    "business's AI receptionist.\n\n"
+    "Score the customer's sentiment toward the business and the interaction — "
+    "never the receptionist's tone, and never the severity of the customer's "
+    "underlying problem. A customer with an urgent breakdown who gets fast, "
+    "clear help is POSITIVE: judge the service they received, not the trouble "
+    "they called about.\n\n"
+    "Judge the conversation as it ended, not as it began. A rough start that "
+    "ends with the customer satisfied is POSITIVE; a smooth start that ends "
+    "with them giving up is NEGATIVE.\n\n"
+    "Score only the customer's feeling. Whether anyone needs to call this "
+    "customer back is recorded elsewhere and is not your concern — in "
+    "particular, the receptionist offering to escalate or saying a team member "
+    "will follow up is not by itself a negative signal."
 )
 
 
@@ -211,6 +241,10 @@ async def ensure_conversation_sentiment(
     Freshness rule, mirroring ``ensure_lead_summary``:
       * ``force=True`` → always rescore.
       * No stored sentiment → score.
+      * The stored ``prompt_version`` differs from ``SENTIMENT_PROMPT_VERSION`` → rescore.
+        A label is only meaningful against the prompt that produced it, so a
+        prompt change invalidates the cache rather than leaving two generations
+        of labels side by side.
       * A Message is newer than the stored ``updated_at`` → rescore. This is
         what makes the "customer books, then keeps talking and sours" case
         self-heal the next time the conversation is opened.
@@ -221,6 +255,12 @@ async def ensure_conversation_sentiment(
     """
     stored = (conv.state_json or {}).get(STATE_KEY)
     should_score = force or not stored
+    if not should_score:
+        # A blob written before versioning existed has no key at all, which
+        # compares unequal and so rescores — the intended behaviour.
+        stored_version = stored.get("prompt_version") if isinstance(stored, dict) else None
+        if stored_version != SENTIMENT_PROMPT_VERSION:
+            should_score = True
     if not should_score:
         latest = _as_utc(await _latest_message_timestamp(db, conv.id))
         stamped_raw = stored.get("updated_at") if isinstance(stored, dict) else None
@@ -246,6 +286,7 @@ async def ensure_conversation_sentiment(
         "label": result.sentiment,
         "score": result.score,
         "reason": result.reason,
+        "prompt_version": SENTIMENT_PROMPT_VERSION,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
     prior_updated_at = conv.updated_at
