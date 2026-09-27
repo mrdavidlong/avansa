@@ -61,18 +61,26 @@ on ES256 by default, no env var needed.
 
 ### 1c. Run Migrations
 
-**As of 2026-09-27, this runs automatically on every deploy** —
-`api/railway.json`'s `deploy.preDeployCommand` runs `alembic upgrade head`
-before the new container starts serving, for any deploy trigger (a push to
-`main` or a manual "Deploy" click in the Railway dashboard). You should not
-need to do this by hand for a routine schema change; if you don't see it
-running, check the deploy's Build/Deploy logs for the pre-deploy step before
-falling back to the manual path below.
+**As of 2026-09-27, this runs automatically on every deploy** — set in the
+Railway dashboard at **Settings → Deploy → Pre-deploy Command** =
+`uv run alembic upgrade head`. Runs before the new container starts serving,
+for any deploy trigger (a push to `main` or a manual "Deploy" click). You
+should not need to do this by hand for a routine schema change; if you don't
+see it running, check the deploy's logs for the pre-deploy step (a brief
+`Starting Container` → alembic lines → `Stopping Container`, *before* the
+real app container builds) before falling back to the manual path below.
+
+This is a plain dashboard setting, not a config file — Railway's Config as
+Code (`railway.json`) was tried first and looked right, but never actually
+took effect for this service (confirmed via the resolved deploy config
+showing no pre-deploy step at all), most likely because the service had
+never opted into Config as Code before Railway closed new opt-ins on
+2026-08-28. Don't reintroduce a `railway.json` here expecting it to work.
 
 **Manual / break-glass — `make migrate-prod`.** Still the right tool for the
-very first migration on a brand-new environment (before the service and its
-`railway.json` exist), or to apply a migration out-of-band without waiting on
-a deploy. Save the prod connection string once in `api/.env.prod` (gitignored,
+very first migration on a brand-new environment (before the Railway service
+exists at all), or to apply a migration out-of-band without waiting on a
+deploy. Save the prod connection string once in `api/.env.prod` (gitignored,
 so the secret is never committed) and you won't have to hunt for it again:
 
 ```bash

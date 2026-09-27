@@ -103,22 +103,34 @@ matching migration ran on prod; nothing tied a Railway deploy to `alembic
 upgrade head`. Fixed live (`make migrate-prod`); this is the "make it
 structurally impossible to repeat" follow-up.
 
-- [x] `api/railway.json` — `deploy.preDeployCommand: ["uv run alembic upgrade head"]`
 - [x] `.github/workflows/ci.yml` — two jobs (api: pytest on 3.12; web: tsc),
       deliberately excludes `test_api_chat.py` (real LLM calls) and
-      ruff/mypy/pnpm-lint (pre-existing debt, would start CI red)
-- [x] `docs/BACKLOG.md` — dated item for the railway.json → Infrastructure as
-      Code migration (before 2026-12-01); dated item for the test_api_chat.py
-      CI exclusion; updated the existing lint-debt item to reflect CI's
-      narrower-than-full scope
-- [x] `docs/PRODUCTION_SETUP.md` / `docs/OPERATIONS.md` — migrations
-      documented as automatic-on-deploy now; `make migrate-prod` reframed as
-      the manual/break-glass path
-
-## Still needs the user (no Railway API access from here)
-- [ ] Confirm Railway's service settings actually have auto-deploy-on-push
-      enabled (this session's evidence strongly suggests yes, unverified)
-- [ ] After first deploy with `railway.json`: check Build/Deploy logs for the
-      pre-deploy `alembic upgrade head` step actually running
-- [ ] After `ci.yml` has run once on GitHub: enable Railway's "Wait for CI"
-      toggle in service settings (only appears once a workflow has run)
+      ruff/mypy/pnpm-lint (pre-existing debt, would start CI red). First real
+      run failed on two unrelated bugs it caught (pnpm version detection,
+      a wall-clock-flaky test) — fixed in a follow-up commit, now green.
+- [x] `docs/BACKLOG.md` / `docs/PRODUCTION_SETUP.md` / `docs/OPERATIONS.md` —
+      documented the actual working fix and the two dead ends tried first
+- [x] Railway auto-deploy-on-push — confirmed already enabled (Settings →
+      Deploy → "Auto deploys when pushed to GitHub")
+- [x] Railway "Wait for CI" — confirmed enabled and working (a deploy was
+      seen sitting in "Waiting for CI" and correctly skipped once when the
+      linked GitHub Actions run was red)
+- [x] **Migration gate — done via Settings → Deploy → Pre-deploy Command**
+      (`uv run alembic upgrade head`), NOT a config file. Two dead ends tried
+      and abandoned first, both instructive:
+      - `api/railway.json` (Config as Code, `deploy.preDeployCommand`) —
+        looked correct, silently never took effect. This service had
+        apparently never used Config as Code before Railway closed new
+        opt-ins on 2026-08-28; the dashboard lets you save a file path
+        cosmetically, but nothing downstream reads it. Confirmed via the
+        deploy's own resolved config showing no pre-deploy step at all.
+      - `.railway/railway.ts` (Infrastructure as Code) via
+        `railway config migrate` — `railway config plan` on the generated
+        file showed it would delete all 30 prod env vars and disconnect the
+        GitHub source (omitting a field there means "should not exist," not
+        "leave alone"). Caught by the plan preview; nothing applied. Both
+        files removed from the repo; root `package.json`/`node_modules`
+        (added only to run `railway config plan`) removed too.
+      - Confirmed working via deploy logs: `Starting Container` → alembic
+        migration lines → `Stopping Container` → the real app container
+        builds fresh and starts.

@@ -467,18 +467,34 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   autofixable bulk in one mechanical commit, configure `pnpm lint`
   non-interactively, *then* add `ruff check` + `mypy` + `pnpm lint` as CI
   steps in `ci.yml`.
-- **`api/railway.json` (Config as Code) is deprecated — migrate before
-  2026-12-01.** Shipped 2026-09-27 as the fix for a real incident: code
-  querying new columns deployed before its own migration ran, since nothing
-  tied a Railway deploy to `alembic upgrade head`. `deploy.preDeployCommand`
-  now runs the migration before the container starts, for any deploy trigger
-  (push or a manual dashboard click — both hit this incident). Railway's
-  Config as Code format stops being read after 2026-12-01; existing files
-  keep working until then. Replacement is
-  [Infrastructure as Code](https://docs.railway.com/infrastructure-as-code)
-  (`.railway/railway.ts`, a `preDeploy` field on the service definition) —
-  same one line of behavior, different file format. Do this migration well
-  before the deadline, not the week of.
+- **Migration gate: dashboard-native "Pre-deploy Command," not a config
+  file — corrected 2026-09-27.** Fixes a real incident: code querying new
+  columns deployed before its own migration ran, since nothing tied a
+  Railway deploy to `alembic upgrade head`. Set at Settings → Deploy →
+  **Pre-deploy Command** = `uv run alembic upgrade head`, confirmed in the
+  deploy logs (`Starting Container` → alembic runs → `Stopping Container` →
+  the real app container builds and starts) — runs for any deploy trigger
+  (push or a manual dashboard click, both of which hit this incident).
+
+  This was not the first thing tried. `api/railway.json` (Config as Code,
+  `deploy.preDeployCommand`) shipped first and looked correct, but the
+  resolved deploy config for a real deploy never showed a pre-deploy step —
+  this service has apparently never used Config as Code before, and Railway
+  silently stopped accepting new opt-ins as of 2026-08-28; the dashboard
+  lets you type and save a file path, but nothing downstream acts on it.
+  Infrastructure as Code (`.railway/railway.ts`) was tried next via
+  `railway config migrate`; `railway config plan` on the resulting file
+  showed it would **delete all 30 production environment variables and
+  disconnect the GitHub source** — omitting a field in that format means
+  "this should not exist," not "leave it alone." Caught by the plan preview
+  before anything was applied; nothing was ever pushed live. Both files were
+  removed from the repo. No outstanding action here — the dashboard field
+  is simple, safe, and already confirmed working; only revisit
+  Infrastructure as Code if a future need for one prod-mirroring dev
+  environment (or other multi-environment reasons) actually calls for it,
+  and if so, write the *full* service definition (env vars via `preserve()`,
+  the `source` block) from a `railway config pull` snapshot, never a
+  hand-written partial file.
 - **`.github/workflows/ci.yml` excludes `tests/test_api_chat.py`.** That file
   makes real, unmocked, billable LLM calls (see "`test_api_chat.py` makes
   real LLM calls" below) — the opposite of what a deploy gate should depend
