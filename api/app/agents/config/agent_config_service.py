@@ -701,7 +701,12 @@ class AgentConfigService:
                     "I'm still here whenever you're ready.",
                 ],
                 "idleMessageMaxSpokenCount": 3,
-                "idleTimeoutSeconds": 10,
+                # Bumped from 10 -> 15 (2026-09-27, BACKLOG.md #22): a real call
+                # showed a 9.82s customer response racing the idle prompt, which
+                # fired 220ms after the customer had already answered and ate
+                # their reply. 15s gives normal response latency headroom; a
+                # truly silent caller just waits 5s longer before the check-in.
+                "idleTimeoutSeconds": 15,
             }
             if voice_agent_enabled
             else {},
