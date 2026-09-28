@@ -3,8 +3,18 @@
 from functools import lru_cache
 from typing import Literal
 
+from dotenv import load_dotenv
 from pydantic import Field, PostgresDsn
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# BaseSettings(env_file=".env") below only populates fields declared on
+# Settings -- anything else in .env (e.g. LANGCHAIN_*, read directly via
+# os.getenv by the langsmith SDK) is silently dropped by extra="ignore" and
+# never reaches os.environ. Loading .env into the real process environment
+# here is what makes those third-party env-var-only integrations see it.
+# A no-op in prod (no .env file there; Railway injects real env vars, which
+# load_dotenv's default override=False never overwrites).
+load_dotenv()
 
 
 class Settings(BaseSettings):

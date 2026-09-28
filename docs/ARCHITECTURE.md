@@ -750,10 +750,25 @@ one flat list. Covered by
 - **Caveat, unchanged:** voice runs the model *inside Vapi*, so LangSmith traces
   the **web-chat** agent runs and the Vapi tool-call webhooks — not the spoken
   reasoning (that stays in Vapi's own dashboards).
-- **Still needed to actually see traces:** a `LANGCHAIN_API_KEY` in dev `.env`
-  and in Railway's prod env vars (`LANGCHAIN_PROJECT=avansa-prod` there,
-  matching the `avansa-dev` used locally) — the code path is wired, but tracing
-  is a no-op without a real key.
+- **`.env` alone was not enough — fixed 2026-09-27.** `Settings` reads `.env`
+  via `pydantic-settings`, which only populates *declared* fields; `LANGCHAIN_*`
+  aren't fields on `Settings`, so `extra="ignore"` silently dropped them —
+  they never reached `os.environ`, which is where the `langsmith` SDK actually
+  reads via `os.getenv`. `app/core/config.py` now calls `load_dotenv()` before
+  `Settings` is built, so `.env` really does populate the process environment.
+  No-op in prod (no `.env` file there; Railway's real env vars are never
+  overwritten, since `load_dotenv()` defaults to `override=False`).
+- **Service Keys 403 on this LangSmith account; use Personal Access Tokens
+  instead.** Service Keys (the type meant for backend/CI use, not tied to a
+  human login) return `403 Forbidden` on every call here — trace ingestion,
+  reads, even deleting the key itself errors with "Internal server error."
+  Not a plan restriction (checked Plans & Pricing; Service Keys aren't listed
+  as gated) — looks like a bug/limitation on LangSmith's side for this
+  account. Personal Access Tokens work and are what's deployed
+  (`avansa-dev backend tracing (PAT)` / `avansa-prod backend tracing (PAT)`).
+  Tradeoff worth knowing: a PAT is tied to the creating user's login, not a
+  service principal — revisit (LangSmith support ticket, or retry once fixed)
+  if that becomes a problem.
 - **If data-ownership or cost ever matter more than convenience → Langfuse**
   (open-source, self-hostable) is the fallback; our tools are plain functions, so
   switching later is cheap.
