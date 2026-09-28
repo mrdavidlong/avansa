@@ -251,10 +251,21 @@ async def test_get_availability_does_not_mention_today_when_not_requested(
 async def test_get_availability_offers_next_slots_when_requested_day_is_empty(
     db: AsyncSession,
 ) -> None:
+    # "Today" must be resolved in the business's own timezone, not the test
+    # runner's wall clock (UTC on GitHub Actions) — get_availability resolves
+    # "today" via the business timezone (booking_tools.py:713), so a run
+    # between UTC 00:00-07:00 (5pm-midnight Pacific) sees a different calendar
+    # date than the business does, and `date.today() + 1 day` then lands on
+    # the wrong weekday for the seeded availability. Regression: failed in CI
+    # at 2026-09-28T05:25 UTC (= 2026-09-27 22:25 PT), squarely in that window.
+    import pytz
+
     business_id = uuid.uuid4()
     provider_id = uuid.uuid4()
     service_id = uuid.uuid4()
-    tomorrow = date.today() + timedelta(days=1)
+    local_tz = pytz.timezone("America/Los_Angeles")
+    today = datetime.now(local_tz).date()
+    tomorrow = today + timedelta(days=1)
 
     db.add(
         Business(
@@ -304,7 +315,7 @@ async def test_get_availability_offers_next_slots_when_requested_day_is_empty(
         db_session.reset(token_db)
         current_business_id.reset(token_biz)
 
-    assert f"No slots are available on {date.today().strftime('%A %B %-d')}." in result
+    assert f"No slots are available on {today.strftime('%A %B %-d')}." in result
     assert "Here are the next available slots:" in result
     assert tomorrow.strftime("%A %B %-d") in result
     assert "provider_id=" in result

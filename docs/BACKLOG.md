@@ -542,6 +542,22 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   other date-sensitive tests in this suite handle it) instead of depending on
   the real clock, then drop the `-k 'not test_next_available_day...'`
   deselect in `ci.yml`.
+- **`tests/agents/test_booking_tools.py` has ~29 more `date.today()` call
+  sites sharing the bug just fixed in
+  `test_get_availability_offers_next_slots_when_requested_day_is_empty`
+  (2026-09-28).** That test computed `tomorrow` from `date.today()` — the test
+  runner's wall clock (UTC on GitHub Actions) — while `get_availability`
+  resolves "today" in the *business's* timezone (`America/Los_Angeles`,
+  `booking_tools.py:713`). Any run between UTC 00:00-07:00 (5pm-midnight
+  Pacific) sees a different calendar date than the business does, so
+  `date.today() + N days` lands on the wrong weekday for seeded availability.
+  Fixed that one test by resolving `today`/`tomorrow` via
+  `pytz.timezone("America/Los_Angeles")` instead. Most of the remaining ~29
+  sites use `target_day = date.today() + timedelta(days=7)` for a fixed future
+  weekday, which is far less likely to matter (the boundary only shifts which
+  *day of week* target_day lands on, not whether the test's assumptions about
+  "today" hold) but shares the same latent bug — worth an audit + the same
+  fix, not a blanket one done under deploy pressure.
 - **widget.js has no automated tests.** The closed-iframe shrink and
   `window.__avansaChat.open()/close()` were verified by hand in Chrome. There's no
   JS test runner in the repo; a Playwright smoke test (load a demo page, close the
