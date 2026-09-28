@@ -420,6 +420,34 @@ is the wrong key for "what order did these turns happen in."
     right V1 call; a customer who names someone gets only that person's slots via
     `get_availability(provider_name=...)` (added 2026-09-15). Documented in
     `docs/ARCHITECTURE_DETAILS.md` §7; found 2026-07-27.
+22. **Vapi idle-timeout races with slow-to-answer customers, causing repeated
+    "are you there?" prompts and dropped answers** — `messagePlan.idleTimeoutSeconds`
+    is set to 10 (`agent_config_service.py` → `render_vapi_assistant`). Found
+    2026-09-27 investigating a real call (Tom, Mike's HVAC,
+    lead `d80f2bc4`) where the customer had to repeat both "urgent" and his
+    name. Pulled the raw per-message timestamps from Vapi's own call log
+    (dashboard.vapi.ai → assistant → Logs → the call → **Messages** tab,
+    which is the only sub-tab with full user+bot timestamps; **Transcripts**
+    only renders bot turns). Two distinct patterns showed up:
+    - A genuine 10.4s silence before the "urgent?" question got answered —
+      the idle prompt fired correctly, not a bug.
+    - A real race on the name question: the customer said "Tom." exactly
+      9.82s after the question — 0.18s under the 10s threshold — but the
+      idle message ("I'm still here whenever you're ready") fired 220ms
+      *after* the customer had already finished speaking, and a **second**
+      idle message fired ~10s after that. "Tom." was never consumed as the
+      answer; only when the customer re-answered more fully ("My name is
+      Tom.") did the agent respond. This is a coordination bug between
+      Vapi's idle timer and its own turn-taking/transcription pipeline, not
+      our prompt or backend — the only lever we have is the config value.
+    - Proposed fix: bump `idleTimeoutSeconds` from 10 to ~15. Based on this
+      call's actual gaps (9.82s and 14.18s response latencies), 15s would
+      have avoided both repeats here. Tradeoff: a customer who's truly gone
+      silent waits 5s longer before the assistant checks in.
+    - **Deliberately not changed yet** (2026-09-27, explicit call) — one
+      observed instance isn't enough to justify a live behavior change for
+      every business. Revisit if this pattern shows up again; the Messages-tab
+      method above is the fastest way to confirm it's the same root cause.
 
 ### Found while building the prospect demos (2026-09-15)
 
