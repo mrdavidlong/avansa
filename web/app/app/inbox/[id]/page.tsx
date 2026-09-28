@@ -182,7 +182,7 @@ export default async function InboxConversationPage({
                     >
                       <span className="px-1 text-[10px] text-slate-400">
                         {msg.sender_type === "ai"
-                          ? "AI"
+                          ? "AI Agent"
                           : msg.sender_type === "owner"
                             ? "Owner"
                             : "Customer"}

@@ -385,7 +385,7 @@ export default async function LeadDetailPage({
                   >
                     <span className="text-[10px] text-slate-400 px-1">
                       {msg.sender_type === "ai"
-                        ? "AI"
+                        ? "AI Agent"
                         : msg.sender_type === "owner"
                           ? "Owner"
                           : "Customer"}
