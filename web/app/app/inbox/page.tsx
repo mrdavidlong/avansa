@@ -163,6 +163,20 @@ function EscalationCell({
   );
 }
 
+/**
+ * True when a closed phone call's end-of-call processing (transcript persist +
+ * eager sentiment scoring, api/app/api/v1/vapi.py) may still be in flight.
+ * Vapi's webhook delivery plus our own LLM scoring call can take longer than
+ * an owner's first glance at the Inbox — the row self-corrects on refresh, so
+ * this is about not showing a bare "—" that reads as "never scored" for a
+ * conversation channel that's always scored automatically. Chat's lazy,
+ * score-on-open model has no equivalent transient window: a "—" there really
+ * does mean "nobody has opened it yet."
+ */
+function isEndOfCallProcessingPending(conversation: Partial<Conversation>) {
+  return conversation.channel === "phone" && conversation.status === "closed";
+}
+
 function conversationTitle(conversation: Partial<Conversation>) {
   return (
     conversation.customer_name ??
@@ -315,6 +329,10 @@ export default async function InboxPage({
                         reason={conversation.sentiment.reason}
                         conversationId={live ? conversation.id : undefined}
                       />
+                    ) : isEndOfCallProcessingPending(conversation) ? (
+                      <span className="text-slate-400" title="The call just ended — scoring runs automatically and should appear within a minute. Refresh to check.">
+                        Processing…
+                      </span>
                     ) : (
                       // Scoring is lazy (on conversation open), so a thread
                       // nobody has looked at yet legitimately has no score.
@@ -334,12 +352,14 @@ export default async function InboxPage({
                     {conversation.id && live ? (
                       <Link href={`/inbox/${conversation.id}`} className="block text-slate-600">
                         <span className="line-clamp-2">
-                          {conversation.latest_message_body ?? "—"}
+                          {conversation.latest_message_body ??
+                            (isEndOfCallProcessingPending(conversation) ? "Processing…" : "—")}
                         </span>
                       </Link>
                     ) : (
                       <span className="line-clamp-2">
-                        {conversation.latest_message_body ?? "—"}
+                        {conversation.latest_message_body ??
+                          (isEndOfCallProcessingPending(conversation) ? "Processing…" : "—")}
                       </span>
                     )}
                   </td>
