@@ -139,6 +139,55 @@ def business_booking_link_url(business: "Business | None") -> str | None:
     return url or None
 
 
+# Real-time SMS alerts to the business owner. Stored flat under settings_json
+# (notification_phone, notify_on_*) — same single-source-of-truth pattern as
+# booking_mode, and no DB migration: these are just new keys in the existing
+# JSONB blob. Safe by construction even before any business opts in: an unset
+# notification_phone means business_notification_phone() returns None, and
+# notify_owner() no-ops on a None phone regardless of the toggle values.
+DEFAULT_NOTIFY_ON_ESCALATION = True
+DEFAULT_NOTIFY_ON_BOOKING = True
+DEFAULT_NOTIFY_ON_LEAD = True
+DEFAULT_NOTIFY_ON_EVERY_CONVERSATION = False
+NOTIFY_EVENTS: tuple[str, ...] = ("escalation", "booking", "lead", "every_conversation")
+_NOTIFY_EVENT_DEFAULTS: dict[str, bool] = {
+    "escalation": DEFAULT_NOTIFY_ON_ESCALATION,
+    "booking": DEFAULT_NOTIFY_ON_BOOKING,
+    "lead": DEFAULT_NOTIFY_ON_LEAD,
+    "every_conversation": DEFAULT_NOTIFY_ON_EVERY_CONVERSATION,
+}
+
+
+def business_notification_phone(business: "Business | None") -> str | None:
+    """The owner's personal cell for real-time SMS alerts, or None if unset.
+
+    Stored at settings_json.notification_phone, set from Settings →
+    Notifications. Distinct from Business.business_phone, which is the
+    business's own public/forwarding line — not necessarily a phone anyone
+    carries around to read a text.
+    """
+    if business is None:
+        return None
+    phone = ((business.settings_json or {}).get("notification_phone") or "").strip()
+    return phone or None
+
+
+def business_notify_on(business: "Business | None", event: str) -> bool:
+    """Whether the owner has opted into real-time SMS for `event`.
+
+    `event` is one of NOTIFY_EVENTS. Missing keys fall back to each event's
+    documented default rather than False, so existing businesses get the
+    trust-critical alerts (escalation/booking/lead) without a Settings visit;
+    "every_conversation" defaults off since it's the noisy one. Whether
+    anything actually sends still depends on business_notification_phone()
+    being set — this function only answers "would the owner want it."
+    """
+    if business is None or event not in _NOTIFY_EVENT_DEFAULTS:
+        return False
+    raw = (business.settings_json or {}).get(f"notify_on_{event}")
+    return raw if isinstance(raw, bool) else _NOTIFY_EVENT_DEFAULTS[event]
+
+
 # ── Business & user ─────────────────────────────────────────────
 
 

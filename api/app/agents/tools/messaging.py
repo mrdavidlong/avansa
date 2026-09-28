@@ -19,6 +19,7 @@ from app.agents.context import (
 from app.agents.tools.lead_tools import _find_or_create_customer
 from app.agents.tools.tool_logger import write_tool_log
 from app.models import Business, Conversation, Customer, Message, business_booking_link_url
+from app.services.owner_notifications import notify_owner
 from app.services.sms import send_sms
 
 log = structlog.get_logger()
@@ -122,11 +123,23 @@ async def handoff_to_human(
             conv.customer_id = customer.id
         await db.flush()
 
+        business = await db.get(Business, UUID(business_id))
+        if business is not None:
+            await notify_owner(
+                db,
+                business,
+                "escalation",
+                f"{business.name}: {customer_name or 'A customer'} needs a callback — "
+                f"{reason}. Check your Inbox.",
+            )
+
     log.info("agent.handoff_to_human", reason=reason, trigger=trigger)
-    # "One business day" matches reality today — there's no push-notification
-    # path to the owner on handoff (just this conversation flag), so promising
-    # "one business hour" sets the customer up to feel ghosted. Tighten this
-    # when the owner-notification work lands.
+    # "One business day" is still the right promise here even though owner SMS
+    # alerts now exist (see notify_owner above) — that alert is opt-in
+    # per-business (Settings → Notifications) and best-effort (no-ops without a
+    # phone on file or Twilio creds), so it can't be relied on to guarantee a
+    # faster response for every business. Tighten this once real-time
+    # notification is the default rather than opt-in.
     return (
         "Escalation recorded. Tell the customer: "
         "'I'll make sure a team member follows up with you shortly — "

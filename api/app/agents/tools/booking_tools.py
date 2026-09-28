@@ -15,7 +15,8 @@ from app.agents.context import (
     serialize_session,
 )
 from app.agents.tools.tool_logger import write_tool_log
-from app.models import Booking, Business, Conversation, Lead, Provider, ServiceCatalogItem
+from app.models import Booking, Business, Conversation, Customer, Lead, Provider, ServiceCatalogItem
+from app.services.owner_notifications import notify_owner
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -23,7 +24,6 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 log = structlog.get_logger()
-MAX_AVAILABILITY_SLOTS = 6
 
 
 def _dedupe_slots_by_time(slots):
@@ -71,7 +71,9 @@ def _balanced_near_slots(slots, anchor_time, local_tz, *, limit: int = 3):
 
     selected_keys = {(slot.start, slot.end) for slot in selected}
     if len(selected) < limit:
-        for slot in sorted(slots, key=lambda slot: (distance(slot), slot.start, slot.provider_name)):
+        for slot in sorted(
+            slots, key=lambda slot: (distance(slot), slot.start, slot.provider_name)
+        ):
             key = (slot.start, slot.end)
             if key in selected_keys:
                 continue
@@ -81,7 +83,6 @@ def _balanced_near_slots(slots, anchor_time, local_tz, *, limit: int = 3):
                 break
 
     return selected
-
 
 
 def _local_day_label(slot, local_tz) -> str:
@@ -205,7 +206,16 @@ def _is_today_preference(preference: str) -> bool:
     preference_lower = preference.lower()
     return any(
         phrase in preference_lower
-        for phrase in ("today", "to day", "good day", "same day", "this day", "right now", "as soon as possible", "asap")
+        for phrase in (
+            "today",
+            "to day",
+            "good day",
+            "same day",
+            "this day",
+            "right now",
+            "as soon as possible",
+            "asap",
+        )
     )
 
 
@@ -220,12 +230,30 @@ def _is_more_times_intent(preference: str) -> bool:
     """
     preference_lower = preference.lower()
     more_phrases = (
-        "later", "after that", "after this", "afterwards",
-        "more option", "more options", "more slot", "more slots", "more time", "more times",
-        "another time", "another option", "another slot",
-        "different time", "different option", "different slot",
-        "any other", "anything else", "what else", "else available",
-        "next available", "show more", "show me more", "any more",
+        "later",
+        "after that",
+        "after this",
+        "afterwards",
+        "more option",
+        "more options",
+        "more slot",
+        "more slots",
+        "more time",
+        "more times",
+        "another time",
+        "another option",
+        "another slot",
+        "different time",
+        "different option",
+        "different slot",
+        "any other",
+        "anything else",
+        "what else",
+        "else available",
+        "next available",
+        "show more",
+        "show me more",
+        "any more",
     )
     return any(phrase in preference_lower for phrase in more_phrases)
 
@@ -506,7 +534,9 @@ async def _last_offered_date_range(
     return last_date, last_date
 
 
-def _parse_date_preference(preference: str, today: "date | None" = None) -> tuple["date", "date"] | None:
+def _parse_date_preference(
+    preference: str, today: "date | None" = None
+) -> tuple["date", "date"] | None:
     """Convert a human date preference string to a (start, end) date range.
 
     Handles: "tomorrow", "today", "this week", "next week", "weekend",
@@ -556,13 +586,34 @@ def _parse_date_preference(preference: str, today: "date | None" = None) -> tupl
 
     # Try "Month Day" / "Day Month" patterns: "May 30th", "May 30", "30 May", "30th of May".
     _month_map = {
-        "january": 1, "jan": 1, "february": 2, "feb": 2,
-        "march": 3, "mar": 3, "april": 4, "apr": 4, "may": 5,
-        "june": 6, "jun": 6, "july": 7, "jul": 7, "august": 8, "aug": 8,
-        "september": 9, "sep": 9, "sept": 9, "october": 10, "oct": 10,
-        "november": 11, "nov": 11, "december": 12, "dec": 12,
+        "january": 1,
+        "jan": 1,
+        "february": 2,
+        "feb": 2,
+        "march": 3,
+        "mar": 3,
+        "april": 4,
+        "apr": 4,
+        "may": 5,
+        "june": 6,
+        "jun": 6,
+        "july": 7,
+        "jul": 7,
+        "august": 8,
+        "aug": 8,
+        "september": 9,
+        "sep": 9,
+        "sept": 9,
+        "october": 10,
+        "oct": 10,
+        "november": 11,
+        "nov": 11,
+        "december": 12,
+        "dec": 12,
     }
-    _mp = "|".join(sorted(_month_map, key=len, reverse=True))  # longest-first avoids partial matches
+    _mp = "|".join(
+        sorted(_month_map, key=len, reverse=True)
+    )  # longest-first avoids partial matches
     _ord = r"(?:st|nd|rd|th)?"
     parsed_month: int | None = None
     parsed_day: int | None = None
@@ -624,7 +675,9 @@ async def _resolve_requested_provider(
         select(Provider).where(Provider.business_id == business_id).order_by(Provider.name)
     )
     providers = list(result.scalars().all())
-    search_term = re.sub(r"^(dr|doctor|mr|mrs|ms)\.?\s+", "", provider_name.strip(), flags=re.IGNORECASE)
+    search_term = re.sub(
+        r"^(dr|doctor|mr|mrs|ms)\.?\s+", "", provider_name.strip(), flags=re.IGNORECASE
+    )
     matches = [p for p in providers if search_term.lower() in p.name.lower()]
     if len(matches) == 1:
         return matches[0]
@@ -795,7 +848,11 @@ async def get_availability(
         wants_more_times = _is_more_times_intent(date_preference) and not wants_earliest_time
         local_start_time = _exact_time_preference(date_preference)
         relative_direction = _relative_time_direction(date_preference)
-        if relative_direction and local_start_time is None and previous_intent.get("local_start_time"):
+        if (
+            relative_direction
+            and local_start_time is None
+            and previous_intent.get("local_start_time")
+        ):
             from datetime import time
 
             try:
@@ -829,22 +886,13 @@ async def get_availability(
             )
         relative_anchor_time = local_start_time if relative_direction else None
         exact_local_start_time = None if relative_anchor_time else local_start_time
-        # Cap the lookup only for open-ended multi-day scans ("this week"). When the
-        # customer named a single day we enumerate every open time on it, because the
-        # response reports how many there are: showing the first two of a capped list
-        # is what let the agent tell a customer a wide-open Monday had nothing after
-        # 8:30 AM. A day is at most ~20 candidate starts per provider, so the extra
-        # work is negligible.
-        lookup_limit = (
-            None
-            if (
-                wants_earliest_time
-                or wants_latest_time
-                or relative_anchor_time
-                or date_start == date_end
-            )
-            else MAX_AVAILABILITY_SLOTS
-        )
+        # Uncapped: even the widest scan ("this week", the tool's default
+        # date_preference) is only ~280 in-memory iterations, so capping it bought
+        # nothing but a worse answer — a capped multi-day scan could only ever
+        # report the first few hours of the first day, which is why "this week"
+        # used to fall back to "more times may be open" instead of a real count.
+        # A single named day was already enumerated in full before this change.
+        lookup_limit = None
         raw_slots = await adapter.get_availability(
             AvailabilityRequest(
                 business_id=business_id,
@@ -1115,6 +1163,7 @@ async def create_booking(
 
     try:
         import re as _re
+
         biz_uuid = UUID(business_id)
 
         _UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -1278,7 +1327,8 @@ async def create_booking(
         )
         selected_start_utc = start_dt.astimezone(pytz.UTC)
         slot_is_available = any(
-            slot.provider_id == provider_id and slot.start.astimezone(pytz.UTC) == selected_start_utc
+            slot.provider_id == provider_id
+            and slot.start.astimezone(pytz.UTC) == selected_start_utc
             for slot in valid_slots
         )
         if not slot_is_available:
@@ -1357,12 +1407,24 @@ async def create_booking(
             output_data={"booking_id": str(result.booking_id)},
         )
 
+        if business is not None:
+            customer = await db.get(Customer, UUID(customer_id)) if customer_id else None
+            who = f" for {customer.name}" if customer and customer.name else ""
+            when = local_start.strftime("%a %b %-d at %-I:%M %p")
+            await notify_owner(
+                db,
+                business,
+                "booking",
+                f"{business.name}: New booking{who} — {service_type} on {when}.",
+            )
+
         # Format confirmation in business local time so the agent quotes the
         # correct day name and hour to the customer. We deliberately do NOT
         # include the booking UUID here — it confuses the LLM into passing it
         # as `lead_id` on a later reschedule/cancel. The booking_id is still
         # logged to tool_logs and `db.booking.insert` for ops.
         import pytz
+
         log.info("agent.create_booking", booking_id=result.booking_id)
         return (
             f"Booking confirmed. "

@@ -25,6 +25,7 @@ from app.models import (
     ServiceCatalogItem,
     business_booking_mode,
 )
+from app.services.owner_notifications import notify_owner
 
 log = structlog.get_logger()
 
@@ -286,6 +287,16 @@ async def create_lead(
                     customer_id=str(customer.id),
                 )
 
+        if business is not None:
+            urgent_tag = " (URGENT)" if urgency == "emergency" else ""
+            await notify_owner(
+                db,
+                business,
+                "lead",
+                f"{business.name}: New lead{urgent_tag} — {customer_name} needs "
+                f"{service_type}. Check your Leads.",
+            )
+
         await write_tool_log(
             db=db,
             business_id=business_id,
@@ -367,16 +378,10 @@ async def update_lead_change_request(
 
     request_type_normalized = request_type.lower().strip()
     if request_type_normalized not in ("change", "cancellation"):
-        return (
-            f"Invalid request_type '{request_type}'. Must be 'change' or 'cancellation'."
-        )
+        return f"Invalid request_type '{request_type}'. Must be 'change' or 'cancellation'."
 
-    flag_key = (
-        "change_request" if request_type_normalized == "change" else "cancellation_request"
-    )
-    note_key = (
-        "change_note" if request_type_normalized == "change" else "cancellation_note"
-    )
+    flag_key = "change_request" if request_type_normalized == "change" else "cancellation_request"
+    note_key = "change_note" if request_type_normalized == "change" else "cancellation_note"
 
     inputs = {
         "request_type": request_type_normalized,

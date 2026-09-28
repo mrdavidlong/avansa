@@ -81,7 +81,9 @@ async def _seed_open_day(
     return target_day, business_id, conversation_id
 
 
-async def _ask(business_id: uuid.UUID, conversation_id: uuid.UUID, db: AsyncSession, preference: str) -> str:
+async def _ask(
+    business_id: uuid.UUID, conversation_id: uuid.UUID, db: AsyncSession, preference: str
+) -> str:
     token_db = db_session.set(db)
     token_biz = current_business_id.set(str(business_id))
     token_conv = current_conversation_id.set(str(conversation_id))
@@ -140,9 +142,7 @@ async def test_next_available_day_keeps_both_options_on_that_day(db: AsyncSessio
     A customer who asks for today and has to be pushed out wants two choices on the
     soonest day, not one Monday and one Thursday.
     """
-    target_day, business_id, conversation_id = await _seed_open_day(
-        db, weekdays=tuple(range(7))
-    )
+    target_day, business_id, conversation_id = await _seed_open_day(db, weekdays=tuple(range(7)))
 
     result = await _ask(business_id, conversation_id, db, "today")
 
@@ -153,7 +153,7 @@ async def test_next_available_day_keeps_both_options_on_that_day(db: AsyncSessio
 
 
 async def test_narrow_requests_keep_their_ordering_and_skip_the_count(db: AsyncSession) -> None:
-    """"Latest" must still answer with the latest slots — no spread, no coverage note."""
+    """ "Latest" must still answer with the latest slots — no spread, no coverage note."""
     target_day, business_id, conversation_id = await _seed_open_day(db)
 
     result = await _ask(
@@ -162,6 +162,56 @@ async def test_narrow_requests_keep_their_ordering_and_skip_the_count(db: AsyncS
 
     assert "4:30 PM to 6:00 PM" in result
     assert "open times on" not in result
+
+
+async def test_this_week_scan_reports_a_true_count_not_a_hedge(db: AsyncSession) -> None:
+    """Regression for BACKLOG.md #14: the default "this week" multi-day scan used
+    to be capped at MAX_AVAILABILITY_SLOTS (6), so it could only ever see the
+    first few hours of the first open day and fell back to a vague "more times
+    may be open" hedge instead of a real count. Open all weekdays so "this
+    week" (today..today+5) always lands on an open day regardless of what day
+    the suite runs on, and assert the uncapped scan reports the true total.
+    """
+    business_id, provider_id, conversation_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    db.add(
+        Business(
+            id=business_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    db.add(
+        ServiceCatalogItem(
+            id=uuid.uuid4(), business_id=business_id, name="AC Repair", duration_min=90
+        )
+    )
+    db.add(Provider(id=provider_id, business_id=business_id, name="Mike Patterson", skills_json=[]))
+    for weekday in range(7):
+        db.add(
+            ProviderAvailability(
+                provider_id=provider_id,
+                weekday=weekday,
+                start_time=time(8, 0),
+                end_time=time(18, 0),
+            )
+        )
+    db.add(
+        Conversation(
+            id=conversation_id,
+            business_id=business_id,
+            channel="chat",
+            status="open",
+            state_json={},
+        )
+    )
+    await db.flush()
+
+    result = await _ask(business_id, conversation_id, db, "this week")
+
+    assert "More times may be open" not in result
+    assert "Showing" in result and "open times on" in result
 
 
 async def test_fully_booked_day_is_not_described_as_partial(db: AsyncSession) -> None:

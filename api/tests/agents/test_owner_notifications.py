@@ -1,0 +1,244 @@
+"""Tests for real-time owner SMS alerts (app.services.owner_notifications).
+
+Covers the three hook points — handoff_to_human (escalation), create_lead
+(lead), create_booking (booking) — plus the underlying gating: no alert
+without an owner phone on file, and no alert when the owner has opted out
+of that specific event. send_sms itself is stubbed so these tests never hit
+the network (same convention as test_send_booking_link.py).
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, date, datetime, time, timedelta
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.context import current_business_id, current_conversation_id, db_session
+from app.agents.tools.booking_tools import create_booking
+from app.agents.tools.lead_tools import create_lead
+from app.agents.tools.messaging import handoff_to_human
+from app.models import (
+    Business,
+    Conversation,
+    Lead,
+    Provider,
+    ProviderAvailability,
+    ServiceCatalogItem,
+)
+from app.services.sms import SmsResult
+
+
+def _future_local_utc(local_hour: int, *, weekday: int, days_ahead: int = 7) -> datetime:
+    """Mirrors test_booking_tools.py's helper of the same name."""
+    import pytz
+
+    local_tz = pytz.timezone("America/Los_Angeles")
+    d = date.today() + timedelta(days=days_ahead)
+    while d.weekday() != weekday:
+        d += timedelta(days=1)
+    return local_tz.localize(datetime.combine(d, time(local_hour, 0))).astimezone(UTC)
+
+
+pytestmark = pytest.mark.asyncio
+
+
+def _business(**settings_overrides) -> Business:
+    settings_json = {"notification_phone": "+12065551234", "booking_mode": "calendar"}
+    settings_json.update(settings_overrides)
+    return Business(
+        id=uuid.uuid4(),
+        name="Test HVAC",
+        timezone="America/Los_Angeles",
+        vertical="hvac",
+        plan="standard",
+        settings_json=settings_json,
+    )
+
+
+def _stub_sms(monkeypatch, module_path: str) -> list[tuple[str, str]]:
+    """Patch send_sms at `module_path` to record (to, body) calls instead of sending."""
+    calls: list[tuple[str, str]] = []
+
+    async def _fake_send_sms(db, to: str, body: str):
+        calls.append((to, body))
+        return SmsResult(ok=True, status="sent", sid="SM_test")
+
+    monkeypatch.setattr(module_path, _fake_send_sms)
+    return calls
+
+
+async def _ctx(db: AsyncSession, business_id, conversation_id=None):
+    tokens = [db_session.set(db), current_business_id.set(str(business_id))]
+    if conversation_id is not None:
+        tokens.append(current_conversation_id.set(str(conversation_id)))
+    return tokens
+
+
+def _reset(tokens: list) -> None:
+    for var, token in zip(
+        [db_session, current_business_id, current_conversation_id], tokens, strict=False
+    ):
+        var.reset(token)
+
+
+async def test_handoff_notifies_owner_when_phone_configured(db: AsyncSession, monkeypatch) -> None:
+    calls = _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+
+    tokens = await _ctx(db, biz.id, conv.id)
+    try:
+        await handoff_to_human.ainvoke(
+            {
+                "reason": "Wants to dispute last invoice.",
+                "trigger": "customer_requested",
+                "customer_name": "Jamie Rivera",
+            }
+        )
+    finally:
+        _reset(tokens)
+
+    assert len(calls) == 1
+    to, body = calls[0]
+    assert to == "+12065551234"
+    assert "Jamie Rivera" in body
+    assert "dispute last invoice" in body
+
+
+async def test_handoff_skips_notification_without_owner_phone(
+    db: AsyncSession, monkeypatch
+) -> None:
+    calls = _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business(notification_phone="")
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+
+    tokens = await _ctx(db, biz.id, conv.id)
+    try:
+        await handoff_to_human.ainvoke({"reason": "Upset caller.", "trigger": "agent_judgment"})
+    finally:
+        _reset(tokens)
+
+    assert calls == []
+
+
+async def test_handoff_skips_notification_when_owner_opted_out_of_escalation_alerts(
+    db: AsyncSession, monkeypatch
+) -> None:
+    calls = _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business(notify_on_escalation=False)
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+
+    tokens = await _ctx(db, biz.id, conv.id)
+    try:
+        await handoff_to_human.ainvoke({"reason": "Upset caller.", "trigger": "agent_judgment"})
+    finally:
+        _reset(tokens)
+
+    assert calls == []
+
+
+async def test_create_lead_notifies_owner(db: AsyncSession, monkeypatch) -> None:
+    calls = _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+
+    tokens = await _ctx(db, biz.id, conv.id)
+    try:
+        await create_lead.ainvoke(
+            {
+                "customer_name": "Sam Lee",
+                "customer_phone": "2065550100",
+                "service_type": "AC Repair",
+                "urgency": "emergency",
+            }
+        )
+    finally:
+        _reset(tokens)
+
+    assert len(calls) == 1
+    to, body = calls[0]
+    assert to == "+12065551234"
+    assert "Sam Lee" in body
+    assert "AC Repair" in body
+    assert "URGENT" in body
+
+
+async def test_create_lead_reuse_path_does_not_double_notify(db: AsyncSession, monkeypatch) -> None:
+    """Calling create_lead twice for the same conversation (the agent's
+    documented retry behavior) must only alert the owner once — the second
+    call takes the "reuse existing lead" branch, which returns before the
+    notify_owner call this test's sibling exercises."""
+    calls = _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+
+    tokens = await _ctx(db, biz.id, conv.id)
+    try:
+        await create_lead.ainvoke(
+            {
+                "customer_name": "Sam Lee",
+                "customer_phone": "2065550100",
+                "service_type": "AC Repair",
+            }
+        )
+        await create_lead.ainvoke(
+            {
+                "customer_name": "Sam Lee",
+                "customer_phone": "2065550100",
+                "service_type": "AC Repair",
+                "preferred_time": "Tuesday afternoon",
+            }
+        )
+    finally:
+        _reset(tokens)
+
+    assert len(calls) == 1
+
+
+async def test_create_booking_notifies_owner(db: AsyncSession, monkeypatch) -> None:
+    calls = _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    provider = Provider(business_id=biz.id, name="Alex Tech", skills_json=[])
+    service = ServiceCatalogItem(business_id=biz.id, name="AC Repair", duration_min=60)
+    db.add_all([biz, provider, service])
+    await db.flush()
+    db.add(
+        ProviderAvailability(
+            provider_id=provider.id, weekday=3, start_time=time(8, 0), end_time=time(17, 0)
+        )
+    )
+    lead = Lead(business_id=biz.id, stage="new", service_id=service.id, source="chat")
+    db.add(lead)
+    await db.flush()
+
+    tokens = await _ctx(db, biz.id)
+    start = _future_local_utc(13, weekday=3)
+    try:
+        result = await create_booking.ainvoke(
+            {
+                "lead_id": str(lead.id),
+                "provider_id": str(provider.id),
+                "service_type": "AC Repair",
+                "start_time": start.isoformat(),
+            }
+        )
+    finally:
+        _reset(tokens)
+
+    assert "Booking confirmed" in result
+    assert len(calls) == 1
+    to, body = calls[0]
+    assert to == "+12065551234"
+    assert "AC Repair" in body

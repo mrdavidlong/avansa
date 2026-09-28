@@ -117,7 +117,43 @@ interface Props {
   live: boolean;
 }
 
-const VALID_TABS = ["services", "availability", "profile", "team", "concierge", "knowledge"];
+const VALID_TABS = [
+  "services",
+  "availability",
+  "profile",
+  "team",
+  "concierge",
+  "knowledge",
+  "notifications",
+];
+
+// Mirrors app.models.NOTIFY_EVENTS on the backend — keep the two in sync.
+const NOTIFY_EVENT_OPTIONS: { key: string; label: string; desc: string; default: boolean }[] = [
+  {
+    key: "escalation",
+    label: "A conversation needs a human",
+    desc: "The AI couldn't resolve something and flagged it for you — the same trigger as the \"Needs Human\" badge.",
+    default: true,
+  },
+  {
+    key: "booking",
+    label: "A new booking is made",
+    desc: "The AI booked an appointment on your calendar.",
+    default: true,
+  },
+  {
+    key: "lead",
+    label: "A new lead comes in",
+    desc: "A customer's info was captured, whether or not it turned into a booking.",
+    default: true,
+  },
+  {
+    key: "every_conversation",
+    label: "Every conversation",
+    desc: "Every single chat or call, even routine ones. Off by default — most owners find this too noisy for a text.",
+    default: false,
+  },
+];
 
 export function SettingsTabs({
   initialBusiness,
@@ -145,6 +181,7 @@ export function SettingsTabs({
         <TabsTrigger value="concierge">Concierge Agent</TabsTrigger>
         <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
         <TabsTrigger value="availability">Appointment Booking</TabsTrigger>
+        <TabsTrigger value="notifications">Notifications</TabsTrigger>
       </TabsList>
       <TabsContent value="profile">
         <ProfileTab
@@ -177,6 +214,9 @@ export function SettingsTabs({
       </TabsContent>
       <TabsContent value="team">
         <TeamTab />
+      </TabsContent>
+      <TabsContent value="notifications">
+        <NotificationsTab initialBusiness={business} live={live} onBusinessChange={setBusiness} />
       </TabsContent>
       <TabsContent value="concierge">
         <VoiceAgentTab
@@ -1273,6 +1313,106 @@ function ProfileTab({
                   {voiceAgentEnabled ? "Saved & AI updated" : "Saved"}
                 </span>
               )}
+            </div>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+// ── Notifications tab ──────────────────────────────────────────────────────
+
+function NotificationsTab({
+  initialBusiness,
+  live,
+  onBusinessChange,
+}: {
+  initialBusiness: Business | null;
+  live: boolean;
+  onBusinessChange: (business: Business) => void;
+}) {
+  const sj = initialBusiness?.settings_json ?? {};
+  const [phone, setPhone] = useState((sj.notification_phone as string) ?? "");
+  const [toggles, setToggles] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    for (const opt of NOTIFY_EVENT_OPTIONS) {
+      const raw = sj[`notify_on_${opt.key}`];
+      initial[opt.key] = typeof raw === "boolean" ? raw : opt.default;
+    }
+    return initial;
+  });
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  async function save() {
+    setSaving(true);
+    try {
+      const patch: Record<string, unknown> = { ...sj, notification_phone: phone };
+      for (const opt of NOTIFY_EVENT_OPTIONS) {
+        patch[`notify_on_${opt.key}`] = toggles[opt.key];
+      }
+      const updated = await api.updateBusiness({ settings_json: patch });
+      onBusinessChange(updated);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 3000);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <h2 className="text-base font-semibold text-slate-900">Notifications</h2>
+      </CardHeader>
+      <CardContent>
+        <div className="flex max-w-lg flex-col gap-5">
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="font-medium text-slate-600">Your cell phone</span>
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              disabled={!live}
+              placeholder="(206) 555-0100"
+              className="rounded-md border border-slate-200 px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-400"
+            />
+            <span className="text-xs text-slate-400">
+              Where we text you real-time alerts. Leave blank to turn off all notifications.
+            </span>
+          </label>
+
+          <div className="flex flex-col gap-3 text-sm">
+            <span className="font-medium text-slate-600">Text me when…</span>
+            {NOTIFY_EVENT_OPTIONS.map((opt) => (
+              <label key={opt.key} className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={toggles[opt.key] ?? opt.default}
+                  onChange={(e) =>
+                    live && setToggles((prev) => ({ ...prev, [opt.key]: e.target.checked }))
+                  }
+                  disabled={!live}
+                  className="mt-0.5 rounded border-slate-300"
+                />
+                <span>
+                  <span className="block font-medium text-slate-800">{opt.label}</span>
+                  <span className="block text-xs text-slate-400">{opt.desc}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+
+          {live && (
+            <div className="flex items-center gap-3 pt-2">
+              <button
+                onClick={save}
+                disabled={saving}
+                className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+              >
+                {saving ? "Saving…" : "Save changes"}
+              </button>
+              {saved && <span className="text-xs text-emerald-600">Saved</span>}
             </div>
           )}
         </div>
