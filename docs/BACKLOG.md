@@ -525,6 +525,37 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   and if so, write the *full* service definition (env vars via `preserve()`,
   the `source` block) from a `railway config pull` snapshot, never a
   hand-written partial file.
+- **Vapi assistant deploy is not part of CI/CD — wanted, not yet built
+  (2026-09-28).** Prompt/tool-schema changes (`concierge.j2`,
+  `agent_config_service.py`, tool docstrings) only reach live phone lines
+  when someone manually runs `make deploy-vapi`
+  (`api/scripts/deploy_vapi_assistant.py`) — no CI/cron trigger, unlike the
+  API (Railway) and dashboard/landing (Vercel), which both auto-deploy on
+  push to `main`. Had to be run by hand against `.env.prod` twice this
+  session (dev, then prod) after the `handoff_to_human` contact-capture fix.
+  Design agreed with the user, not yet implemented:
+  - New job in `.github/workflows/ci.yml` (or a separate workflow),
+    `needs: api` (the existing test job) — the same pytest suite is the only
+    guardrail; `tests/agents/test_agent_config_service.py` (Vapi assistant
+    JSON shape) and `tests/agents/test_handoff_instructions.py`
+    (chat/voice tool-schema parity) are the specific tests that matter here,
+    not a dedicated Vapi test suite.
+  - Gate it on CI passing **and** on Railway's deploy for that exact commit
+    actually succeeding — not CI alone. Reason: `deploy_vapi_assistant.py`
+    talks to Postgres and Vapi directly, not through the API server, so it
+    has no *technical* dependency on Railway being done — but if a change
+    adds a new tool, pushing it live to Vapi before the API container
+    serving `run_vapi_tool_call` actually has that tool wired in creates a
+    real window where a live caller triggers "Unknown tool: X" on an actual
+    call. Needs a "wait for Railway deploy" step (Railway CLI + a
+    `RAILWAY_TOKEN` secret, polling `railway deployment list` for that
+    commit's SUCCESS, with a timeout) before running `deploy_vapi_assistant.py`.
+  - Path-filter the job to only fire when `api/app/agents/**` or
+    `api/scripts/deploy_vapi_assistant.py` change — no need to re-push to
+    Vapi on every unrelated commit.
+  - New GitHub Actions secrets required: prod `VAPI_API_KEY`, prod
+    `DATABASE_URL`, `WEBHOOK_URL`, and `RAILWAY_TOKEN` — a new prod-credential
+    surface in CI, worth naming explicitly when this gets built.
 - **`.github/workflows/ci.yml` excludes `tests/test_api_chat.py`.** That file
   makes real, unmocked, billable LLM calls (see "`test_api_chat.py` makes
   real LLM calls" below) — the opposite of what a deploy gate should depend
