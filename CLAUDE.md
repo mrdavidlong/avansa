@@ -125,7 +125,8 @@ pnpm typecheck
 
 # Landing (static)
 cd web/landing
-python -m http.server 8080
+npx serve -l 8080   # NOT python -m http.server — that ignores vercel.json's
+                    # cleanUrls, so /demo 404s locally but works in prod
 ```
 
 ## Conventions Claude should follow

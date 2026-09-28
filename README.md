@@ -103,7 +103,7 @@ Then open the terminal tabs:
 | 1 — API | `cd api && make dev` | <http://localhost:8000/docs> |
 | 2 — Dashboard | `cd web/app && pnpm dev` | <http://localhost:3000> |
 | 3 — Webhook tunnel *(optional)* | `ngrok http 8000` | forwards a public URL → the API |
-| 4 — Landing *(optional)* | `cd web/landing && python -m http.server 8080` | <http://localhost:8080> |
+| 4 — Landing *(optional)* | `cd web/landing && npx serve -l 8080` | <http://localhost:8080> |
 
 The **webhook tunnel** is only needed when an external service has to reach
 your local API — e.g. Vapi voice calls or Twilio inbound SMS. Copy the public
