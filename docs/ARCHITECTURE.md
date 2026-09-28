@@ -758,17 +758,23 @@ one flat list. Covered by
   `Settings` is built, so `.env` really does populate the process environment.
   No-op in prod (no `.env` file there; Railway's real env vars are never
   overwritten, since `load_dotenv()` defaults to `override=False`).
-- **Service Keys 403 on this LangSmith account; use Personal Access Tokens
-  instead.** Service Keys (the type meant for backend/CI use, not tied to a
-  human login) return `403 Forbidden` on every call here — trace ingestion,
-  reads, even deleting the key itself errors with "Internal server error."
-  Not a plan restriction (checked Plans & Pricing; Service Keys aren't listed
-  as gated) — looks like a bug/limitation on LangSmith's side for this
-  account. Personal Access Tokens work and are what's deployed
+- **Service Keys need the Plus plan; use Personal Access Tokens on Free.**
+  Service Keys (the type meant for backend/CI use, tied to a "service
+  principal" rather than a human login) returned `403 Forbidden` on every
+  call — trace ingestion, reads, even deleting the key itself errored with
+  "Internal server error." Root cause: `Settings → Members` is entirely
+  gated behind the Plus plan ($39/seat/mo), and the Free/Developer plan caps
+  at **1 seat** — the one you're logged in as. A service principal needs a
+  seat to hold a real role; with none available, the key material gets
+  created but the principal it's tied to is never actually provisioned, so
+  every authorized call 403s (and the half-provisioned state is also why
+  deleting it errors). Personal Access Tokens don't need a second seat, so
+  they work fine on Free and are what's deployed
   (`avansa-dev backend tracing (PAT)` / `avansa-prod backend tracing (PAT)`).
   Tradeoff worth knowing: a PAT is tied to the creating user's login, not a
-  service principal — revisit (LangSmith support ticket, or retry once fixed)
-  if that becomes a problem.
+  service principal — revisit only if that becomes a problem, or if a future
+  Plus upgrade (for Engine/Insights/unlimited seats) makes Service Keys
+  worth switching to.
 - **If data-ownership or cost ever matter more than convenience → Langfuse**
   (open-source, self-hostable) is the fallback; our tools are plain functions, so
   switching later is cheap.
