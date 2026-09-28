@@ -223,6 +223,39 @@ read this file via `env $(grep -v '^#' .env.prod | xargs) ...`.
 
 Full runbook in [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md).
 
+## CI/CD
+
+`.github/workflows/ci.yml` runs on every push and PR to `main`, two jobs in parallel:
+
+- **`api`** — `uv sync --extra dev`, then `uv run pytest -v` against everything
+  under [`api/tests/`](api/tests/) (`api/tests/*.py` plus `api/tests/agents/`,
+  ~39 test files) on Python 3.12 (matches `api/Dockerfile`, not the 3.14 local
+  dev venv). Two carve-outs, both commented inline in `ci.yml`:
+  `--ignore=tests/test_api_chat.py` (makes real, billable LLM calls — wrong
+  thing for a deploy gate to depend on) and `-k 'not
+  test_next_available_day_keeps_both_options_on_that_day'` (a pre-existing
+  flaky test tied to wall-clock time). Neither is skipped by `make test`.
+- **`web`** — `pnpm install --frozen-lockfile` + `pnpm typecheck` in `web/app`.
+  Type-checking only — no test suite runs here today.
+
+Neither job runs `ruff`, `mypy`, or `pnpm lint` (pre-existing lint/type debt
+tracked in `docs/BACKLOG.md`).
+
+**What actually gates a deploy:**
+
+- **API (Railway)** — "Wait for CI" is on, so Railway holds a push's deploy
+  until `ci.yml` goes green, then builds `api/Dockerfile`, runs
+  `alembic upgrade head` as a pre-deploy step, and deploys. Auto-deploy on
+  push to `main`.
+- **Dashboard / Landing (Vercel)** — deploy on push to `main` via Vercel's own
+  git integration, **not gated on `ci.yml`** — a typecheck-breaking push still
+  ships. No repo-side config drives this (it's a Vercel project setting), and
+  nothing currently closes this gap.
+- **Vapi (voice assistants)** — not part of this pipeline at all. A prompt or
+  tool-schema change only reaches live phone lines when someone manually runs
+  `make deploy-vapi` (`api/scripts/deploy_vapi_assistant.py`) — no CI/cron
+  trigger.
+
 ---
 
 ## Status
