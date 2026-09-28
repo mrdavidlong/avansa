@@ -650,6 +650,23 @@ class AgentConfigService:
                                         "out-of-scope request, or your own uncertainty."
                                     ),
                                 },
+                                "customer_name": {
+                                    "type": "string",
+                                    "description": (
+                                        "The caller's name, ONLY if not already on file for this "
+                                        "call (e.g. create_lead hasn't already run). Ask once "
+                                        "before escalating; never delay or skip the escalation if "
+                                        "they decline."
+                                    ),
+                                },
+                                "customer_phone": {
+                                    "type": "string",
+                                    "description": (
+                                        "The caller's best callback number, same rule as "
+                                        "customer_name — only if not already on file, and never a "
+                                        "reason to delay or skip the escalation."
+                                    ),
+                                },
                             },
                             "required": ["reason", "trigger"],
                         },

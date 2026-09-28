@@ -101,6 +101,20 @@ async def test_render_system_prompt_contains_owner_instructions(db: AsyncSession
 
 
 @pytest.mark.asyncio
+async def test_render_system_prompt_tells_agent_to_collect_contact_before_handoff(
+    db: AsyncSession, seeded: Business
+) -> None:
+    """Regression: a bare handoff_to_human on a brand-new conversation left
+    the Inbox showing "Unknown customer" with nothing to call back. The
+    rendered prompt must tell the agent to ask for name/phone before
+    escalating when it isn't already on file.
+    """
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
+    assert "best callback number" in prompt
+    assert "customer_name" in prompt and "customer_phone" in prompt
+
+
+@pytest.mark.asyncio
 async def test_render_system_prompt_warm_tone(db: AsyncSession, seeded: Business) -> None:
     prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
     # warm tone block is present

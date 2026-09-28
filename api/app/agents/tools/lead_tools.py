@@ -29,6 +29,59 @@ from app.models import (
 log = structlog.get_logger()
 
 
+async def _find_or_create_customer(db: Any, business_id: Any, name: str, phone: str) -> Customer:
+    """Find a customer by (business_id, phone) or create one.
+
+    Customers are deduped per-business by phone number — the same shape used
+    by create_lead, update_lead_change_request, and handoff_to_human, so a
+    returning customer keeps one record no matter which tool first captured
+    them. Backfills the name onto an existing record if it changed.
+    """
+    existing = await db.execute(
+        select(Customer).where(
+            Customer.business_id == business_id,
+            Customer.phone == phone,
+        )
+    )
+    customer = existing.scalar_one_or_none()
+
+    if customer is None:
+        customer = Customer(business_id=business_id, name=name, phone=phone)
+        db.add(customer)
+        await db.flush()
+        await db.refresh(customer)
+        log.info(
+            "db.customer.insert",
+            business_id=str(business_id),
+            customer_id=str(customer.id),
+            name=customer.name,
+            phone=customer.phone,
+            source=current_source.get(),
+        )
+    elif name and customer.name != name:
+        old_name = customer.name
+        customer.name = name
+        log.info(
+            "db.customer.update",
+            business_id=str(business_id),
+            customer_id=str(customer.id),
+            old_name=old_name,
+            name=customer.name,
+            phone=customer.phone,
+            source=current_source.get(),
+        )
+    else:
+        log.info(
+            "db.customer.reuse",
+            business_id=str(business_id),
+            customer_id=str(customer.id),
+            name=customer.name,
+            phone=customer.phone,
+            source=current_source.get(),
+        )
+    return customer
+
+
 def _backfill_customer_address(customer: Customer, address: str) -> bool:
     """Persist a collected address onto a customer only when none is on file.
 
@@ -160,64 +213,12 @@ async def create_lead(
                         f"Internal instruction: use this exact lead_id when calling create_booking."
                     )
 
-        # Find or create customer by phone.
-        existing_customer = await db.execute(
-            select(Customer).where(
-                Customer.business_id == biz_uuid,
-                Customer.phone == customer_phone,
-            )
-        )
-        customer = existing_customer.scalar_one_or_none()
-
-        if customer is None:
-            customer = Customer(
-                business_id=biz_uuid,
-                name=customer_name,
-                phone=customer_phone,
-                address=address or None,
-            )
-            db.add(customer)
-            await db.flush()
-            await db.refresh(customer)
-            log.info(
-                "db.customer.insert",
-                business_id=business_id,
-                customer_id=str(customer.id),
-                name=customer.name,
-                phone=customer.phone,
-                address=customer.address,
-                source=current_source.get(),
-            )
-        elif customer.name != customer_name and customer_name:
-            old_name = customer.name
-            customer.name = customer_name
-            log.info(
-                "db.customer.update",
-                business_id=business_id,
-                customer_id=str(customer.id),
-                old_name=old_name,
-                name=customer.name,
-                phone=customer.phone,
-                address=customer.address,
-                source=current_source.get(),
-            )
-        else:
-            log.info(
-                "db.customer.reuse",
-                business_id=business_id,
-                customer_id=str(customer.id),
-                name=customer.name,
-                phone=customer.phone,
-                address=customer.address,
-                source=current_source.get(),
-            )
-
-        # Backfill the address onto an existing customer. It's only set above
-        # when the customer is first inserted, so a returning customer (matched
-        # by phone) who supplies an address on a new lead would otherwise never
-        # get it persisted to their customer record — leaving the Leads UI's
-        # Address field ("lead.customer.address") blank even though the agent
-        # collected one.
+        # Find or create customer by phone. Address isn't part of the shared
+        # helper (only create_lead ever collects one), so it's backfilled here
+        # for both a brand-new customer and a returning one matched by phone —
+        # otherwise the Leads UI's Address field ("lead.customer.address")
+        # would stay blank even though the agent collected one.
+        customer = await _find_or_create_customer(db, biz_uuid, customer_name, customer_phone)
         _backfill_customer_address(customer, address)
 
         # Resolve service_type to a ServiceCatalogItem if possible.
@@ -438,23 +439,7 @@ async def update_lead_change_request(
                 "call this tool again with those fields populated."
             )
 
-        existing_customer = await db.execute(
-            select(Customer).where(
-                Customer.business_id == biz_uuid,
-                Customer.phone == customer_phone,
-            )
-        )
-        customer = existing_customer.scalar_one_or_none()
-
-        if customer is None:
-            customer = Customer(
-                business_id=biz_uuid,
-                name=customer_name,
-                phone=customer_phone,
-            )
-            db.add(customer)
-            await db.flush()
-            await db.refresh(customer)
+        customer = await _find_or_create_customer(db, biz_uuid, customer_name, customer_phone)
 
         svc_result = await db.execute(
             select(ServiceCatalogItem).where(

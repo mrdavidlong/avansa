@@ -108,6 +108,46 @@ def test_vapi_description_matches_the_chat_rules(phrase: str) -> None:
     assert phrase in block, f"Vapi handoff description is missing: {phrase}"
 
 
+def test_chat_docstring_tells_the_agent_to_ask_for_contact_info_first() -> None:
+    """Regression: a handoff on a brand-new conversation left "Unknown
+    customer" in the Inbox with nothing to call back — the tool now accepts
+    optional customer_name/customer_phone, but only if the docstring actually
+    tells the agent to collect them (and never block the escalation on it).
+    """
+    doc = _docstring()
+    assert "customer_name" in doc and "customer_phone" in doc
+    assert "only" in doc and "already" in doc, "must be conditioned on not already on file"
+    assert "never" in doc, "must say not to block/delay the escalation over this"
+    assert "customer_name" in handoff_to_human.tool_call_schema.model_fields
+    assert "customer_phone" in handoff_to_human.tool_call_schema.model_fields
+    # Optional: must never gate the escalation itself.
+    assert not handoff_to_human.tool_call_schema.model_fields["customer_name"].is_required()
+    assert not handoff_to_human.tool_call_schema.model_fields["customer_phone"].is_required()
+
+
+def test_vapi_schema_mirrors_the_contact_info_fields() -> None:
+    """Voice must be able to pass the same optional fields as chat.
+
+    Regression guard for the same drift risk as the trigger enum below: a
+    change to the docstring alone would fix the widget and leave the phone
+    agent unable to record a callback name/number at all.
+    """
+    from app.agents.config import agent_config_service as svc
+
+    source = svc.__file__
+    with open(source, encoding="utf-8") as f:
+        text = f.read()
+
+    start = text.index('"name": "handoff_to_human"')
+    end = text.index("\n            ]", start)
+    block = text[start:end]
+    assert '"customer_name"' in block
+    assert '"customer_phone"' in block
+    # Still optional — a required contact field would block escalation when
+    # the customer declines to give their name/number.
+    assert '"required": ["reason", "trigger"]' in block
+
+
 def test_vapi_schema_also_requires_a_trigger_value() -> None:
     """The Vapi tool schema must carry the same closed enum as chat.
 

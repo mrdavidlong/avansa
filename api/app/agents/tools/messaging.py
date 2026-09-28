@@ -16,6 +16,7 @@ from app.agents.context import (
     db_session,
     serialize_session,
 )
+from app.agents.tools.lead_tools import _find_or_create_customer
 from app.agents.tools.tool_logger import write_tool_log
 from app.models import Business, Conversation, Customer, Message, business_booking_link_url
 from app.services.sms import send_sms
@@ -26,7 +27,10 @@ log = structlog.get_logger()
 @tool
 @serialize_session
 async def handoff_to_human(
-    reason: str, trigger: Literal["customer_requested", "agent_judgment"]
+    reason: str,
+    trigger: Literal["customer_requested", "agent_judgment"],
+    customer_name: str = "",
+    customer_phone: str = "",
 ) -> str:
     """Escalate this conversation to a human team member.
 
@@ -58,6 +62,15 @@ async def handoff_to_human(
             other case above (an unresolved complaint, a past-work dispute, an
             out-of-scope request, or your own uncertainty) — cases where you
             decided a human was needed, not the customer.
+        customer_name: The customer's name, ONLY if you don't already have it
+            on file for this conversation (e.g. create_lead hasn't already
+            run). Ask once — "Can I get your name and best callback number so
+            the team can reach you?" — before escalating. Never block the
+            escalation if they decline or you don't get an answer; call this
+            tool anyway without these fields.
+        customer_phone: The customer's best callback number, same rule as
+            customer_name — only needed if not already on file, and never a
+            reason to delay or skip the escalation.
     """
     db = db_session.get()
     business_id = current_business_id.get()
@@ -66,7 +79,12 @@ async def handoff_to_human(
         db=db,
         business_id=business_id,
         tool_name="handoff_to_human",
-        input_data={"reason": reason, "trigger": trigger},
+        input_data={
+            "reason": reason,
+            "trigger": trigger,
+            "customer_name": customer_name,
+            "customer_phone": customer_phone,
+        },
         output_data={"status": "escalated"},
     )
 
@@ -91,6 +109,17 @@ async def handoff_to_human(
         # A fresh escalation is a new problem even if a prior one on this
         # same conversation was already marked handled — always reopen.
         conv.escalation_handled_at = None
+        # Without this, an escalation on a conversation that never ran
+        # create_lead has no name or phone anywhere — the Inbox shows
+        # "Unknown customer" and there is nothing for the team to call back.
+        # Only a Customer is linked here, not a Lead: an escalation isn't
+        # necessarily a service request, so creating one would misrepresent
+        # stage/service data for what might just be a complaint or question.
+        if conv.customer_id is None and customer_name and customer_phone:
+            customer = await _find_or_create_customer(
+                db, UUID(business_id), customer_name, customer_phone
+            )
+            conv.customer_id = customer.id
         await db.flush()
 
     log.info("agent.handoff_to_human", reason=reason, trigger=trigger)

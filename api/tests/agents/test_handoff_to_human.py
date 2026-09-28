@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.context import current_business_id, current_conversation_id, db_session
 from app.agents.tools.messaging import handoff_to_human
-from app.models import Business, Conversation, ToolLog
+from app.models import Business, Conversation, Customer, Lead, ToolLog
 
 pytestmark = pytest.mark.asyncio
 
@@ -39,7 +39,9 @@ async def _seed_conversation(db: AsyncSession, **conv_kwargs) -> Conversation:
     return conv
 
 
-async def _invoke_handoff(db: AsyncSession, conv: Conversation, reason: str, trigger: str) -> str:
+async def _invoke_handoff(
+    db: AsyncSession, conv: Conversation, reason: str, trigger: str, **kwargs
+) -> str:
     """Run the tool with the ContextVars it reads, mirroring the setup in
     test_lead_tools.py (the codebase's convention for invoking a tool
     directly, outside a full agent turn)."""
@@ -47,7 +49,7 @@ async def _invoke_handoff(db: AsyncSession, conv: Conversation, reason: str, tri
     token_biz = current_business_id.set(str(conv.business_id))
     token_conv = current_conversation_id.set(str(conv.id))
     try:
-        return await handoff_to_human.ainvoke({"reason": reason, "trigger": trigger})
+        return await handoff_to_human.ainvoke({"reason": reason, "trigger": trigger, **kwargs})
     finally:
         db_session.reset(token_db)
         current_business_id.reset(token_biz)
@@ -80,6 +82,8 @@ async def test_handoff_writes_a_tool_log(db: AsyncSession) -> None:
     assert rows[0].input_json == {
         "reason": "Asked for a person.",
         "trigger": "customer_requested",
+        "customer_name": "",
+        "customer_phone": "",
     }
     assert rows[0].output_json == {"status": "escalated"}
 
@@ -132,3 +136,81 @@ async def test_reescalating_a_handled_conversation_reopens_it(db: AsyncSession) 
     assert conv.escalation_trigger == "agent_judgment"
     assert conv.escalation_reason == "A new, unrelated complaint."
     assert conv.escalation_handled_at is None
+
+
+async def test_handoff_without_contact_info_leaves_customer_unlinked(
+    db: AsyncSession,
+) -> None:
+    """Regression: the original bug — a bare handoff on a brand-new
+    conversation left the Inbox showing "Unknown customer" with nothing to
+    call back. Confirms the no-args case still behaves exactly like that
+    (i.e. this test would have failed before the fix only if the caller
+    passed name/phone; it documents the baseline the next two tests build on).
+    """
+    conv = await _seed_conversation(db)
+
+    await _invoke_handoff(db, conv, "Wants to speak to someone.", "customer_requested")
+
+    await db.refresh(conv)
+    assert conv.customer_id is None
+
+
+async def test_handoff_with_contact_info_links_a_customer_not_a_lead(
+    db: AsyncSession,
+) -> None:
+    """The actual fix: given name+phone on an unlinked conversation, a
+    Customer is created and linked so the team has someone to call back — but
+    no Lead is created, since an escalation isn't necessarily a service
+    request.
+    """
+    conv = await _seed_conversation(db)
+
+    await _invoke_handoff(
+        db,
+        conv,
+        "Wants to speak to someone.",
+        "customer_requested",
+        customer_name="Jamie Rivera",
+        customer_phone="555-0199",
+    )
+
+    await db.refresh(conv)
+    assert conv.customer_id is not None
+    customer = await db.get(Customer, conv.customer_id)
+    assert customer is not None
+    assert customer.name == "Jamie Rivera"
+    assert customer.phone == "555-0199"
+
+    lead_count = await db.execute(select(Lead).where(Lead.business_id == conv.business_id))
+    assert lead_count.scalars().all() == []
+
+
+async def test_handoff_ignores_contact_info_when_already_linked(db: AsyncSession) -> None:
+    """A conversation that already ran create_lead has a customer on file —
+    contact args on a later handoff must not overwrite it or create a
+    duplicate Customer row.
+    """
+    conv = await _seed_conversation(db)
+    existing = Customer(business_id=conv.business_id, name="Original Name", phone="555-0100")
+    db.add(existing)
+    await db.flush()
+    conv.customer_id = existing.id
+    await db.flush()
+
+    await _invoke_handoff(
+        db,
+        conv,
+        "Wants to speak to someone.",
+        "customer_requested",
+        customer_name="Someone Else",
+        customer_phone="555-0200",
+    )
+
+    await db.refresh(conv)
+    assert conv.customer_id == existing.id
+    await db.refresh(existing)
+    assert existing.name == "Original Name"
+    assert existing.phone == "555-0100"
+
+    customers = await db.execute(select(Customer).where(Customer.business_id == conv.business_id))
+    assert len(customers.scalars().all()) == 1
