@@ -32,7 +32,9 @@ existing `handoff_to_human` tool.
 ## Step 3 — the tool writes the escalation
 - [x] `handoff_to_human` gains `trigger`, writes the columns, guards non-UUID conv id
 - [x] Vapi tool schema in `agent_config_service.py` kept in step
-- [ ] redeploy prod Vapi assistants — **BLOCKED on checkpoint 2 approval**
+- [x] redeploy prod Vapi assistants — ran 2026-09-27, `deployed=8 skipped=0 failed=0`
+      (Glow Med Spa, Mike's HVAC, NuMe Aesthetics, Pacific Northwest Golf Centers,
+      Sam Income Tax, Smith & Partners, Sunrise Dental of Bellevue, Vision Plus)
 
 ## Step 4 — API
 - [x] schemas: 4 fields on `ConversationRead`, new `ConversationUpdate`
@@ -75,14 +77,17 @@ existing `handoff_to_human` tool.
       items (both explicitly deferred per the user's request)
 
 ## Blocked — needs explicit approval
-- [ ] **Vapi prod redeploy** (`make deploy-vapi` against `.env.prod`) — blocked by
-      the auto-mode classifier as a production deploy action. Tool schema for
-      `handoff_to_human` gained a required `trigger` field; every live phone
-      assistant is running the OLD schema (no `trigger`) until this runs. Chat
-      is unaffected (renders fresh per request). Run manually:
-      `cd api && set -a && . ./.env.prod && set +a && uv run make deploy-vapi`
-      then diff live `GET https://api.vapi.ai/assistant/{id}` against
-      `render_vapi_assistant(...)` per business.
+- [x] **Vapi prod redeploy** — ran 2026-09-27 with explicit go-ahead
+      (`cd api && set -a && . ./.env.prod && set +a && uv run make deploy-vapi`),
+      `deployed=8 skipped=0 failed=0`. Every live phone assistant now has the
+      `trigger`-bearing `handoff_to_human` schema.
+      - [x] follow-up: diffed live `GET https://api.vapi.ai/assistant/{id}` against
+            `render_vapi_assistant(...)` for Mike's HVAC and Sunrise Dental of
+            Bellevue — both MATCH (system prompt, tools, model, voice, server
+            URL all identical). No drift from this deploy. Ad hoc script only,
+            not committed (per BACKLOG's "No automated check that live Vapi
+            assistants match the rendered prompt" — a permanent
+            `scripts/check_vapi_drift.py` is still open there).
 
 ## Final state (2026-09-26)
 - 488 backend tests pass (started at 473 pre-checkpoint-1 baseline + 15 new)

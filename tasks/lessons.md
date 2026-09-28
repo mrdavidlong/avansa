@@ -1085,3 +1085,55 @@ optional manual step for the founder.
    business at once; `--business-id` pushes one. Prefer per-business pushes
    when only some are stale, so an unrelated business's line doesn't change
    as a side effect of an unrelated fix.
+
+---
+
+## L22 — Run the `plan`/dry-run step of any infra-apply tool before the `apply` step, even when the generated config "looks" correct
+
+**Trigger:** using an infra-as-code or config-migration tool against a
+service that already has live, hand-configured state (env vars, source
+connections, settings never expressed as code before) — Railway
+`config migrate`/`config apply`, Terraform, Pulumi, any tool that
+diffs "desired state" against "actual state" and reconciles by deleting
+what's not declared.
+
+**Mistake to avoid:** trusting that a generated config file is safe to
+apply because it round-trips the fields you know about (service name,
+`preDeploy` command) and reads as correct on inspection. These tools
+typically treat *omission* as *desired absence* — anything not in the
+file is something the tool believes should be deleted, not left alone.
+A first-time IaC adoption for an existing service almost never captures
+100% of that service's live state (env vars, integrations, connections)
+on the first generation pass.
+
+**Specific instance:** `railway config migrate` generated
+`.railway/railway.ts` for the `avansa` API service. The file looked
+right after fixing a service-name typo. Running `railway config plan`
+(the tool's own dry-run) before `apply` showed "0 to add, 2 to change,
+**30 to destroy**" — it would have deleted all 30 production
+environment variables and disconnected the GitHub source repo
+connection, because the generated file never declared them. Caught
+before anything was applied; pivoted to a simpler dashboard-native
+setting instead (docs/BACKLOG.md, docs/PRODUCTION_SETUP.md).
+
+**Rule:**
+
+1. **Never run an `apply`/`up`/`push` step against live infra without
+   first running that same tool's own `plan`/`diff`/`--dry-run` step**
+   — not a manual read-through of the generated file. The tool knows
+   its own reconciliation semantics; a human read of "does this file
+   look right" cannot substitute for it.
+2. **A file "round-tripping the fields you already thought about" is
+   not evidence it's complete.** The dangerous gaps are exactly the
+   fields you didn't think to check (secrets, connections, integrations)
+   — the same blind spot that produced the incomplete file in the
+   first place will also produce a false sense of review confidence.
+3. **If the plan shows any destroy count on state you didn't
+   explicitly intend to remove, stop and find a narrower path** (a
+   native dashboard setting, a scoped flag, hand-preserving the
+   untouched fields) rather than trying to patch the generated file
+   into completeness under time pressure.
+4. **Report the near-miss plainly, including the exact blast radius
+   the plan revealed** ("would have deleted 30 env vars and
+   disconnected the GitHub source") — this is the kind of thing that
+   should never be discovered after the fact by the user.
