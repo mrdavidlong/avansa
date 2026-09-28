@@ -1,6 +1,6 @@
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { type Booking } from "@/lib/api";
+import { type Booking, type Conversation } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 import Link from "next/link";
 import { BookingsTable } from "./bookings-table";
@@ -8,16 +8,24 @@ import { requireAuth } from "@/lib/require-auth";
 
 async function getBookings(): Promise<{
   bookings: Partial<Booking>[];
+  conversations: Partial<Conversation>[];
 }> {
   try {
-    const bookings = await (await serverApi()).listBookings(false);
-    return { bookings };
+    const sapi = await serverApi();
+    // Conversations are fetched unfiltered (not just escalation_status:
+    // needs_review) so the Needs Human toggle can flip a booking's state in
+    // either direction, not just off.
+    const [bookings, conversations] = await Promise.all([
+      sapi.listBookings(false),
+      sapi.listConversations(),
+    ]);
+    return { bookings, conversations };
   } catch (err) {
     // Surface real failures in Vercel runtime logs instead of masking with
     // demo data. Empty result + visible log line is much clearer than
     // hardcoded fake rows that look like a working dashboard.
     console.error("[bookings/page] failed to load bookings:", err);
-    return { bookings: [] };
+    return { bookings: [], conversations: [] };
   }
 }
 
@@ -30,7 +38,7 @@ export default async function BookingsPage({
   requireAuth();
   const params = await searchParams;
   const activeView = params?.view === "past" ? "past" : "upcoming";
-  const { bookings: allBookings } = await getBookings();
+  const { bookings: allBookings, conversations } = await getBookings();
   const now = Date.now();
   const upcomingBookings = allBookings
     .filter((booking) => !booking.end_time || new Date(booking.end_time).getTime() >= now)
@@ -85,7 +93,12 @@ export default async function BookingsPage({
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
-            <BookingsTable bookings={bookings} live={true} activeView={activeView} />
+            <BookingsTable
+              bookings={bookings}
+              conversations={conversations}
+              live={true}
+              activeView={activeView}
+            />
           </div>
         </CardContent>
       </Card>

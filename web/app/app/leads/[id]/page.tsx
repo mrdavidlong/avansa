@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { type Booking, type Lead, type LeadStage, type ConversationWithMessages } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
+import { EscalationToggle } from "@/components/escalation-toggle";
 import { TranscriptRefresh } from "./transcript-refresh";
 import { requireAuth } from "@/lib/require-auth";
 
@@ -212,6 +213,17 @@ export default async function LeadDetailPage({
                     >
                       {lead.stage}
                     </span>
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between py-2">
+                  <dt className="text-slate-500">Needs Human</dt>
+                  <dd>
+                    <EscalationToggle
+                      conversationId={conversation?.id ?? null}
+                      status={conversation?.escalation_status}
+                      trigger={conversation?.escalation_trigger}
+                      reason={conversation?.escalation_reason}
+                    />
                   </dd>
                 </div>
                 {lead.customer && (

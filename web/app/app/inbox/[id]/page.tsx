@@ -1,9 +1,9 @@
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { type ConversationWithMessages, type Lead } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
+import { EscalationToggle } from "@/components/escalation-toggle";
 import { requireAuth } from "@/lib/require-auth";
 import { sentimentPresentation } from "@/lib/sentiment";
 
@@ -68,13 +68,6 @@ export default async function InboxConversationPage({
   requireAuth();
   const { id } = await params;
 
-  // Closes over id for the server action below.
-  async function markHandled() {
-    "use server";
-    await (await serverApi()).updateConversation(id, { escalation_status: "handled" });
-    redirect(`/inbox/${id}`);
-  }
-
   let conversation: ConversationWithMessages;
   let lead: Lead | null = null;
   let tz: string | null = null;
@@ -133,14 +126,14 @@ export default async function InboxConversationPage({
           {conversation.escalation_reason && (
             <div className="mt-1">{conversation.escalation_reason}</div>
           )}
-          <form action={markHandled} className="mt-2">
-            <button
-              type="submit"
-              className="rounded-md bg-amber-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800 transition-colors"
-            >
-              Mark handled
-            </button>
-          </form>
+          <div className="mt-2">
+            <EscalationToggle
+              conversationId={conversation.id}
+              status={conversation.escalation_status}
+              trigger={conversation.escalation_trigger}
+              reason={conversation.escalation_reason}
+            />
+          </div>
         </div>
       )}
 
@@ -276,16 +269,23 @@ export default async function InboxConversationPage({
                   </>
                 )}
               </div>
-              {conversation.escalation_status === "handled" && (
-                <div className="flex items-center justify-between py-2">
-                  <dt className="text-slate-500">Escalation</dt>
-                  <dd className="text-right text-xs text-slate-500">
-                    Handled
-                    {conversation.escalation_handled_at &&
-                      ` ${formatDate(conversation.escalation_handled_at, tz)}`}
-                  </dd>
-                </div>
-              )}
+              <div className="flex items-center justify-between py-2">
+                <dt className="text-slate-500">Needs Human</dt>
+                <dd className="text-right">
+                  <EscalationToggle
+                    conversationId={conversation.id}
+                    status={conversation.escalation_status}
+                    trigger={conversation.escalation_trigger}
+                    reason={conversation.escalation_reason}
+                  />
+                  {conversation.escalation_status === "handled" &&
+                    conversation.escalation_handled_at && (
+                      <div className="mt-0.5 text-xs text-slate-400">
+                        Handled {formatDate(conversation.escalation_handled_at, tz)}
+                      </div>
+                    )}
+                </dd>
+              </div>
               <div className="flex items-center justify-between py-2">
                 <dt className="text-slate-500">Customer</dt>
                 <dd className="text-right font-medium text-slate-800">

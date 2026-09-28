@@ -2,8 +2,9 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { type BookingStatus, type Lead } from "@/lib/api";
+import { type BookingStatus, type Conversation, type Lead } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
+import { EscalationToggle } from "@/components/escalation-toggle";
 import { requireAuth } from "@/lib/require-auth";
 
 const statusBadgeClass: Record<BookingStatus, string> = {
@@ -155,6 +156,7 @@ export default async function BookingDetailPage({
 
   let booking;
   let lead: Lead | null = null;
+  let conversation: Conversation | null = null;
 
   try {
     const sapi = await serverApi();
@@ -163,6 +165,13 @@ export default async function BookingDetailPage({
       // Conversation summary lives on the lead; surface it here so owners
       // can read the call/chat context without bouncing to /leads.
       lead = await sapi.getLead(booking.lead_id).catch(() => null);
+      // Most-recently-updated conversation for this lead, matching the join
+      // pattern used on the Leads/Bookings list pages and the Lead detail
+      // page (the API already orders by updated_at desc).
+      const conversations = await sapi
+        .listConversations({ leadId: booking.lead_id })
+        .catch(() => []);
+      conversation = conversations[0] ?? null;
     }
   } catch {
     return (
@@ -258,6 +267,19 @@ export default async function BookingDetailPage({
                       >
                         {booking.lead_id.slice(0, 8)}
                       </Link>
+                    </dd>
+                  </div>
+                )}
+                {booking.lead_id && (
+                  <div className="flex justify-between py-2.5">
+                    <dt className="text-slate-500">Needs Human</dt>
+                    <dd>
+                      <EscalationToggle
+                        conversationId={conversation?.id ?? null}
+                        status={conversation?.escalation_status}
+                        trigger={conversation?.escalation_trigger}
+                        reason={conversation?.escalation_reason}
+                      />
                     </dd>
                   </div>
                 )}

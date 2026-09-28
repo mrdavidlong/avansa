@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type Booking, type Lead } from "@/lib/api";
+import { type Booking, type Conversation, type Lead } from "@/lib/api";
+import { EscalationToggle } from "@/components/escalation-toggle";
 
 // All formatters take an explicit business timezone (`tz`). Passing undefined
 // to toLocaleString falls back to the browser timezone, which is wrong for an
@@ -88,19 +89,40 @@ function buildBookingsByLead(bookings: Partial<Booking>[]) {
     }, new Map<string, Partial<Booking>>());
 }
 
+// A lead can have more than one conversation (e.g. an initial chat plus a
+// later call) — most-recently-updated wins, matching what the Lead detail
+// page already shows as conversations[0] (server-ordered updated_at desc).
+function buildConversationByLead(conversations: Partial<Conversation>[]) {
+  return [...conversations]
+    .sort((a, b) => {
+      const aTime = a.updated_at ? new Date(a.updated_at).getTime() : 0;
+      const bTime = b.updated_at ? new Date(b.updated_at).getTime() : 0;
+      return bTime - aTime;
+    })
+    .reduce((byLead, conv) => {
+      if (conv.lead_id && !byLead.has(conv.lead_id)) {
+        byLead.set(conv.lead_id, conv);
+      }
+      return byLead;
+    }, new Map<string, Partial<Conversation>>());
+}
+
 export function LeadsTable({
   leads,
   bookings,
+  conversations,
   live,
   tz,
 }: {
   leads: Partial<Lead>[];
   bookings: Partial<Booking>[];
+  conversations: Partial<Conversation>[];
   live: boolean;
   tz: string | null;
 }) {
   const router = useRouter();
   const bookingsByLead = buildBookingsByLead(bookings);
+  const conversationByLead = buildConversationByLead(conversations);
 
   return (
     <table className="w-full min-w-[860px] text-sm">
@@ -112,12 +134,14 @@ export function LeadsTable({
           <th className="px-5 py-3 font-medium">Source</th>
           <th className="px-5 py-3 font-medium">Service</th>
           <th className="px-5 py-3 font-medium">Booking</th>
+          <th className="px-5 py-3 font-medium">Needs Human</th>
           <th className="px-5 py-3 font-medium">Created</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-slate-100">
         {leads.map((lead) => {
           const booking = lead.id ? bookingsByLead.get(lead.id) : undefined;
+          const conversation = lead.id ? conversationByLead.get(lead.id) : undefined;
           return (
             <tr
               key={lead.id}
@@ -196,6 +220,15 @@ export function LeadsTable({
                   return "—";
                 })()}
               </td>
+              <td className="px-5 py-3" onClick={(e) => e.stopPropagation()}>
+                <EscalationToggle
+                  conversationId={conversation?.id ?? null}
+                  status={conversation?.escalation_status}
+                  trigger={conversation?.escalation_trigger}
+                  reason={conversation?.escalation_reason}
+                  size="sm"
+                />
+              </td>
               <td className="px-5 py-3 text-xs text-slate-500">
                 {renderDateTime(lead.created_at, tz)}
               </td>
@@ -204,7 +237,7 @@ export function LeadsTable({
         })}
         {leads.length === 0 && (
           <tr>
-            <td colSpan={7} className="px-5 py-8 text-center text-sm text-slate-400">
+            <td colSpan={8} className="px-5 py-8 text-center text-sm text-slate-400">
               No leads yet.
             </td>
           </tr>

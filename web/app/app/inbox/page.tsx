@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { type Conversation } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
+import { EscalationToggle } from "@/components/escalation-toggle";
 import { requireAuth } from "@/lib/require-auth";
 import { SENTIMENT_ORDER, sentimentPresentation } from "@/lib/sentiment";
 
@@ -131,35 +132,6 @@ function SentimentCell({
     </Link>
   ) : (
     body
-  );
-}
-
-/**
- * "Needs human" badge for one row. Blank (not a badge) when nothing is
- * flagged — most conversations never need this column to say anything.
- */
-function EscalationCell({
-  status,
-  trigger,
-  reason,
-}: {
-  status: string | null | undefined;
-  trigger: string | null | undefined;
-  reason: string | null | undefined;
-}) {
-  if (status !== "needs_review") {
-    return <span className="text-slate-300">—</span>;
-  }
-  const triggerLabel =
-    trigger === "customer_requested" ? "Customer asked for a person" : "AI flagged this one";
-  const tooltip = [triggerLabel, reason].filter(Boolean).join("\n\n");
-  return (
-    <span
-      className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700"
-      title={tooltip}
-    >
-      Needs human
-    </span>
   );
 }
 
@@ -342,10 +314,12 @@ export default async function InboxPage({
                     )}
                   </td>
                   <td className="px-5 py-3">
-                    <EscalationCell
+                    <EscalationToggle
+                      conversationId={conversation.id ?? null}
                       status={conversation.escalation_status}
                       trigger={conversation.escalation_trigger}
                       reason={conversation.escalation_reason}
+                      size="sm"
                     />
                   </td>
                   <td className="max-w-xl px-5 py-3 text-slate-600">

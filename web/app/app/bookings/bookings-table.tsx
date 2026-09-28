@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type Booking } from "@/lib/api";
+import { type Booking, type Conversation } from "@/lib/api";
+import { EscalationToggle } from "@/components/escalation-toggle";
 
 // All formatters take an explicit `tz` (IANA timezone of the owning business)
 // so the dashboard renders booking times in business-local. Passing `undefined`
@@ -52,16 +53,37 @@ function renderCreated(iso: string | undefined, tz: string | null | undefined) {
   );
 }
 
+// A lead can have more than one conversation — most-recently-updated wins.
+// Same join pattern as leads-table.tsx's buildConversationByLead, keyed off
+// booking.lead_id since a Booking has no direct conversation link.
+function buildConversationByLead(conversations: Partial<Conversation>[]) {
+  return [...conversations]
+    .sort((a, b) => {
+      const aTime = a.updated_at ? new Date(a.updated_at).getTime() : 0;
+      const bTime = b.updated_at ? new Date(b.updated_at).getTime() : 0;
+      return bTime - aTime;
+    })
+    .reduce((byLead, conv) => {
+      if (conv.lead_id && !byLead.has(conv.lead_id)) {
+        byLead.set(conv.lead_id, conv);
+      }
+      return byLead;
+    }, new Map<string, Partial<Conversation>>());
+}
+
 export function BookingsTable({
   bookings,
+  conversations,
   live,
   activeView,
 }: {
   bookings: Partial<Booking>[];
+  conversations: Partial<Conversation>[];
   live: boolean;
   activeView: string;
 }) {
   const router = useRouter();
+  const conversationByLead = buildConversationByLead(conversations);
 
   return (
     <table className="w-full min-w-[1080px] text-sm">
@@ -77,16 +99,19 @@ export function BookingsTable({
           <th className="px-5 py-3 font-medium">Status</th>
           <th className="px-5 py-3 font-medium">Sync</th>
           <th className="px-5 py-3 font-medium">System</th>
+          <th className="px-5 py-3 font-medium">Needs Human</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-slate-100">
         {bookings.length === 0 ? (
           <tr>
-            <td colSpan={10} className="px-5 py-8 text-center text-sm text-slate-400">
+            <td colSpan={11} className="px-5 py-8 text-center text-sm text-slate-400">
               No {activeView} bookings.
             </td>
           </tr>
-        ) : bookings.map((b) => (
+        ) : bookings.map((b) => {
+          const conversation = b.lead_id ? conversationByLead.get(b.lead_id) : undefined;
+          return (
           <tr
             key={b.id}
             id={b.id ? `booking-${b.id}` : undefined}
@@ -159,8 +184,18 @@ export function BookingsTable({
             <td className="px-5 py-3 text-slate-600">
               {b.external_system ?? "—"}
             </td>
+            <td className="px-5 py-3" onClick={(e) => e.stopPropagation()}>
+              <EscalationToggle
+                conversationId={conversation?.id ?? null}
+                status={conversation?.escalation_status}
+                trigger={conversation?.escalation_trigger}
+                reason={conversation?.escalation_reason}
+                size="sm"
+              />
+            </td>
           </tr>
-        ))}
+          );
+        })}
       </tbody>
     </table>
   );
