@@ -123,7 +123,9 @@ async def test_get_availability_respects_request_limit(db: AsyncSession, seeded:
 
 
 @pytest.mark.asyncio
-async def test_get_availability_respects_existing_booking(db: AsyncSession, seeded: Business) -> None:
+async def test_get_availability_respects_existing_booking(
+    db: AsyncSession, seeded: Business
+) -> None:
     """Slots that overlap an existing booking are excluded."""
     import pytz
 
@@ -166,7 +168,9 @@ async def test_get_availability_respects_existing_booking(db: AsyncSession, seed
 
 
 @pytest.mark.asyncio
-async def test_get_availability_respects_appointment_gap(db: AsyncSession, seeded: Business) -> None:
+async def test_get_availability_respects_appointment_gap(
+    db: AsyncSession, seeded: Business
+) -> None:
     """Availability should not offer slots that booking creation would reject."""
     import pytz
 
@@ -208,6 +212,78 @@ async def test_get_availability_respects_appointment_gap(db: AsyncSession, seede
         assert not (slot.start < busy_end and slot.end > busy_start), (
             f"Slot {slot.label()} overlaps appointment gap around existing booking"
         )
+
+
+@pytest.mark.asyncio
+async def test_get_availability_pads_the_lead_time_from_now(db: AsyncSession) -> None:
+    """Regression for BACKLOG.md #9: a slot starting a few minutes from now used
+    to be offered as long as it was technically in the future — no padding from
+    "now" itself, only between existing bookings. Seed a business open all day
+    both today and tomorrow (today's actual weekday, whatever day the suite
+    runs on, plus tomorrow's — so a suite run near midnight still has slots
+    left to find rather than hitting the unrelated end-of-day edge already
+    documented in BACKLOG.md) and assert every returned slot respects the same
+    appointment_gap padding already enforced around bookings, with the
+    earliest one landing right at that boundary.
+    """
+    import pytz
+
+    # Deliberately large: without the fix, the worst-case coincidental gap
+    # between "now" and the next 30-min grid slot (crossing the day-end/day-
+    # start boundary) is at most ~1h, so a 3h gap fails deterministically
+    # pre-fix regardless of what time of day the suite runs.
+    gap_min = 180
+    biz_id, provider_id, service_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    db.add(
+        Business(
+            id=biz_id,
+            name="Test HVAC",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="starter",
+            settings_json={"appointment_gap_min": gap_min},
+        )
+    )
+    db.add(
+        ServiceCatalogItem(id=service_id, business_id=biz_id, name="AC Tune-Up", duration_min=60)
+    )
+    db.add(Provider(id=provider_id, business_id=biz_id, name="Mike", skills_json=[]))
+    today = date.today()
+    tomorrow = today + timedelta(days=1)
+    for weekday in {today.weekday(), tomorrow.weekday()}:
+        db.add(
+            ProviderAvailability(
+                provider_id=provider_id,
+                weekday=weekday,
+                start_time=time(0, 0),
+                end_time=time(23, 59),
+            )
+        )
+    await db.flush()
+
+    adapter = NativeCalendarAdapter(db)
+    slots = await adapter.get_availability(
+        AvailabilityRequest(
+            business_id=str(biz_id),
+            service_id=str(service_id),
+            date_range_start=today,
+            date_range_end=tomorrow,
+        )
+    )
+
+    tz = pytz.timezone("America/Los_Angeles")
+    earliest_bookable = datetime.now(timezone.utc) + timedelta(minutes=gap_min)
+    assert slots, "expected at least one slot in the next day"
+    for slot in slots:
+        assert slot.start > earliest_bookable, (
+            f"Slot {slot.start.astimezone(tz)} starts inside the {gap_min}min lead-time "
+            f"window from now ({earliest_bookable.astimezone(tz)})"
+        )
+    # The earliest slot must land on the next 30-min grid line at/after the
+    # boundary, not merely "somewhere in the future" — proves the padding is
+    # exactly enforced, not coincidentally satisfied by a wide-open window.
+    earliest_slot = min(slots, key=lambda s: s.start)
+    assert earliest_slot.start - earliest_bookable < timedelta(minutes=30)
 
 
 @pytest.mark.asyncio

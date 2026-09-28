@@ -45,6 +45,7 @@ class NativeCalendarAdapter(BookingAdapter):
 
         # Load the service to get duration.
         from uuid import UUID as _UUID
+
         service = await db.get(ServiceCatalogItem, _UUID(request.service_id))
         if service is None:
             log.warning("availability.service_not_found", service_id=request.service_id)
@@ -66,7 +67,9 @@ class NativeCalendarAdapter(BookingAdapter):
             limit=request.limit,
             local_start_hour=request.local_start_hour,
             local_end_hour=request.local_end_hour,
-            after_start_time=request.after_start_time.isoformat() if request.after_start_time else None,
+            after_start_time=request.after_start_time.isoformat()
+            if request.after_start_time
+            else None,
         )
 
         # Load providers for this business.
@@ -125,13 +128,18 @@ class NativeCalendarAdapter(BookingAdapter):
             current_bookings = [b for b in existing_bookings if str(b.id) in excluded]
             existing_bookings = [b for b in existing_bookings if str(b.id) not in excluded]
             for b in current_bookings:
-                start_utc = b.start_time if b.start_time.tzinfo else b.start_time.replace(tzinfo=timezone.utc)
+                start_utc = (
+                    b.start_time
+                    if b.start_time.tzinfo
+                    else b.start_time.replace(tzinfo=timezone.utc)
+                )
                 current_slot_keys.add((str(b.provider_id), start_utc))
         # Group by provider_id for fast lookup.
         # Treat naive datetimes as UTC (SQLite test DB doesn't persist tzinfo).
         # Inflate each booking with the same appointment gap enforced at booking
         # creation time so we never offer a slot that create_booking rejects.
         appointment_gap = timedelta(minutes=business_appointment_gap_min(business))
+
         def _utc(dt: datetime) -> datetime:
             return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
@@ -152,8 +160,12 @@ class NativeCalendarAdapter(BookingAdapter):
                         "provider_id": str(b.provider_id),
                         "start_utc": _utc(b.start_time).isoformat(),
                         "end_utc": _utc(b.end_time).isoformat(),
-                        "start_local": _utc(b.start_time).astimezone(tz).strftime("%a %b %-d %-I:%M %p %Z"),
-                        "end_local": _utc(b.end_time).astimezone(tz).strftime("%a %b %-d %-I:%M %p %Z"),
+                        "start_local": _utc(b.start_time)
+                        .astimezone(tz)
+                        .strftime("%a %b %-d %-I:%M %p %Z"),
+                        "end_local": _utc(b.end_time)
+                        .astimezone(tz)
+                        .strftime("%a %b %-d %-I:%M %p %Z"),
                         "status": b.status,
                     }
                     for b in existing_bookings
@@ -166,6 +178,12 @@ class NativeCalendarAdapter(BookingAdapter):
         skipped_overlap: int = 0
         skipped_past: int = 0
         now_utc = datetime.now(timezone.utc)
+        # A slot starting within the gap/travel-time window from right now isn't
+        # realistically bookable — this is the same appointment_gap already padded
+        # between existing bookings (BACKLOG.md #9), just anchored to "now" instead
+        # of a neighboring booking. Businesses with no gap configured (default 0,
+        # e.g. in-office verticals that book back-to-back) see no change.
+        earliest_bookable_utc = now_utc + appointment_gap
         limit = request.limit if request.limit and request.limit > 0 else None
         after_start_utc = None
         if request.after_start_time is not None:
@@ -200,7 +218,7 @@ class NativeCalendarAdapter(BookingAdapter):
                         slot_start_utc = tz.localize(slot_start_local).astimezone(timezone.utc)
                         slot_end_utc = tz.localize(slot_end_local).astimezone(timezone.utc)
 
-                        if slot_start_utc <= now_utc:
+                        if slot_start_utc <= earliest_bookable_utc:
                             skipped_past += 1
                             log.debug(
                                 "availability.slot_past",
@@ -209,6 +227,7 @@ class NativeCalendarAdapter(BookingAdapter):
                                 start_local=slot_start_local.strftime("%a %b %-d %-I:%M %p"),
                                 now_utc=now_utc.isoformat(),
                                 now_local=now_utc.astimezone(tz).strftime("%a %b %-d %-I:%M %p %Z"),
+                                earliest_bookable_utc=earliest_bookable_utc.isoformat(),
                             )
                             slot_start_local += timedelta(minutes=30)
                             continue
