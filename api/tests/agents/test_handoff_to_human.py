@@ -185,6 +185,59 @@ async def test_handoff_with_contact_info_links_a_customer_not_a_lead(
     assert lead_count.scalars().all() == []
 
 
+async def test_handoff_without_contact_info_does_not_promise_a_followup(
+    db: AsyncSession,
+) -> None:
+    """Regression: production showed the agent telling a customer 'a team
+    member will follow up shortly' right after the customer interrupted the
+    phone-number question to ask for a human — so nobody could actually call
+    them back. The tool's return value must not contain that promise when no
+    callback number made it onto the conversation.
+    """
+    conv = await _seed_conversation(db)
+
+    result = await _invoke_handoff(db, conv, "Wants to speak to someone.", "customer_requested")
+
+    assert "follows up with you shortly" not in result
+    assert "no callback number" in result
+
+
+async def test_handoff_with_contact_info_promises_a_followup(db: AsyncSession) -> None:
+    """The counterpart: a callback number captured in this same call is
+    enough to make the normal follow-up promise."""
+    conv = await _seed_conversation(db)
+
+    result = await _invoke_handoff(
+        db,
+        conv,
+        "Wants to speak to someone.",
+        "customer_requested",
+        customer_name="Jamie Rivera",
+        customer_phone="555-0199",
+    )
+
+    assert "follows up with you shortly" in result
+
+
+async def test_handoff_with_already_linked_customer_promises_a_followup(
+    db: AsyncSession,
+) -> None:
+    """A conversation that already has a customer on file (e.g. create_lead
+    ran earlier this call) still has a real callback number even though this
+    handoff call correctly passes none — the model was told not to re-collect
+    it. Must not be mistaken for "no callback number on file"."""
+    conv = await _seed_conversation(db)
+    existing = Customer(business_id=conv.business_id, name="Jamie Rivera", phone="555-0100")
+    db.add(existing)
+    await db.flush()
+    conv.customer_id = existing.id
+    await db.flush()
+
+    result = await _invoke_handoff(db, conv, "Wants to speak to someone.", "customer_requested")
+
+    assert "follows up with you shortly" in result
+
+
 async def test_handoff_ignores_contact_info_when_already_linked(db: AsyncSession) -> None:
     """A conversation that already ran create_lead has a customer on file —
     contact args on a later handoff must not overwrite it or create a

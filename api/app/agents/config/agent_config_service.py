@@ -633,7 +633,9 @@ class AgentConfigService:
                             "booked or handled everything else on the call — do not just answer "
                             "in words with nothing recorded. Do NOT escalate when the customer has "
                             "only said they are unhappy without saying why — "
-                            "ask what is going on first."
+                            "ask what is going on first. The tool's return value tells you "
+                            "exactly what to say next — follow it exactly, and never promise "
+                            "a follow-up yourself if no callback number ended up on file."
                         ),
                         "parameters": {
                             "type": "object",

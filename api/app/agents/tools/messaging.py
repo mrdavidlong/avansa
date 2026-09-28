@@ -68,7 +68,9 @@ async def handoff_to_human(
             run). Ask once — "Can I get your name and best callback number so
             the team can reach you?" — before escalating. Never block the
             escalation if they decline or you don't get an answer; call this
-            tool anyway without these fields.
+            tool anyway without these fields. The return value tells you what
+            to say next, which depends on whether a callback number ended up
+            on file — never promise a follow-up on your own if it doesn't.
         customer_phone: The customer's best callback number, same rule as
             customer_name — only needed if not already on file, and never a
             reason to delay or skip the escalation.
@@ -103,6 +105,14 @@ async def handoff_to_human(
             "agent.handoff_to_human.non_uuid_conversation_id",
             conversation_id=conversation_id_raw,
         )
+    # Whether anyone could actually call this customer back — either a number
+    # just came in on this call, or one is already on file from earlier in
+    # the conversation (e.g. create_lead already ran). Checked before the
+    # linking below so it also covers the "already on file" case, where
+    # customer_phone is correctly passed empty because the model was told
+    # not to re-collect it.
+    has_callback_number = bool(customer_phone)
+
     if conv is not None:
         conv.escalation_status = "needs_review"
         conv.escalation_trigger = trigger
@@ -121,6 +131,9 @@ async def handoff_to_human(
                 db, UUID(business_id), customer_name, customer_phone
             )
             conv.customer_id = customer.id
+        elif conv.customer_id is not None and not has_callback_number:
+            existing_customer = await db.get(Customer, conv.customer_id)
+            has_callback_number = bool(existing_customer and existing_customer.phone)
         await db.flush()
 
         business = await db.get(Business, UUID(business_id))
@@ -133,17 +146,34 @@ async def handoff_to_human(
                 f"{reason}. Check your Inbox.",
             )
 
-    log.info("agent.handoff_to_human", reason=reason, trigger=trigger)
-    # "One business day" is still the right promise here even though owner SMS
-    # alerts now exist (see notify_owner above) — that alert is opt-in
-    # per-business (Settings → Notifications) and best-effort (no-ops without a
-    # phone on file or Twilio creds), so it can't be relied on to guarantee a
-    # faster response for every business. Tighten this once real-time
-    # notification is the default rather than opt-in.
+    log.info(
+        "agent.handoff_to_human",
+        reason=reason,
+        trigger=trigger,
+        has_callback_number=has_callback_number,
+    )
+    if has_callback_number:
+        # "One business day" is still the right promise here even though owner
+        # SMS alerts now exist (see notify_owner above) — that alert is opt-in
+        # per-business (Settings → Notifications) and best-effort (no-ops
+        # without a phone on file or Twilio creds), so it can't be relied on
+        # to guarantee a faster response for every business. Tighten this once
+        # real-time notification is the default rather than opt-in.
+        return (
+            "Escalation recorded. Tell the customer: "
+            "'I'll make sure a team member follows up with you shortly — "
+            "typically within one business day. Is there anything else I can note for them?'"
+        )
+    # No callback number on file — a "someone will follow up" promise would be
+    # a lie nobody can act on, so the instruction below tells the model not
+    # to make it.
     return (
-        "Escalation recorded. Tell the customer: "
-        "'I'll make sure a team member follows up with you shortly — "
-        "typically within one business day. Is there anything else I can note for them?'"
+        "Escalation recorded, but there is no callback number on file for this "
+        "customer, so nobody can actually follow up. Do NOT tell the customer "
+        "someone will follow up. If you have not yet asked for a callback "
+        "number, ask now. If you already asked and they declined or didn't "
+        "answer, tell them plainly that without a number the team can't reach "
+        "them and they're welcome to call back anytime."
     )
 
 
