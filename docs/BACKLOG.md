@@ -342,6 +342,16 @@ is the wrong key for "what order did these turns happen in."
     that never became a lead (an out-of-scope call) is still findable, but
     there is no "Needs human" badge/filter on `/leads` yet. Worth adding if
     owners start expecting to triage from the Leads view instead of the Inbox.
+
+    **(b) closed 2026-09-28.** Shipped a shared `EscalationToggle`
+    (`web/app/components/escalation-toggle.tsx`) — bidirectional, not just a
+    read-only badge — on Leads (list + detail), Bookings (list + detail), and
+    upgraded Inbox's badge/"Mark handled" button to the same control, so an
+    owner can flag or clear "needs human" from any of the six surfaces.
+    Triggered by a real incident: a customer said "I want to talk to a human"
+    in chat and the Inbox showed "Unknown customer" with nothing to call back
+    — see the `handoff_to_human` contact-capture fix shipped the same day
+    (`api/app/agents/tools/messaging.py`).
 17. **Dev/prod Python split — decide 3.12 vs 3.14** — the local `api/.venv` is built
     on Python 3.14 (uv, homebrew `python@3.14`) while `api/Dockerfile:7` pins
     `FROM python:3.12-slim`, so production runs a minor behind dev.
@@ -448,6 +458,36 @@ is the wrong key for "what order did these turns happen in."
       observed instance isn't enough to justify a live behavior change for
       every business. Revisit if this pattern shows up again; the Messages-tab
       method above is the fastest way to confirm it's the same root cause.
+23. **`GET /api/v1/conversations` — one bad row 500s the whole Inbox.**
+    `ConversationRead.channel` is `Literal["chat", "phone", "sms"]`; since
+    FastAPI validates the whole list response at once, any single row with an
+    unexpected value fails the entire request, not just that row — the owner
+    sees a silently empty Inbox with no error surfaced anywhere. Found
+    2026-09-27: two local-dev-only rows had `channel="web"`, stale data from
+    before the `"chat"` convention (never written by any code in
+    `chat.py`'s git history), fixed by hand in the local DB. Prod was
+    confirmed clean (`chat`/`phone` only) — this is a debt item, not an
+    active incident. Fix: either loosen the `Literal` to `str` with a
+    narrower list of *known* values validated downstream, or catch the
+    per-row validation error in `list_conversations` and skip/log the bad row
+    instead of failing the whole response — worth doing given this repo's own
+    stance on trust/fallback being conservative by design.
+24. **Vercel deploys (dashboard + landing) are not gated on CI.** Railway
+    waits for `ci.yml` to go green before deploying the API; Vercel's git
+    integration deploys on push to `main` regardless — a typecheck-breaking
+    push still ships to `app.avansa.ai`/`avansa.ai`. No repo-side config
+    drives the Vercel deploy today (a project-level setting), so closing this
+    means either using Vercel's own "Ignore Build Step" hook to check a CI
+    status, or moving to a GitHub Actions-driven deploy. Documented as a
+    known gap in `README.md`'s CI/CD section 2026-09-28; not yet fixed.
+25. **Live smoke test still owed: `handoff_to_human` contact-capture +
+    Needs Human toggle, end to end, together.** Both shipped and unit/browser
+    tested separately 2026-09-28, but nobody has run the actual original
+    repro since: open a demo page cold, say "I want to talk to a human,"
+    confirm the agent asks for name/callback number, then confirm the Inbox
+    row shows a real customer (not "Unknown customer") and the Needs Human
+    toggle reflects it correctly across Leads/Bookings/Inbox. Quick, worth
+    doing before considering this fully closed.
 
 ### Found while building the prospect demos (2026-09-15)
 
@@ -589,11 +629,17 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   *day of week* target_day lands on, not whether the test's assumptions about
   "today" hold) but shares the same latent bug — worth an audit + the same
   fix, not a blanket one done under deploy pressure.
-- **widget.js has no automated tests.** The closed-iframe shrink and
-  `window.__avansaChat.open()/close()` were verified by hand in Chrome. There's no
-  JS test runner in the repo; a Playwright smoke test (load a demo page, close the
-  widget, click behind it, reopen via `__avansaChat`) would guard the embed — needs
-  sign-off to add the dependency.
+- **`web/app` has no automated tests either — not just widget.js.** There's no
+  Jest/Vitest/Playwright anywhere in the repo (`package.json` has zero
+  test-related deps), so every dashboard feature has only ever been verified
+  by hand in Chrome: the closed-iframe shrink and
+  `window.__avansaChat.open()/close()`, and as of 2026-09-28 the new
+  `EscalationToggle` component (`web/app/components/escalation-toggle.tsx`)
+  across all six surfaces it's used on. A Playwright smoke suite (load a demo
+  page, close the widget, click behind it, reopen via `__avansaChat`; toggle
+  Needs Human on a Lead/Booking/Inbox row and confirm it persists and stays
+  consistent across pages) would guard both — needs sign-off to add the
+  dependency.
 - **Prospect demo page copy is duplicated from the seed.** The golf, dental, and tax
   demo pages in `web/landing/` restate hours, prices, and bios from the fact sheets
   in `api/scripts/seed_prospects.py`. If a prospect's details change, update both.
