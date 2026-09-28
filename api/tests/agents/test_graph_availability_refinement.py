@@ -181,7 +181,7 @@ async def test_run_chat_turn_prefetch_tells_model_to_surface_three_near_time_opt
     await db.flush()
 
     class FakeAgent:
-        async def ainvoke(self, payload):
+        async def ainvoke(self, payload, config=None):
             raise AssertionError("near-time availability should be formatted deterministically")
             return {"messages": [AIMessage(content="ok")]}
 
@@ -273,7 +273,7 @@ async def test_run_chat_turn_near_time_refetches_even_when_anchor_time_was_offer
     await db.flush()
 
     class FakeAgent:
-        async def ainvoke(self, payload):
+        async def ainvoke(self, payload, config=None):
             raise AssertionError("near-time availability should be prefetched deterministically")
 
     monkeypatch.setattr(graph_mod, "_build_llm", lambda: object())
@@ -359,7 +359,7 @@ async def test_run_chat_turn_near_time_returns_two_when_only_two_are_bookable(
     await db.flush()
 
     class FakeAgent:
-        async def ainvoke(self, payload):
+        async def ainvoke(self, payload, config=None):
             raise AssertionError("near-time availability should be formatted deterministically")
 
     monkeypatch.setattr(graph_mod, "_build_llm", lambda: object())
@@ -431,7 +431,7 @@ async def test_run_chat_turn_postprocesses_agent_tool_result_that_dropped_third_
     await db.flush()
 
     class FakeAgent:
-        async def ainvoke(self, payload):
+        async def ainvoke(self, payload, config=None):
             from app.agents.tools import get_availability
 
             await get_availability.ainvoke(

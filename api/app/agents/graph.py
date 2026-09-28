@@ -13,6 +13,7 @@ from uuid import UUID
 import structlog
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.prebuilt import create_react_agent
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -453,7 +454,13 @@ async def run_chat_turn(
             )
         lc_messages.append(HumanMessage(content=user_message))
 
-        result = await agent.ainvoke({"messages": lc_messages})
+        # Tags the LangSmith trace (when LANGCHAIN_TRACING_V2 is on) so runs
+        # can be filtered by tenant/conversation instead of scrolling one flat list.
+        run_config: RunnableConfig = {
+            "run_name": "chat_turn",
+            "metadata": {"business_id": business_id, "conversation_id": conversation_id},
+        }
+        result = await agent.ainvoke({"messages": lc_messages}, config=run_config)
 
         # The final message is always the last AIMessage in the result.
         final_message = result["messages"][-1]
@@ -564,7 +571,11 @@ async def run_vapi_tool_call(
     token_src = current_source.set(source)
 
     try:
-        result = await tool_fn.ainvoke(tool_inputs)
+        run_config: RunnableConfig = {
+            "run_name": f"vapi_tool:{tool_name}",
+            "metadata": {"business_id": business_id, "conversation_id": conversation_id},
+        }
+        result = await tool_fn.ainvoke(tool_inputs, config=run_config)
         return str(result)
     except Exception as exc:
         log.error("vapi_tool_call.error", tool=tool_name, error=str(exc))

@@ -122,7 +122,7 @@ async def test_parallel_tool_calls_in_one_turn_keep_offered_slots(
     class ParallelToolAgent:
         """Stands in for LangGraph's ToolNode fanning out two tool calls at once."""
 
-        async def ainvoke(self, payload):  # noqa: ANN001, ANN202 - test double
+        async def ainvoke(self, payload, config=None):  # noqa: ANN001, ANN202 - test double
             lead_result, availability_result = await asyncio.gather(
                 create_lead.ainvoke(_lead_args()),
                 get_availability.ainvoke(_availability_args()),

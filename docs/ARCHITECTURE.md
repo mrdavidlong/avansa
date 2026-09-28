@@ -52,12 +52,12 @@ the linked PRD/BACKLOG sections.
 | Owner dashboard (inbox, leads, bookings) | ✅ V1 | Review / edit / cancel |
 | Conversation sentiment scoring | ✅ V1 | How the *customer* felt (`positive`/`neutral`/`negative`), scored per conversation with a 0–100 score and a one-line reason. Shown on the conversation detail page. Scored eagerly at end-of-call for phone, lazily on open for chat; cached in `conversations.state_json`. Not yet filterable or aggregated — see §11 and BACKLOG |
 | Conversation escalation ("Needs human") | ✅ V1 | Whether a human needs to call the customer back — a separate question from sentiment. Set by the `handoff_to_human` agent tool, live during the conversation. Real columns on `conversations` (filterable/countable from day one); Inbox badge + filter + "Mark handled" action. See §11 |
+| LangSmith tracing wired into code | ✅ V1 | Traces tagged with `business_id`/`conversation_id`; still a no-op until a real `LANGCHAIN_API_KEY` is set in dev/prod — see §11 |
 | Lead scoring | ⏳ V1.5 | Rank **leads** (likelihood-to-book / urgency / value) so owners work the hottest first. The `leads.score` column exists but **nothing computes it** yet. Distinct from conversation sentiment above: that scores *how a conversation went*, this would score *how promising a lead is*. (PRD §9) |
 | Dynamic intake per service | ⏳ V1.5 | Ask different intake questions depending on the service, driven by each service's `intake_schema_json` (e.g. Botox asks "pregnant or nursing?"). The column is **seeded but not read** yet — intake is a fixed set today. |
 | Follow-up automation | ⏳ V1.5 | Auto-create and send timed SMS nudges (missed-call recovery, quote follow-up, appointment reminder, review request). The table + review API exist, but **nothing generates or sends** them. (PRD §8.5, §10) |
 | Missed-call recovery | ⏳ V1.5 | If a forwarded call goes unanswered, auto-text the caller within ~60s to save the lead. Designed, **not wired**. (PRD §8.2) |
 | Returning-customer continuity | ⏳ V1.5 | Tie a person to one `customer` by phone across **both** web and phone, and carry their prior lead/booking + a short summary into the next conversation (not a word-for-word replay). Today each conversation is siloed. (BACKLOG) |
-| LangSmith tracing wired into code | ⏳ V1.5 | Works today only if env vars are set; recommended and planned — see §11 |
 | Tool-log viewer (UI/API) | ⏳ V1.5 | Audit rows exist; readable via SQL only. Small build — see §11 + BACKLOG |
 | 7-day transcript auto-delete | ⏳ V1.5 | Stated privacy policy; **no purge job exists** — transcripts are currently kept indefinitely (audio is never stored). See OPERATIONS.md |
 | Housecall Pro integration | ⏳ V1.5 | The booking-adapter interface is ready for it |
@@ -735,19 +735,25 @@ the existing sentiment call) is queued in [BACKLOG.md](BACKLOG.md) to catch
 these; it is also what would restore the signal the removed `frustrated`
 sentiment label used to carry.
 
-### Tracing — recommendation: start with LangSmith
-Right now there's no step-by-step trace of the agent's reasoning beyond the audit
-log. The plan (to enable immediately after this docs pass):
+### Tracing — LangSmith, shipped 2026-09-27
+Three environment variables (`LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`,
+`LANGCHAIN_PROJECT`) turn on tracing — near-zero effort since we're already on
+LangChain/LangGraph and `langsmith` ships transitively with `langchain-core`
+(no new dependency). Both agent-runtime entry points in
+`api/app/agents/graph.py` pass a `config={"run_name": ..., "metadata":
+{"business_id", "conversation_id"}}` into `.ainvoke()` — `run_chat_turn`
+(`run_name="chat_turn"`) and `run_vapi_tool_call` (`run_name="vapi_tool:
+<tool_name>"`) — so traces are filterable by tenant/conversation instead of
+one flat list. Covered by
+`api/tests/agents/test_langsmith_trace_metadata.py`.
 
-- **Choice: LangSmith**, because we're already on LangChain/LangGraph, so it's
-  near-zero effort — set three environment variables
-  (`LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT`) and chat-agent
-  runs show up with the full "reason → tool → result" loop visible. A small
-  follow-up (~10–20 lines) tags each trace with `business_id`/`conversation_id`
-  so we can filter by customer.
-- **Caveat:** voice runs the model *inside Vapi*, so LangSmith would trace the
-  **web-chat** runs and the tool-call webhooks — not the spoken reasoning (that
-  stays in Vapi's own dashboards).
+- **Caveat, unchanged:** voice runs the model *inside Vapi*, so LangSmith traces
+  the **web-chat** agent runs and the Vapi tool-call webhooks — not the spoken
+  reasoning (that stays in Vapi's own dashboards).
+- **Still needed to actually see traces:** a `LANGCHAIN_API_KEY` in dev `.env`
+  and in Railway's prod env vars (`LANGCHAIN_PROJECT=avansa-prod` there,
+  matching the `avansa-dev` used locally) — the code path is wired, but tracing
+  is a no-op without a real key.
 - **If data-ownership or cost ever matter more than convenience → Langfuse**
   (open-source, self-hostable) is the fallback; our tools are plain functions, so
   switching later is cheap.
