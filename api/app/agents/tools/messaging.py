@@ -35,7 +35,12 @@ async def handoff_to_human(
       to resolve — not merely because they expressed unhappiness.
     - The situation involves a complaint about past work.
     - The request is out of scope (commercial jobs, non-HVAC services, etc.).
-    - The customer asks to speak to a person.
+    - The customer asks to speak to a person, or asks for a callback / to be
+      contacted later — even if you already booked or handled everything else
+      on this call. A request like "can someone call me back about this" is
+      the phone equivalent of "let me speak to a person" and must call this
+      tool, not just be answered in words ("sure, I'll have someone reach
+      out") with nothing recorded.
     - You are uncertain and continuing could mislead the customer.
 
     Do NOT escalate when the customer has only said they are unhappy, upset, or
@@ -49,10 +54,10 @@ async def handoff_to_human(
             enough that a human reading it later knows what to call about
             ("wants to dispute last month's invoice", not just "upset").
         trigger: "customer_requested" if the customer directly asked to speak
-            to a person. "agent_judgment" for every other case above (an
-            unresolved complaint, a past-work dispute, an out-of-scope
-            request, or your own uncertainty) — cases where you decided a
-            human was needed, not the customer.
+            to a person or asked for a callback. "agent_judgment" for every
+            other case above (an unresolved complaint, a past-work dispute, an
+            out-of-scope request, or your own uncertainty) — cases where you
+            decided a human was needed, not the customer.
     """
     db = db_session.get()
     business_id = current_business_id.get()

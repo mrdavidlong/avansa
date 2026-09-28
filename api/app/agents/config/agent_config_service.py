@@ -627,9 +627,13 @@ class AgentConfigService:
                         "description": (
                             "Escalate to a human when the customer is upset about something you "
                             "already tried and failed to resolve, has a complaint about past work, "
-                            "asks to speak to a person, or the request is out of scope. Do NOT "
-                            "escalate when the customer has only said they are unhappy without "
-                            "saying why — ask what is going on first."
+                            "asks to speak to a person or asks for a callback / to be contacted "
+                            "later, or the request is out of scope. A request like 'can someone "
+                            "call me back about this' must call this tool, even if you already "
+                            "booked or handled everything else on the call — do not just answer "
+                            "in words with nothing recorded. Do NOT escalate when the customer has "
+                            "only said they are unhappy without saying why — "
+                            "ask what is going on first."
                         ),
                         "parameters": {
                             "type": "object",
@@ -640,8 +644,9 @@ class AgentConfigService:
                                     "enum": ["customer_requested", "agent_judgment"],
                                     "description": (
                                         "'customer_requested' if the customer directly asked to "
-                                        "speak to a person. 'agent_judgment' for every other case "
-                                        "above — an unresolved complaint, a past-work dispute, an "
+                                        "speak to a person or asked for a callback. "
+                                        "'agent_judgment' for every other case above — an "
+                                        "unresolved complaint, a past-work dispute, an "
                                         "out-of-scope request, or your own uncertainty."
                                     ),
                                 },

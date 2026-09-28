@@ -48,6 +48,20 @@ def test_chat_docstring_still_allows_genuine_escalations() -> None:
         assert trigger in doc, f"lost a legitimate escalation trigger: {trigger}"
 
 
+def test_chat_docstring_covers_a_callback_request() -> None:
+    """Regression: a customer asking for a callback must escalate too.
+
+    Found in production 2026-09-27 — a phone customer said "can you have
+    someone call me back to discuss more details?" and the agent replied in
+    prose ("sure, I'll have someone reach out") without calling the tool, so
+    nothing was recorded and the Inbox never flagged it. "Asks to speak to a
+    person" alone doesn't cover this — the customer is already mid-call with
+    someone, so a callback request is the phone equivalent, not a rewording.
+    """
+    doc = _docstring()
+    assert "callback" in doc
+
+
 def test_chat_tool_requires_a_trigger_value() -> None:
     """trigger is a required, closed enum — never free text.
 
@@ -65,6 +79,7 @@ def test_chat_tool_requires_a_trigger_value() -> None:
     [
         "already tried and failed",
         "asks to speak to a person",
+        "callback",
         "do not",
         "ask what is going on first",
     ],
@@ -82,11 +97,14 @@ def test_vapi_description_matches_the_chat_rules(phrase: str) -> None:
     with open(source, encoding="utf-8") as f:
         text = f.read().lower()
 
-    # Narrow to the handoff_to_human tool definition block. Widened from the
-    # original 1200 chars once the trigger parameter's own description was
-    # added below the block's `reason` field.
+    # Narrow to the handoff_to_human tool definition block — from its "name"
+    # key to the closing bracket of the tools list it's the last entry in.
+    # A fixed-character-count slice was tried twice before and needed
+    # bumping each time the description grew (1200 -> 2100 chars); slicing
+    # to a real structural boundary instead means it never needs bumping again.
     start = text.index('"name": "handoff_to_human"')
-    block = text[start : start + 2100]
+    end = text.index("\n            ]", start)
+    block = text[start:end]
     assert phrase in block, f"Vapi handoff description is missing: {phrase}"
 
 
@@ -104,6 +122,7 @@ def test_vapi_schema_also_requires_a_trigger_value() -> None:
         text = f.read()
 
     start = text.index('"name": "handoff_to_human"')
-    block = text[start : start + 2100]
+    end = text.index("\n            ]", start)
+    block = text[start:end]
     assert '"customer_requested", "agent_judgment"' in block
     assert '"required": ["reason", "trigger"]' in block
