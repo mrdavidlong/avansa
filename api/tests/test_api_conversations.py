@@ -84,6 +84,32 @@ async def test_list_conversations_includes_summary_fields(
     assert data[0]["latest_message_body"] == "Thank you."
 
 
+async def test_list_conversations_skips_row_with_invalid_channel(
+    client: AsyncClient, db: AsyncSession, seed_business: Business
+) -> None:
+    """A stale/bad `channel` value on one row must not 500 the whole list."""
+    good = Conversation(
+        id=uuid.uuid4(),
+        business_id=seed_business.id,
+        channel="chat",
+        status="open",
+    )
+    bad = Conversation(
+        id=uuid.uuid4(),
+        business_id=seed_business.id,
+        channel="web",  # outside ConversationRead's Literal["chat", "phone", "sms"]
+        status="open",
+    )
+    db.add_all([good, bad])
+    await db.flush()
+
+    resp = await client.get("/api/v1/conversations")
+
+    assert resp.status_code == 200
+    ids = {row["id"] for row in resp.json()}
+    assert ids == {str(good.id)}
+
+
 async def _seed_conversation_with_message(
     db: AsyncSession, business: Business, body: str = "Nobody called me back."
 ) -> Conversation:

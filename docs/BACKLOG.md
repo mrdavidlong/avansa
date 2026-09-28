@@ -10,13 +10,14 @@ The highest-leverage AI-agent work — these deepen the core product *and* are t
 strongest demonstrations of agent engineering (evaluation, observability, memory,
 config-driven authoring, RAG, orchestration).
 
-1. **Enable LangSmith tracing (observability).** Near-zero effort. Set
-   `LANGCHAIN_TRACING_V2` / `LANGCHAIN_API_KEY` / `LANGCHAIN_PROJECT` (already in
-   `.env.example`) in dev and prod so chat-agent runs are traceable, then pass
-   `config={"metadata": {"business_id","conversation_id"}, "run_name": ...}` into
-   `agent.ainvoke(...)` in `api/app/agents/graph.py` so traces filter by tenant.
-   Voice runs inside Vapi and won't be traced. Rationale + Langfuse fallback in
-   `docs/ARCHITECTURE.md` §11.
+1. ~~**Enable LangSmith tracing (observability).**~~ — **SHIPPED 2026-09-27.**
+   `LANGCHAIN_TRACING_V2` / `LANGCHAIN_API_KEY` / `LANGCHAIN_PROJECT` set via
+   `.env.example` (dev) and Railway (prod); both `agent.ainvoke(...)` call sites
+   in `api/app/agents/graph.py` (`run_chat_turn` and the Vapi tool-call path in
+   `run_vapi_tool_call`) pass `config={"metadata": {"business_id",
+   "conversation_id"}, "run_name": ...}` so traces filter by tenant. Covered by
+   `api/tests/agents/test_langsmith_trace_metadata.py`. Rationale + Langfuse
+   fallback in `docs/ARCHITECTURE.md` §11.
 2. **Agent golden-conversation set + eval harness (quality).** No conversation-
    level tests or quality evals exist today (only deterministic tool/prompt tests).
    Build in order: (a) `api/tests/golden/` fixtures of representative multi-turn
@@ -458,20 +459,19 @@ is the wrong key for "what order did these turns happen in."
       observed instance isn't enough to justify a live behavior change for
       every business. Revisit if this pattern shows up again; the Messages-tab
       method above is the fastest way to confirm it's the same root cause.
-23. **`GET /api/v1/conversations` — one bad row 500s the whole Inbox.**
-    `ConversationRead.channel` is `Literal["chat", "phone", "sms"]`; since
-    FastAPI validates the whole list response at once, any single row with an
-    unexpected value fails the entire request, not just that row — the owner
-    sees a silently empty Inbox with no error surfaced anywhere. Found
-    2026-09-27: two local-dev-only rows had `channel="web"`, stale data from
-    before the `"chat"` convention (never written by any code in
-    `chat.py`'s git history), fixed by hand in the local DB. Prod was
-    confirmed clean (`chat`/`phone` only) — this is a debt item, not an
-    active incident. Fix: either loosen the `Literal` to `str` with a
-    narrower list of *known* values validated downstream, or catch the
-    per-row validation error in `list_conversations` and skip/log the bad row
-    instead of failing the whole response — worth doing given this repo's own
-    stance on trust/fallback being conservative by design.
+23. ~~**`GET /api/v1/conversations` — one bad row 500s the whole Inbox.**~~ —
+    **SHIPPED 2026-09-27.** `list_conversations`
+    (`api/app/api/v1/conversations.py`) now validates each row individually
+    (`ConversationRead.model_validate(row)`), skipping and structlog-warning
+    (`conversations.list.invalid_row`) on any row whose `channel` falls
+    outside `Literal["chat", "phone", "sms"]` instead of 500ing the whole
+    list. Regression test:
+    `test_list_conversations_skips_row_with_invalid_channel`
+    (`api/tests/test_api_conversations.py`). `get_conversation` (single-row
+    detail) inherits the same `Literal` and was deliberately left as-is —
+    a bad row there breaks only that one detail page, a different and lower
+    severity failure than wiping out the whole Inbox list; revisit if it
+    becomes a real complaint.
 24. **Vercel deploys (dashboard + landing) are not gated on CI.** Railway
     waits for `ci.yml` to go green before deploying the API; Vercel's git
     integration deploys on push to `main` regardless — a typecheck-breaking

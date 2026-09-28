@@ -5,6 +5,7 @@ from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -33,12 +34,16 @@ async def list_conversations(
     limit: int = 50,
     lead_id: UUID | None = None,
     escalation_status: str | None = None,
-) -> list[Conversation]:
+) -> list[ConversationRead]:
     """List recent conversations for this business, newest first.
 
     ``escalation_status`` is an unvalidated string, not the ``ConversationUpdate``
     Literal: a bogus filter value should return an empty list, not 422 an
-    otherwise-working Inbox page over a typo'd query param.
+    otherwise-working Inbox page over a typo'd query param. Same spirit for
+    rows: a conversation with a ``channel`` value outside the known set
+    (stale/bad data, not something current code writes) is skipped and
+    logged rather than 500ing the whole list for every conversation in the
+    business.
     """
     stmt = select(Conversation).where(Conversation.business_id == user.business_id)
     if lead_id is not None:
@@ -51,7 +56,18 @@ async def list_conversations(
         .limit(limit)
     )
     result = await db.execute(stmt)
-    return list(result.scalars().all())
+    conversations = []
+    for row in result.scalars().all():
+        try:
+            conversations.append(ConversationRead.model_validate(row))
+        except ValidationError as exc:
+            log.warning(
+                "conversations.list.invalid_row",
+                conversation_id=row.id,
+                channel=row.channel,
+                error=str(exc),
+            )
+    return conversations
 
 
 @router.get("/{conversation_id}", response_model=ConversationWithMessages)
