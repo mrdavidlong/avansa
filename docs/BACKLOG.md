@@ -488,6 +488,118 @@ is the wrong key for "what order did these turns happen in."
     row shows a real customer (not "Unknown customer") and the Needs Human
     toggle reflects it correctly across Leads/Bookings/Inbox. Quick, worth
     doing before considering this fully closed.
+26. **Multiple notification recipients, each with their own channel
+    preference (SMS/email).** Real-time owner SMS alerts shipped 2026-09-28
+    (escalation/booking/lead events; see `app/services/owner_notifications.py`)
+    but hold exactly one phone number at `settings_json.notification_phone`.
+    Many businesses want more than one person alerted (owner + dispatcher,
+    both techs on a 2-person crew) and not everyone wants the same channel.
+    Proposed model — no DB migration, same settings_json pattern as
+    `booking_mode`: replace the single phone with
+    `settings_json.notification_recipients`, a list of
+    `{name, phone, email, channels: ["sms","email"], events: ["escalation","booking","lead","every_conversation"]}`.
+    `notify_owner()` becomes a fan-out over the list instead of a single
+    send. Settings → Notifications tab becomes a small repeating row editor
+    instead of one phone field. Moderate effort (~half a day): touch points
+    are `app/models/__init__.py` (replace the two accessor functions),
+    `app/services/owner_notifications.py` (fan-out), and
+    `web/app/app/settings/settings-tabs.tsx` (`NotificationsTab`). Do this
+    before or alongside #27 (email) since email is just a second channel on
+    the same recipient list, not a separate settings surface.
+27. **Email notification channel via Resend.** No email-sending capability
+    exists anywhere in this codebase today (confirmed 2026-09-28 — no
+    SendGrid/SES/Postmark/fastapi-mail, nothing). Recommend Resend: simplest
+    REST API of the mainstream options, generous free tier, and — like
+    Twilio in `app/services/sms.py` — callable directly over `httpx` with NO
+    new SDK dependency, matching this codebase's existing pattern (raw REST,
+    no vendor SDK) rather than adding one. Needs: `RESEND_API_KEY` in
+    `.env`/Railway (a real external account only the business owner of this
+    repo can create — not something to attempt unattended), a
+    `send_email(to, subject, body)` function mirroring `send_sms`'s
+    no-op-without-creds shape, and a `notify_owner_email` path alongside the
+    SMS one in `owner_notifications.py`. Naturally sequenced after #26 (email
+    is a channel on the recipient list, not its own feature). Effort:
+    ~2-4 hours once the account/key exists; the code path is simple, the
+    account signup is the only part that can't be done from here.
+28. **Appointment reminder SMS to the customer (e.g. "24h before").** Distinct
+    from owner notifications above — this texts the *customer*, not the
+    owner, to reduce no-shows. The biggest of these three: this codebase has
+    no scheduler/cron anywhere (confirmed 2026-09-28) — every existing
+    background-ish job runs inline in a request (e.g. lazy sentiment scoring
+    on `GET /conversations/{id}`), and the one prior attempt at recurring
+    background work, the missed-call-recovery follow-up dispatcher, was
+    built once and deliberately parked (`docs/PARKED_SMS_FOLLOWUPS.md`,
+    `docs/parked/sms_followups_pipeline.patch`, 2026-06-21) rather than left
+    running — read that parking rationale before reviving the pattern here,
+    since whatever conflict parked it then may still apply. Needs, in order:
+    (a) a scheduler (Railway cron trigger hitting an endpoint is the
+    lowest-lift option given no queue infra exists — see PRD's Inngest/
+    Trigger.dev "not yet wired" note before reaching for either), (b) an
+    owner-configurable lead time — `settings_json.reminder_hours_before`
+    (e.g. 24), surfaced in Settings → Appointment Booking, (c) a dedup
+    mechanism so a booking is reminded exactly once
+    (`bookings.reminder_sent_at`, one new nullable column — this one item
+    genuinely does need a migration, unlike everything else in this
+    session's work). **Confirm/decline/reschedule is a separate, larger
+    follow-on, not part of a first cut:** the reminder text itself (V1) is
+    one-way. Two-way (reply CONFIRM/RESCHEDULE) needs inbound SMS reply
+    parsing on top of the existing `POST /api/v1/sms/inbound` webhook (today
+    only handles STOP/START opt-out keywords) routed back into
+    `update_lead_change_request`'s existing reschedule/cancel path — real
+    reuse, but real additional scope. Recommend shipping the one-way
+    reminder first and measuring whether no-shows actually drop before
+    building two-way handling.
+29. **Outbound marketing SMS/email to a customer list.** Raised by a prospect
+    (2026-09-28) who wants to blast their existing customer list with
+    promos/announcements. **Flagging before this gets prioritized: this is a
+    different compliance category from everything built so far, not just a
+    bigger version of it.** Every SMS this codebase sends today (customer
+    booking links, owner alerts, the future appointment reminder in #28) is
+    transactional/conversational, sent from the shared Twilio number under
+    its existing A2P 10DLC registration. Marketing/promotional SMS is a
+    *separate* campaign use-case carriers classify and register
+    differently, with stricter opt-in-consent rules (TCPA) — sending
+    promotional content through the transactional campaign risks the shared
+    number (used by every pilot business) getting throttled or shut down by
+    carriers. Needs a real decision, not just an engineering estimate: likely
+    a second registered campaign (or per-business number, which also solves
+    the "every business shares one Avansa number" limitation this doesn't
+    surface yet at pilot scale), explicit consent capture separate from the
+    existing conversational opt-in, and unsubscribe handling per campaign.
+    Email has none of the SMS carrier-registration issue but inherits its own
+    version (CAN-SPAM unsubscribe-link requirements) — lower-risk starting
+    point if this gets built, and depends on #27 (email channel) existing
+    first either way.
+30. **Customers tab / lighter CRM surface.** Raised by a prospect (2026-09-28)
+    who wants a place to see all their customers, not just leads/bookings
+    derived from conversations. **Direct tension with this repo's own stated
+    scope**: `CLAUDE.md` working principle #1 and PRD §18 both explicitly
+    list "not a CRM replacement" as a non-goal — worth re-reading those
+    sections before greenlighting this, not just estimating the build.
+    A `Customer` model already exists (`app/models/__init__.py`) and is
+    already visible indirectly via Leads/Bookings; the ask here is a
+    dedicated list/detail view of customers as first-class records
+    (search, history across multiple leads/bookings, notes) rather than only
+    reachable through a lead. If this gets greenlighted, keep it a *read
+    surface over the existing Customer model* — not a new system with its own
+    pipeline stages, tags, or fields, which is where "CRM replacement" scope
+    creep actually starts.
+31. **Outlook Calendar integration.** Raised by a prospect (2026-09-28) whose
+    business runs on Outlook/Microsoft 365 rather than Google Calendar. The
+    cleanest of these three to build: the adapter pattern already supports
+    multiple calendar backends by design —
+    `app/adapters/booking/factory.py` picks an adapter per-business based on
+    the `Integration` row's provider, and `GoogleCalendarAdapter`
+    (`app/adapters/booking/google_calendar.py`) is the existing template to
+    mirror (OAuth flow, token refresh, push-notification/webhook
+    subscription, free/busy). Would be a new `OutlookCalendarAdapter` against
+    Microsoft Graph API (`/me/calendar/events`, delta queries or Graph
+    webhooks for sync) plus a new OAuth app registration in Microsoft Entra
+    (Azure AD) — same shape of effort as the original Google Calendar
+    integration took, not a small add. `docs/google-calendar-setup.md`
+    documents everything the Google side needed (OAuth app publishing to
+    avoid 7-day token expiry, webhook renewal); expect an Outlook equivalent
+    of each step.
 
 ### Found while building the prospect demos (2026-09-15)
 
@@ -503,9 +615,19 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   slots/intent and pass it through both paths; add a two-turn regression test.
 - **"next Tuesday" means the nearest Tuesday.** `_parse_date_preference`'s day-name
   loop ignores "next"/"this", so on a Monday "next Tuesday" is tomorrow. Many callers
-  mean the Tuesday of next week. Pick a convention (or have the agent confirm the
-  date back when "next <weekday>" is within 7 days) and cover it in
-  `test_booking_tools.py`.
+  mean the Tuesday of next week. **Checked 2026-09-28: this isn't an unlit bug — a
+  named test already pins the current behavior**
+  (`test_parse_next_weekday_uses_nearest_upcoming_day`,
+  `tests/agents/test_booking_tools.py`), so someone already made this call once,
+  deliberately or not. Both conventions are defensible human-language readings;
+  there's no way to verify which one this business's actual callers expect without
+  either asking David or running it against real conversations. Deliberately left
+  alone this session rather than flipped unilaterally — this is a product-semantics
+  decision, not a fix. When picked: update or replace the pinning test alongside the
+  code change, and consider the "confirm the date back when within 7 days" escape
+  hatch mentioned originally, which sidesteps the ambiguity entirely by having the
+  agent read the resolved date back to the customer ("just to confirm, that's
+  Tuesday the 3rd?") rather than silently picking one meaning.
 - **Long scripts against the prod DB lose their connection.** Indexing prospect
   knowledge from a laptop hit intermittent `asyncpg ConnectionDoesNotExistError` /
   `SSLV3_ALERT_BAD_RECORD_MAC` through the Supabase pooler and needed re-runs.
