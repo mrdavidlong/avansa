@@ -238,6 +238,90 @@ async def test_handoff_with_already_linked_customer_promises_a_followup(
     assert "follows up with you shortly" in result
 
 
+async def test_handoff_with_name_only_keeps_the_name_on_the_conversation(
+    db: AsyncSession,
+) -> None:
+    """Regression: production showed "Unknown customer" in the Inbox for a
+    customer who gave the name "Tom" but asked for a human before giving a
+    phone. No Customer can be created without a phone (they're deduped by
+    it), so the name must land on the conversation instead of being lost.
+    """
+    conv = await _seed_conversation(db)
+
+    await _invoke_handoff(
+        db, conv, "Wants to speak to someone.", "customer_requested", customer_name="Tom"
+    )
+
+    await db.refresh(conv)
+    assert conv.captured_name == "Tom"
+    assert conv.customer_name == "Tom"
+    assert conv.customer_id is None
+    customers = await db.execute(select(Customer).where(Customer.business_id == conv.business_id))
+    assert customers.scalars().all() == []
+
+
+async def test_handoff_with_name_and_phone_does_not_set_captured_name(
+    db: AsyncSession,
+) -> None:
+    """With a phone a real Customer is linked, so the fallback stays unused."""
+    conv = await _seed_conversation(db)
+
+    await _invoke_handoff(
+        db,
+        conv,
+        "Wants to speak to someone.",
+        "customer_requested",
+        customer_name="Jamie Rivera",
+        customer_phone="555-0199",
+    )
+
+    await db.refresh(conv)
+    assert conv.customer_id is not None
+    assert conv.captured_name is None
+
+
+async def test_handoff_name_only_does_not_override_a_linked_customer(
+    db: AsyncSession,
+) -> None:
+    """A conversation already linked to a Customer keeps that identity; a
+    stray name on a later handoff must not be recorded over it."""
+    conv = await _seed_conversation(db)
+    existing = Customer(business_id=conv.business_id, name="Original Name", phone="555-0100")
+    db.add(existing)
+    await db.flush()
+    conv.customer_id = existing.id
+    await db.flush()
+
+    await _invoke_handoff(
+        db, conv, "Wants to speak to someone.", "customer_requested", customer_name="Someone Else"
+    )
+
+    await db.refresh(conv)
+    assert conv.captured_name is None
+
+
+@pytest.mark.parametrize(
+    ("linked_name", "captured_name", "expected"),
+    [
+        ("Linked Name", "Captured Name", "Linked Name"),  # linked Customer wins
+        (None, "Captured Name", "Captured Name"),  # no Customer: fallback shows
+        ("", "Captured Name", "Captured Name"),  # Customer with blank name: fallback
+        (None, None, None),  # nothing known at all
+    ],
+)
+async def test_customer_name_prefers_linked_customer_over_captured_name(
+    linked_name: str | None, captured_name: str | None, expected: str | None
+) -> None:
+    """Conversation.customer_name precedence, independent of the database."""
+    conv = Conversation(captured_name=captured_name)
+    # customer_name reads the relationship from __dict__ (it's lazy="raise"),
+    # so set it the same way an eager load would.
+    conv.__dict__["customer"] = (
+        Customer(name=linked_name, phone="555-0100") if linked_name is not None else None
+    )
+    assert conv.customer_name == expected
+
+
 async def test_handoff_ignores_contact_info_when_already_linked(db: AsyncSession) -> None:
     """A conversation that already ran create_lead has a customer on file —
     contact args on a later handoff must not overwrite it or create a

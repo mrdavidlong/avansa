@@ -288,6 +288,11 @@ class Conversation(Base, UUIDPKMixin, TimestampMixin):
     customer: Mapped["Customer | None"] = relationship(
         "Customer", lazy="raise", foreign_keys=[customer_id]
     )
+    # A name the customer gave during this conversation when no Customer could
+    # be linked (Customers are deduped by phone, so a name with no phone can't
+    # create one). Display-only fallback for customer_name; a linked
+    # Customer's name always wins. Never used for matching or dedup.
+    captured_name: Mapped[str | None] = mapped_column(String(255))
     lead_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL")
     )
@@ -323,8 +328,11 @@ class Conversation(Base, UUIDPKMixin, TimestampMixin):
 
     @property
     def customer_name(self) -> str | None:
+        """The linked Customer's name, else the name captured without a phone."""
         customer = self.__dict__.get("customer")
-        return customer.name if customer else None
+        if customer and customer.name:
+            return customer.name
+        return self.captured_name
 
     @property
     def customer_phone(self) -> str | None:

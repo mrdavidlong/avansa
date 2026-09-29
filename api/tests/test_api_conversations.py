@@ -110,6 +110,29 @@ async def test_list_conversations_skips_row_with_invalid_channel(
     assert ids == {str(good.id)}
 
 
+async def test_list_conversations_shows_captured_name_without_a_customer(
+    client: AsyncClient, db: AsyncSession, seed_business: Business
+) -> None:
+    """A name given without a phone reaches the Inbox instead of "Unknown customer"."""
+    conv = Conversation(
+        id=uuid.uuid4(),
+        business_id=seed_business.id,
+        channel="chat",
+        status="open",
+        captured_name="Tom",
+    )
+    db.add(conv)
+    await db.flush()
+
+    resp = await client.get("/api/v1/conversations")
+
+    assert resp.status_code == 200
+    row = next(r for r in resp.json() if r["id"] == str(conv.id))
+    assert row["customer_name"] == "Tom"
+    assert row["customer_id"] is None
+    assert row["customer_phone"] is None
+
+
 async def _seed_conversation_with_message(
     db: AsyncSession, business: Business, body: str = "Nobody called me back."
 ) -> Conversation:

@@ -1252,6 +1252,8 @@ Business
  │    ├── escalation_trigger   customer_requested | agent_judgment
  │    ├── escalation_reason, escalation_handled_at
  │    ├── lead_id, customer_id  FKs
+ │    ├── captured_name        name given with no phone (no Customer possible — deduped by phone);
+ │    │                         display-only fallback for customer_name, a linked Customer wins
  │    └── Messages       direction: in | out;  sender_type: customer | ai | owner;
  │                        tool_calls_json (raw LLM tool blocks, for debug — not re-executed)
  ├── Leads              stage: new | qualified | booked;  source: web_chat | phone | sms

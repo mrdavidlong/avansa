@@ -728,6 +728,14 @@ phone-session lifecycle field, overwritten with `"closed"` at end of call,
 which would erase an escalation seconds after the most common case — a handoff
 at the end of a phone call.
 
+Who to call back: with a name **and** phone, `handoff_to_human` links a
+`Customer` (deduped by phone). With a name but no phone, no `Customer` can be
+created, so the name goes on `conversations.captured_name` — a display-only
+fallback that `Conversation.customer_name` uses when no `Customer` is linked, so
+the Inbox shows "Tom" rather than "Unknown customer". A linked Customer's name
+always wins. And with no phone at all, the tool tells the agent not to promise a
+follow-up, since nobody could make one.
+
 **Deliberate V1 limit:** only the live tool sets this. A conversation the agent
 should have escalated but didn't — it judged wrong over the whole arc, the
 customer abandoned mid-call, or it promised a follow-up in prose without

@@ -131,6 +131,11 @@ async def handoff_to_human(
                 db, UUID(business_id), customer_name, customer_phone
             )
             conv.customer_id = customer.id
+        elif conv.customer_id is None and customer_name:
+            # Name but no phone: no Customer can be created (they're deduped by
+            # phone), so keep the name on the conversation for the Inbox instead
+            # of showing "Unknown customer".
+            conv.captured_name = customer_name
         elif conv.customer_id is not None and not has_callback_number:
             existing_customer = await db.get(Customer, conv.customer_id)
             has_callback_number = bool(existing_customer and existing_customer.phone)
