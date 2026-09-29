@@ -3,8 +3,9 @@
 Covers the three hook points — handoff_to_human (escalation), create_lead
 (lead), create_booking (booking) — plus the underlying gating: no alert
 without an owner phone on file, and no alert when the owner has opted out
-of that specific event. send_sms itself is stubbed so these tests never hit
-the network (same convention as test_send_booking_link.py).
+of that specific event — and the per-conversation trace of each attempted
+alert (state_json["owner_notifications"]). send_sms itself is stubbed so these
+tests never hit the network (same convention as test_send_booking_link.py).
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from app.models import (
     ProviderAvailability,
     ServiceCatalogItem,
 )
+from app.services.owner_notifications import notify_owner
 from app.services.sms import SmsResult
 
 
@@ -288,3 +290,180 @@ async def test_create_booking_notifies_owner(db: AsyncSession, monkeypatch) -> N
     assert to == "+12065551234"
     assert "AC Repair" in body
     assert body.isascii(), _NON_GSM_MSG
+
+
+# ── Per-conversation trace of owner alerts ──────────────────────────
+
+
+async def test_handoff_records_owner_alert_on_the_conversation(
+    db: AsyncSession, monkeypatch
+) -> None:
+    _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+
+    tokens = await _ctx(db, biz.id, conv.id)
+    try:
+        await handoff_to_human.ainvoke(
+            {"reason": "Asked for a person.", "trigger": "customer_requested"}
+        )
+    finally:
+        _reset(tokens)
+
+    [record] = conv.owner_notifications
+    assert record["event"] == "escalation"
+    assert record["to"] == "+12065551234"
+    assert record["status"] == "sent"
+    assert record["sid"] == "SM_test"
+    assert record["error"] is None
+    assert datetime.fromisoformat(record["sent_at"]).tzinfo is not None
+
+
+@pytest.mark.parametrize(
+    "settings_overrides",
+    [{"notification_phone": ""}, {"notify_on_escalation": False}],
+    ids=["no_owner_phone", "opted_out_of_event"],
+)
+async def test_no_trace_when_no_alert_is_attempted(
+    db: AsyncSession, monkeypatch, settings_overrides: dict
+) -> None:
+    """The trace records attempts only — a gated-off alert leaves no entry."""
+    _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business(**settings_overrides)
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+
+    await notify_owner(db, biz, "escalation", "body", conversation_id=str(conv.id))
+
+    assert conv.owner_notifications == []
+
+
+async def test_send_exception_is_recorded_as_error(db: AsyncSession, monkeypatch) -> None:
+    """send_sms blowing up must not raise out of notify_owner, and the trace
+    should say so rather than silently omitting the attempt."""
+
+    async def _boom(db, to: str, body: str):
+        raise RuntimeError("twilio down")
+
+    monkeypatch.setattr("app.services.owner_notifications.send_sms", _boom)
+    biz = _business()
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+
+    await notify_owner(db, biz, "escalation", "body", conversation_id=str(conv.id))
+
+    [record] = conv.owner_notifications
+    assert record["status"] == "error"
+    assert record["error"] == "twilio down"
+    assert record["sid"] is None
+
+
+@pytest.mark.parametrize(
+    "conversation_id",
+    [None, "", "call_not_a_uuid_abc123", str(uuid.uuid4())],
+    ids=["none", "empty", "vapi_call_id", "unknown_uuid"],
+)
+async def test_unresolvable_conversation_still_sends_without_trace(
+    db: AsyncSession, monkeypatch, conversation_id: str | None
+) -> None:
+    calls = _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    db.add(biz)
+    await db.flush()
+
+    await notify_owner(db, biz, "escalation", "body", conversation_id=conversation_id)
+
+    assert len(calls) == 1
+
+
+async def test_trace_never_lands_on_another_businesss_conversation(
+    db: AsyncSession, monkeypatch
+) -> None:
+    """Tenant isolation: a conversation id from a different business is ignored."""
+    _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    other_biz = _business()
+    other_conv = Conversation(business_id=other_biz.id, channel="chat", status="open")
+    db.add_all([biz, other_biz, other_conv])
+    await db.flush()
+
+    await notify_owner(db, biz, "escalation", "body", conversation_id=str(other_conv.id))
+
+    assert other_conv.owner_notifications == []
+
+
+async def test_multiple_alerts_append_in_order_and_keep_other_state(
+    db: AsyncSession, monkeypatch
+) -> None:
+    _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    conv = Conversation(
+        business_id=biz.id, channel="chat", status="open", state_json={"sentiment": {"score": 50}}
+    )
+    db.add_all([biz, conv])
+    await db.flush()
+
+    await notify_owner(db, biz, "lead", "first", conversation_id=str(conv.id))
+    await notify_owner(db, biz, "escalation", "second", conversation_id=str(conv.id))
+    await db.refresh(conv)  # proves the reassignment was persisted, not just in memory
+
+    assert [r["event"] for r in conv.owner_notifications] == ["lead", "escalation"]
+    assert conv.state_json["sentiment"] == {"score": 50}
+
+
+async def test_create_lead_records_owner_alert(db: AsyncSession, monkeypatch) -> None:
+    _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+
+    tokens = await _ctx(db, biz.id, conv.id)
+    try:
+        await create_lead.ainvoke(
+            {"customer_name": "Sam Lee", "customer_phone": "2065550100", "service_type": "AC"}
+        )
+    finally:
+        _reset(tokens)
+
+    assert [r["event"] for r in conv.owner_notifications] == ["lead"]
+
+
+async def test_create_booking_records_owner_alert(db: AsyncSession, monkeypatch) -> None:
+    _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    provider = Provider(business_id=biz.id, name="Alex Tech", skills_json=[])
+    service = ServiceCatalogItem(business_id=biz.id, name="AC Repair", duration_min=60)
+    db.add_all([biz, provider, service])
+    await db.flush()
+    db.add(
+        ProviderAvailability(
+            provider_id=provider.id, weekday=3, start_time=time(8, 0), end_time=time(17, 0)
+        )
+    )
+    lead = Lead(business_id=biz.id, stage="new", service_id=service.id, source="chat")
+    db.add(lead)
+    await db.flush()
+    conv = Conversation(business_id=biz.id, channel="chat", status="open", lead_id=lead.id)
+    db.add(conv)
+    await db.flush()
+
+    tokens = await _ctx(db, biz.id, conv.id)
+    try:
+        result = await create_booking.ainvoke(
+            {
+                "lead_id": str(lead.id),
+                "provider_id": str(provider.id),
+                "service_type": "AC Repair",
+                "start_time": _future_local_utc(13, weekday=3).isoformat(),
+            }
+        )
+    finally:
+        _reset(tokens)
+
+    assert "Booking confirmed" in result
+    assert [r["event"] for r in conv.owner_notifications] == ["booking"]

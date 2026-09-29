@@ -202,6 +202,50 @@ async def test_get_conversation_survives_sentiment_failure(
     assert resp.json()["sentiment"] is None
 
 
+async def test_get_conversation_returns_owner_notifications(
+    client: AsyncClient, db: AsyncSession, seed_business: Business, monkeypatch
+) -> None:
+    """The owner-alert trace is surfaced as a typed list; a partial legacy
+    entry degrades to null fields instead of failing the page."""
+    from app.agents import sentiment as sentiment_mod
+
+    async def _no_score(_db, _conversation_id):
+        return None
+
+    monkeypatch.setattr(sentiment_mod, "score_conversation_sentiment", _no_score)
+    conversation = await _seed_conversation_with_message(db, seed_business)
+    conversation.state_json = {
+        "owner_notifications": [
+            {
+                "event": "escalation",
+                "to": "+12065551234",
+                "status": "sent",
+                "sid": "SM_test",
+                "error": None,
+                "sent_at": "2026-09-29T06:34:58+00:00",
+            },
+            {"event": "lead"},
+        ]
+    }
+    await db.flush()
+
+    resp = await client.get(f"/api/v1/conversations/{conversation.id}")
+
+    assert resp.status_code == 200
+    first, partial = resp.json()["owner_notifications"]
+    assert first["event"] == "escalation"
+    assert first["status"] == "sent"
+    assert first["sent_at"].startswith("2026-09-29T06:34:58")
+    assert partial == {
+        "event": "lead",
+        "to": None,
+        "status": None,
+        "sid": None,
+        "error": None,
+        "sent_at": None,
+    }
+
+
 async def test_get_conversation_is_tenant_scoped(
     client: AsyncClient, db: AsyncSession, seed_business: Business
 ) -> None:

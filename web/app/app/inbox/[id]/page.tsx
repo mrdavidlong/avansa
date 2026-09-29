@@ -23,6 +23,22 @@ const escalationTriggerLabel: Record<string, string> = {
   agent_judgment: "The AI flagged this one",
 };
 
+const ownerAlertEventLabel: Record<string, string> = {
+  escalation: "Needs-human alert",
+  lead: "New-lead alert",
+  booking: "New-booking alert",
+};
+
+// Keyed by the send_sms status recorded at send time. "sent" only means Twilio
+// accepted the text — a later carrier failure isn't visible here yet.
+const ownerAlertStatus: Record<string, { label: string; className: string }> = {
+  sent: { label: "Sent", className: "text-emerald-700" },
+  skipped_no_creds: { label: "Not sent — SMS not configured", className: "text-amber-700" },
+  opted_out: { label: "Not sent — number opted out", className: "text-amber-700" },
+  invalid_number: { label: "Not sent — invalid number", className: "text-red-700" },
+  error: { label: "Failed", className: "text-red-700" },
+};
+
 // Sentiment badge styling + label meanings live in @/lib/sentiment, shared with
 // the inbox list so the two views can't disagree about what a label means.
 
@@ -284,6 +300,35 @@ export default async function InboxConversationPage({
                         Handled {formatDate(conversation.escalation_handled_at, tz)}
                       </div>
                     )}
+                </dd>
+              </div>
+              <div className="flex items-start justify-between gap-4 py-2">
+                <dt className="text-slate-500">Owner Alerts</dt>
+                <dd className="text-right">
+                  {(conversation.owner_notifications ?? []).length === 0 ? (
+                    <span className="text-slate-700">None sent</span>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {(conversation.owner_notifications ?? []).map((alert, index) => {
+                        const status = ownerAlertStatus[alert.status ?? ""] ?? {
+                          label: alert.status ?? "Unknown",
+                          className: "text-slate-500",
+                        };
+                        return (
+                          <li key={alert.sid ?? `${alert.sent_at}-${index}`} className="text-xs">
+                            <div className="font-medium text-slate-800">
+                              {ownerAlertEventLabel[alert.event ?? ""] ?? "Alert"} to{" "}
+                              {alert.to ?? "owner"}
+                            </div>
+                            <div className="text-slate-400">
+                              <span className={status.className}>{status.label}</span>
+                              {alert.sent_at && ` · ${formatTime(alert.sent_at, tz)}`}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </dd>
               </div>
               <div className="flex items-center justify-between py-2">

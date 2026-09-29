@@ -600,6 +600,16 @@ is the wrong key for "what order did these turns happen in."
     documents everything the Google side needed (OAuth app publishing to
     avoid 7-day token expiry, webhook renewal); expect an Outlook equivalent
     of each step.
+32. **Twilio delivery-status webhook for owner alerts (and all SMS).** The
+    conversation page's "Owner Alerts" trace (`state_json.owner_notifications`,
+    added 2026-09-29) records `send_sms`'s status at send time, and "sent" only
+    means Twilio *accepted* the message. Found live: an escalation alert was
+    accepted, then failed async with 30044 (trial length cap) — the owner never
+    got it, yet the trace would say "Sent". Fix: pass `StatusCallback` on the
+    Twilio send, add `POST /api/v1/sms/status` (signature-validated like
+    `/sms/inbound`), and update the matching trace entry by `sid` to
+    delivered/undelivered/failed with the error code. Needs a sid→conversation
+    lookup (scan is fine at pilot volume; an index table if not). ~half a day.
 
 ### Found while building the prospect demos (2026-09-15)
 

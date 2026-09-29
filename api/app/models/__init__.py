@@ -150,6 +150,9 @@ DEFAULT_NOTIFY_ON_BOOKING = True
 DEFAULT_NOTIFY_ON_LEAD = True
 DEFAULT_NOTIFY_ON_EVERY_CONVERSATION = False
 NOTIFY_EVENTS: tuple[str, ...] = ("escalation", "booking", "lead", "every_conversation")
+# conversations.state_json key holding the trace of owner alerts that
+# conversation triggered — written by app.services.owner_notifications.
+OWNER_NOTIFICATIONS_KEY = "owner_notifications"
 _NOTIFY_EVENT_DEFAULTS: dict[str, bool] = {
     "escalation": DEFAULT_NOTIFY_ON_ESCALATION,
     "booking": DEFAULT_NOTIFY_ON_BOOKING,
@@ -356,6 +359,15 @@ class Conversation(Base, UUIDPKMixin, TimestampMixin):
         and is always loaded, so this reads it directly.
         """
         return (self.state_json or {}).get("sentiment")
+
+    @property
+    def owner_notifications(self) -> list[dict[str, Any]]:
+        """Owner SMS alerts this conversation triggered, oldest first.
+
+        Each entry is {event, to, status, sid, error, sent_at}; see
+        ``app.services.owner_notifications`` for what `status` can mean.
+        """
+        return (self.state_json or {}).get(OWNER_NOTIFICATIONS_KEY, [])
 
 
 class Message(Base, UUIDPKMixin, TimestampMixin):

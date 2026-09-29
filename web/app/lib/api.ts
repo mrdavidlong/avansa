@@ -212,9 +212,25 @@ export interface Message {
   created_at: string;
 }
 
+/**
+ * One owner SMS alert a conversation triggered. Nullable throughout because it
+ * comes from the schemaless state_json column — render defensively.
+ */
+export interface OwnerNotification {
+  event: "escalation" | "lead" | "booking" | string | null;
+  to: string | null; // owner's notification phone, as configured
+  // Result at send time: sent | skipped_no_creds | opted_out | invalid_number |
+  // error. "sent" means Twilio accepted it, not that it was delivered.
+  status: string | null;
+  sid: string | null; // Twilio message SID, when accepted
+  error: string | null;
+  sent_at: string | null;
+}
+
 export interface ConversationWithMessages extends Conversation {
   system_prompt: string | null;
   state_json: Record<string, unknown>;
+  owner_notifications: OwnerNotification[]; // oldest first
   messages: Message[];
 }
 

@@ -300,6 +300,7 @@ async def create_lead(
                 "lead",
                 f"{business.name}: New lead{urgent_tag} - {customer_name} needs "
                 f"{service_type}. Check your Leads.",
+                conversation_id=conversation_id,
             )
 
         await write_tool_log(

@@ -159,6 +159,7 @@ async def handoff_to_human(
                 "escalation",
                 f"{business.name}: {customer_name or 'A customer'} needs a callback - "
                 f"{reason_clause}. View: {conversation_url}",
+                conversation_id=conversation_id_raw,
             )
 
     log.info(

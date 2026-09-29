@@ -202,9 +202,27 @@ class ConversationRead(ORMSchema):
     updated_at: datetime
 
 
+class OwnerNotificationRead(BaseModel):
+    """One owner SMS alert a conversation triggered, for the conversation page.
+
+    Fields are optional for the same reason as ConversationSentimentRead: this
+    comes out of the schemaless ``state_json`` column.
+    """
+
+    event: str | None = None  # escalation | lead | booking (NOTIFY_EVENTS)
+    to: str | None = None  # owner's notification phone, as configured
+    # send_sms result at send time: sent | skipped_no_creds | opted_out |
+    # invalid_number | error. "sent" means Twilio accepted it, not delivered.
+    status: str | None = None
+    sid: str | None = None  # Twilio message SID, when accepted
+    error: str | None = None
+    sent_at: datetime | None = None
+
+
 class ConversationWithMessages(ConversationRead):
     system_prompt: str | None = None
     state_json: dict[str, Any] = Field(default_factory=dict)
+    owner_notifications: list[OwnerNotificationRead] = Field(default_factory=list)
     messages: list[MessageRead] = Field(default_factory=list)
 
 
