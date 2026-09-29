@@ -18,6 +18,7 @@ from app.agents.context import (
 )
 from app.agents.tools.lead_tools import _find_or_create_customer
 from app.agents.tools.tool_logger import write_tool_log
+from app.core.config import settings
 from app.models import Business, Conversation, Customer, Message, business_booking_link_url
 from app.services.owner_notifications import notify_owner
 from app.services.sms import send_sms
@@ -146,12 +147,15 @@ async def handoff_to_human(
             # The model usually writes `reason` as a full sentence ending in a
             # period; strip it so the template's own period doesn't double up.
             reason_clause = reason.strip().rstrip(".")
+            # Deep link straight to this conversation so the owner can read the
+            # transcript and call back in one tap, instead of hunting the Inbox.
+            conversation_url = f"{settings.frontend_base_url.rstrip('/')}/inbox/{conv.id}"
             await notify_owner(
                 db,
                 business,
                 "escalation",
                 f"{business.name}: {customer_name or 'A customer'} needs a callback — "
-                f"{reason_clause}. Check your Inbox.",
+                f"{reason_clause}. View: {conversation_url}",
             )
 
     log.info(

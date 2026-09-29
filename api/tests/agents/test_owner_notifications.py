@@ -19,6 +19,7 @@ from app.agents.context import current_business_id, current_conversation_id, db_
 from app.agents.tools.booking_tools import create_booking
 from app.agents.tools.lead_tools import create_lead
 from app.agents.tools.messaging import handoff_to_human
+from app.core.config import settings
 from app.models import (
     Business,
     Conversation,
@@ -118,11 +119,14 @@ async def test_handoff_notifies_owner_when_phone_configured(db: AsyncSession, mo
         "  Wants to reschedule a checkup.  ",
     ],
 )
-async def test_handoff_notification_has_single_period_after_reason(
+async def test_handoff_notification_body_links_to_conversation(
     db: AsyncSession, monkeypatch, reason: str
 ) -> None:
-    """Regression: a reason ending in "." produced "checkup.. Check your Inbox."."""
+    """Exact body: one period after the reason (regression for "checkup.. "),
+    then a deep link to the conversation detail page."""
     calls = _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    # Trailing slash on purpose: the link must not come out as "//inbox".
+    monkeypatch.setattr(settings, "frontend_base_url", "https://app.example.com/")
     biz = _business()
     conv = Conversation(business_id=biz.id, channel="chat", status="open")
     db.add_all([biz, conv])
@@ -139,7 +143,8 @@ async def test_handoff_notification_has_single_period_after_reason(
     assert len(calls) == 1
     _, body = calls[0]
     assert body == (
-        "Test HVAC: Eric needs a callback — Wants to reschedule a checkup. Check your Inbox."
+        "Test HVAC: Eric needs a callback — Wants to reschedule a checkup. "
+        f"View: https://app.example.com/inbox/{conv.id}"
     )
 
 
