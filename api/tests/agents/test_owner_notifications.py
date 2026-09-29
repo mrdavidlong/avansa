@@ -109,6 +109,40 @@ async def test_handoff_notifies_owner_when_phone_configured(db: AsyncSession, mo
     assert "dispute last invoice" in body
 
 
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Wants to reschedule a checkup",
+        "Wants to reschedule a checkup.",
+        "Wants to reschedule a checkup..",
+        "  Wants to reschedule a checkup.  ",
+    ],
+)
+async def test_handoff_notification_has_single_period_after_reason(
+    db: AsyncSession, monkeypatch, reason: str
+) -> None:
+    """Regression: a reason ending in "." produced "checkup.. Check your Inbox."."""
+    calls = _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+
+    tokens = await _ctx(db, biz.id, conv.id)
+    try:
+        await handoff_to_human.ainvoke(
+            {"reason": reason, "trigger": "customer_requested", "customer_name": "Eric"}
+        )
+    finally:
+        _reset(tokens)
+
+    assert len(calls) == 1
+    _, body = calls[0]
+    assert body == (
+        "Test HVAC: Eric needs a callback — Wants to reschedule a checkup. Check your Inbox."
+    )
+
+
 async def test_handoff_skips_notification_without_owner_phone(
     db: AsyncSession, monkeypatch
 ) -> None:

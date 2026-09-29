@@ -143,12 +143,15 @@ async def handoff_to_human(
 
         business = await db.get(Business, UUID(business_id))
         if business is not None:
+            # The model usually writes `reason` as a full sentence ending in a
+            # period; strip it so the template's own period doesn't double up.
+            reason_clause = reason.strip().rstrip(".")
             await notify_owner(
                 db,
                 business,
                 "escalation",
                 f"{business.name}: {customer_name or 'A customer'} needs a callback — "
-                f"{reason}. Check your Inbox.",
+                f"{reason_clause}. Check your Inbox.",
             )
 
     log.info(
