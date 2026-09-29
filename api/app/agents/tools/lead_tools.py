@@ -293,7 +293,7 @@ async def create_lead(
                 db,
                 business,
                 "lead",
-                f"{business.name}: New lead{urgent_tag} — {customer_name} needs "
+                f"{business.name}: New lead{urgent_tag} - {customer_name} needs "
                 f"{service_type}. Check your Leads.",
             )
 

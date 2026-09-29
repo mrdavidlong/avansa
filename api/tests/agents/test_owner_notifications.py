@@ -44,6 +44,10 @@ def _future_local_utc(local_hour: int, *, weekday: int, days_ahead: int = 7) -> 
 
 pytestmark = pytest.mark.asyncio
 
+# Alert templates must stay ASCII: one em dash flips the SMS to UCS-2 and
+# roughly doubles its segment count (see app.services.owner_notifications).
+_NON_GSM_MSG = "owner alert template contains a non-ASCII character"
+
 
 def _business(**settings_overrides) -> Business:
     settings_json = {"notification_phone": "+12065551234", "booking_mode": "calendar"}
@@ -108,6 +112,7 @@ async def test_handoff_notifies_owner_when_phone_configured(db: AsyncSession, mo
     assert to == "+12065551234"
     assert "Jamie Rivera" in body
     assert "dispute last invoice" in body
+    assert body.isascii(), _NON_GSM_MSG
 
 
 @pytest.mark.parametrize(
@@ -143,7 +148,7 @@ async def test_handoff_notification_body_links_to_conversation(
     assert len(calls) == 1
     _, body = calls[0]
     assert body == (
-        "Test HVAC: Eric needs a callback — Wants to reschedule a checkup. "
+        "Test HVAC: Eric needs a callback - Wants to reschedule a checkup. "
         f"View: https://app.example.com/inbox/{conv.id}"
     )
 
@@ -210,6 +215,7 @@ async def test_create_lead_notifies_owner(db: AsyncSession, monkeypatch) -> None
     assert "Sam Lee" in body
     assert "AC Repair" in body
     assert "URGENT" in body
+    assert body.isascii(), _NON_GSM_MSG
 
 
 async def test_create_lead_reuse_path_does_not_double_notify(db: AsyncSession, monkeypatch) -> None:
@@ -281,3 +287,4 @@ async def test_create_booking_notifies_owner(db: AsyncSession, monkeypatch) -> N
     to, body = calls[0]
     assert to == "+12065551234"
     assert "AC Repair" in body
+    assert body.isascii(), _NON_GSM_MSG

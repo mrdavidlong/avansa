@@ -3,6 +3,11 @@
 Reuses the same `send_sms` path used for customer-facing texts — same Twilio
 number, same opt-out ledger, same no-op-without-creds behavior — just
 addressed to the owner's own notification phone instead of a customer's.
+
+Keep alert templates plain ASCII (hyphens, not em dashes or smart quotes). A
+single non-GSM-7 character switches the whole SMS to UCS-2, cutting a segment
+from 153 to 67 chars — that doubled segment count (and cost), and pushed a
+link-bearing escalation alert past the Twilio trial cap (error 30044).
 """
 
 from __future__ import annotations

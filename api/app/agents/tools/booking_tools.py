@@ -1415,7 +1415,7 @@ async def create_booking(
                 db,
                 business,
                 "booking",
-                f"{business.name}: New booking{who} — {service_type} on {when}.",
+                f"{business.name}: New booking{who} - {service_type} on {when}.",
             )
 
         # Format confirmation in business local time so the agent quotes the
