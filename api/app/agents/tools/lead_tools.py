@@ -30,8 +30,13 @@ from app.services.owner_notifications import notify_owner
 log = structlog.get_logger()
 
 
-async def _find_or_create_customer(db: Any, business_id: Any, name: str, phone: str) -> Customer:
+async def _find_or_create_customer(
+    db: Any, business_id: Any, name: str | None, phone: str
+) -> Customer:
     """Find a customer by (business_id, phone) or create one.
+
+    `name` may be None (a caller who gave only a number); an existing record's
+    name is never overwritten with a missing one.
 
     Customers are deduped per-business by phone number — the same shape used
     by create_lead, update_lead_change_request, and handoff_to_human, so a

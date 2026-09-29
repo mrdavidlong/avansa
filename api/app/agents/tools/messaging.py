@@ -127,9 +127,12 @@ async def handoff_to_human(
         # Only a Customer is linked here, not a Lead: an escalation isn't
         # necessarily a service request, so creating one would misrepresent
         # stage/service data for what might just be a complaint or question.
-        if conv.customer_id is None and customer_name and customer_phone:
+        # A phone alone is enough to link: it's the one field the team needs
+        # to call back, and callers often answer "name and number?" with just
+        # the number. Requiring both dropped that number from the dashboard.
+        if conv.customer_id is None and customer_phone:
             customer = await _find_or_create_customer(
-                db, UUID(business_id), customer_name, customer_phone
+                db, UUID(business_id), customer_name or None, customer_phone
             )
             conv.customer_id = customer.id
         elif conv.customer_id is None and customer_name:

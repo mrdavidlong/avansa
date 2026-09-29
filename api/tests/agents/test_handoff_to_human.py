@@ -185,6 +185,44 @@ async def test_handoff_with_contact_info_links_a_customer_not_a_lead(
     assert lead_count.scalars().all() == []
 
 
+async def test_handoff_with_phone_only_links_a_nameless_customer(db: AsyncSession) -> None:
+    """Regression: a caller asked for "name and number" who gave only the
+    number had it silently dropped — the conversation page showed Phone "—"
+    with the number sitting only in tool_logs. A phone alone must link."""
+    conv = await _seed_conversation(db)
+
+    await _invoke_handoff(
+        db, conv, "Wants to speak to a human.", "customer_requested", customer_phone="2064579845"
+    )
+
+    await db.refresh(conv)
+    assert conv.customer_id is not None
+    customer = await db.get(Customer, conv.customer_id)
+    assert customer is not None
+    assert customer.phone == "2064579845"
+    assert customer.name is None
+
+
+async def test_handoff_with_phone_only_keeps_a_returning_customers_name(
+    db: AsyncSession,
+) -> None:
+    """A phone-only handoff that matches an existing customer (deduped by
+    phone) links to them without blanking the name already on file."""
+    conv = await _seed_conversation(db)
+    existing = Customer(business_id=conv.business_id, name="Jamie Rivera", phone="555-0199")
+    db.add(existing)
+    await db.flush()
+
+    await _invoke_handoff(
+        db, conv, "Wants to speak to someone.", "customer_requested", customer_phone="555-0199"
+    )
+
+    await db.refresh(conv)
+    await db.refresh(existing)
+    assert conv.customer_id == existing.id
+    assert existing.name == "Jamie Rivera"
+
+
 async def test_handoff_without_contact_info_does_not_promise_a_followup(
     db: AsyncSession,
 ) -> None:
