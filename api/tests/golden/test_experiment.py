@@ -194,8 +194,13 @@ class _FakeLangSmith:
     def read_dataset(self, *, dataset_name: str) -> Any:
         return type("Dataset", (), {"id": dataset_name})()
 
-    def list_examples(self, dataset_id: str) -> list[_Example]:
+    def list_examples(
+        self, dataset_id: str | None = None, dataset_name: str | None = None
+    ) -> list[_Example]:
         return list(self.examples.values())
+
+    def read_project(self, *, project_name: str) -> Any:
+        raise LookupError("no projects in the fake")
 
     def create_example(self, *, dataset_id: str, inputs, outputs, metadata) -> None:  # noqa: ANN001
         example = _Example(uuid.uuid4(), inputs, outputs, metadata)
@@ -241,3 +246,48 @@ def test_usage_totals_merge_into_meter() -> None:
     run_usage.add("gpt-4o-mini", 1_000_000, 0)
     meter.usage.merge(run_usage)
     assert meter.spent_usd == pytest.approx(0.15)
+
+
+async def test_scenario_subset_syncs_whole_suite_but_runs_only_the_subset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """--scenario must not delete the rest of the dataset (it would orphan old experiments)."""
+    import langsmith
+
+    from evals.run_langsmith import run_langsmith
+
+    captured: dict[str, Any] = {}
+
+    class _Results:
+        experiment_name = "exp"
+
+        def __aiter__(self) -> Any:
+            async def _empty() -> Any:
+                for _ in ():
+                    yield _
+
+            return _empty()
+
+    async def _fake_aevaluate(target: Any, data: Any, **_kwargs: Any) -> _Results:
+        captured["data"] = data
+        return _Results()
+
+    monkeypatch.setattr(langsmith, "aevaluate", _fake_aevaluate)
+    client = _FakeLangSmith()
+    subset = [SCENARIOS["calendar_cancel"]]
+
+    await run_langsmith(
+        client,
+        "e2e",
+        subset,
+        1,
+        False,
+        1,
+        SpendMeter(None),
+        "prefix",
+        {"model": "m", "prompt_hash": "h"},
+    )
+
+    synced = {e.metadata["scenario_id"] for e in client.examples.values()}
+    assert synced == {s.id for s in load_scenarios(tag="e2e")}
+    assert [e.metadata["scenario_id"] for e in captured["data"]] == ["calendar_cancel"]

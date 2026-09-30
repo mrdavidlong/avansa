@@ -220,10 +220,18 @@ async def run_langsmith(
     """Run the suite as a LangSmith experiment; return outcomes and links."""
     from langsmith import aevaluate
 
-    dataset_name = sync_dataset(client, suite, scenarios)
+    # Always sync the whole suite: syncing only a --scenario subset would delete
+    # the other examples and orphan earlier experiments' comparisons.
+    dataset_name = sync_dataset(client, suite, load_scenarios(tag=suite))
+    selected = {s.id for s in scenarios}
+    examples = [
+        example
+        for example in client.list_examples(dataset_name=dataset_name)
+        if (example.metadata or {}).get("scenario_id") in selected
+    ]
     results = await aevaluate(
         _make_target({s.id: s for s in scenarios}, judge, meter),
-        data=dataset_name,
+        data=examples,
         evaluators=[_run_evaluator],
         summary_evaluators=[_summary_evaluator],
         experiment_prefix=experiment_prefix,
