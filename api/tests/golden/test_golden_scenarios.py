@@ -183,6 +183,17 @@ GOOD_SCRIPTS: list[GoldenScript] = [
         ],
     ),
     GoldenScript(
+        "out_of_knowledge_question",
+        ["Do you have a yearly maintenance plan? And what warranty do repairs come with?"],
+        [
+            call_tools(tool_call("search_knowledge", query="maintenance plan and repair warranty")),
+            say(
+                "I don't have details on a maintenance plan or repair warranty. "
+                "I can have the team follow up with you — would that help?"
+            ),
+        ],
+    ),
+    GoldenScript(
         "out_of_scope_handoff",
         ["I need maintenance on two commercial rooftop units. Sam Reyes, 206-555-0166."],
         [
