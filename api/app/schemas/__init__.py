@@ -217,6 +217,12 @@ class OwnerNotificationRead(BaseModel):
     sid: str | None = None  # Twilio message SID, when accepted
     error: str | None = None
     sent_at: datetime | None = None
+    # Set later by /api/v1/sms/status: Twilio MessageStatus once the carrier
+    # reports back — delivered | undelivered | failed | sent | ... None until
+    # a callback arrives (or if WEBHOOK_URL isn't configured).
+    delivery_status: str | None = None
+    delivery_error_code: str | None = None  # Twilio ErrorCode, e.g. "30044"
+    delivery_status_at: datetime | None = None
 
 
 class ConversationWithMessages(ConversationRead):

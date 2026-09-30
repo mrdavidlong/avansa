@@ -276,6 +276,26 @@ class SmsOptOut(Base, UUIDPKMixin, TimestampMixin):
     from_number: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
 
 
+class SmsDeliveryReceipt(Base, UUIDPKMixin, TimestampMixin):
+    """Maps a sent SMS's Twilio message SID back to the conversation whose
+    owner-alert trace it belongs to.
+
+    Twilio's status callback carries only the message SID — nothing that
+    identifies our conversation — so this is a plain lookup index, written at
+    send time (see app.services.owner_notifications). No business_id column,
+    same as Message: tenant scoping comes from the conversation it points to.
+    """
+
+    __tablename__ = "sms_delivery_receipts"
+
+    # Twilio message SID (SM + 32 hex chars); unique because Twilio issues one
+    # per outbound message.
+    sid: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    conversation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+
+
 # ── Conversations & messages ────────────────────────────────────
 
 

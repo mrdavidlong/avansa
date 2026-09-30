@@ -8,6 +8,9 @@ opt-out ledger — that gate has its own tests in test_sms_opt_out.py.
 
 from __future__ import annotations
 
+from typing import Any
+
+import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -70,3 +73,68 @@ async def test_send_sms_no_creds_is_noop(db: AsyncSession, monkeypatch: pytest.M
     assert result.ok is True
     assert result.status == "skipped_no_creds"
     assert result.sid is None
+
+
+# ── StatusCallback wiring (backlog #32) ──────────────────────────────────────
+
+
+class _RecordingTransport(httpx.AsyncBaseTransport):
+    """Capture the outbound Twilio POST body instead of hitting the network."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append({"url": str(request.url), "content": request.content.decode("utf-8")})
+        return httpx.Response(201, json={"sid": "SM123"})
+
+
+def _install_recording_httpx(monkeypatch: pytest.MonkeyPatch) -> _RecordingTransport:
+    transport = _RecordingTransport()
+    original = httpx.AsyncClient
+
+    def _factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        kwargs["transport"] = transport
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(sms_module.httpx, "AsyncClient", _factory)
+    return transport
+
+
+def _set_creds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sms_module.settings, "twilio_account_sid", "AC123", raising=False)
+    monkeypatch.setattr(sms_module.settings, "twilio_auth_token", "tok", raising=False)
+    monkeypatch.setattr(sms_module.settings, "twilio_from_number", "+14255550100", raising=False)
+
+
+@pytest.mark.asyncio
+async def test_send_sms_includes_status_callback_when_webhook_url_set(
+    db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_creds(monkeypatch)
+    monkeypatch.setattr(
+        sms_module.settings, "webhook_url", "https://api.avansa.test", raising=False
+    )
+    transport = _install_recording_httpx(monkeypatch)
+
+    result = await send_sms(db, "(425) 555-0199", "hi")
+
+    assert result.ok is True
+    assert (
+        "StatusCallback=https%3A%2F%2Fapi.avansa.test%2Fapi%2Fv1%2Fsms%2Fstatus"
+        in (transport.calls[0]["content"])
+    )
+
+
+@pytest.mark.asyncio
+async def test_send_sms_omits_status_callback_when_webhook_url_unset(
+    db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_creds(monkeypatch)
+    monkeypatch.setattr(sms_module.settings, "webhook_url", None, raising=False)
+    transport = _install_recording_httpx(monkeypatch)
+
+    result = await send_sms(db, "(425) 555-0199", "hi")
+
+    assert result.ok is True
+    assert "StatusCallback" not in transport.calls[0]["content"]

@@ -22,18 +22,24 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     OWNER_NOTIFICATIONS_KEY,
     Business,
     Conversation,
+    SmsDeliveryReceipt,
     business_notification_phone,
     business_notify_on,
 )
 from app.services.sms import send_sms
 
 log = structlog.get_logger()
+
+# Twilio MessageStatus values that are final — once an alert reaches one of
+# these, a later (possibly out-of-order) callback must never overwrite it.
+_TERMINAL_DELIVERY_STATUSES = frozenset({"delivered", "undelivered", "failed"})
 
 
 async def notify_owner(
@@ -105,9 +111,15 @@ async def _record_on_conversation(
     if not conversation_id:
         return
     try:
-        conv = await db.get(Conversation, UUID(conversation_id))
+        conv_id = UUID(conversation_id)
     except ValueError:
         return  # Vapi's raw call id when conversation resolution failed upstream
+    # Locked so a concurrent delivery-status callback (record_delivery_status,
+    # below) can't read-modify-write the same state_json blob between our read
+    # and write and silently lose one side's update.
+    conv = (
+        await db.execute(select(Conversation).where(Conversation.id == conv_id).with_for_update())
+    ).scalar_one_or_none()
     if conv is None or conv.business_id != business.id:
         return
     state = dict(conv.state_json or {})
@@ -115,5 +127,77 @@ async def _record_on_conversation(
     # so SQLAlchemy only sees the change when the attribute itself is replaced.
     state[OWNER_NOTIFICATIONS_KEY] = [*state.get(OWNER_NOTIFICATIONS_KEY, []), record]
     conv.state_json = state
+    if record.get("sid"):
+        # Lets a later Twilio status callback (which only carries the sid) find
+        # its way back to this conversation's alert trace.
+        db.add(SmsDeliveryReceipt(sid=record["sid"], conversation_id=conv.id))
     # Flush now so a later db.refresh(conv) in the calling tool can't discard it.
     await db.flush()
+
+
+async def record_delivery_status(
+    db: AsyncSession,
+    sid: str,
+    delivery_status: str,
+    error_code: str | None,
+) -> bool:
+    """Apply a Twilio status callback to the matching owner-alert record.
+
+    Args:
+        db: Active session.
+        sid: Twilio MessageSid from the callback.
+        delivery_status: Twilio MessageStatus (queued|sent|delivered|undelivered|failed|...).
+        error_code: Twilio ErrorCode, e.g. "30044", or None.
+
+    Returns:
+        True if a matching alert was updated, False for an unknown sid (a
+        customer-facing send, or one from before this feature shipped) or a
+        conversation that no longer has a matching entry.
+    """
+    receipt = (
+        await db.execute(select(SmsDeliveryReceipt).where(SmsDeliveryReceipt.sid == sid))
+    ).scalar_one_or_none()
+    if receipt is None:
+        return False
+
+    conv = (
+        await db.execute(
+            select(Conversation).where(Conversation.id == receipt.conversation_id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if conv is None:
+        return False
+
+    state = dict(conv.state_json or {})
+    notifications = state.get(OWNER_NOTIFICATIONS_KEY, [])
+    updated_notifications: list[dict] = []
+    updated = False
+    for entry in notifications:
+        if entry.get("sid") != sid:
+            updated_notifications.append(entry)
+            continue
+        # Twilio callbacks can arrive out of order; never let a later one
+        # regress a terminal status back to an earlier in-flight one.
+        if entry.get("delivery_status") in _TERMINAL_DELIVERY_STATUSES:
+            return True
+        # Build a new dict rather than mutating `entry` in place: it's the same
+        # object referenced by state["owner_notifications"], so an in-place
+        # mutation would make the "old" value SQLAlchemy compares against
+        # equal the "new" one, and it would skip the UPDATE entirely.
+        updated_notifications.append(
+            {
+                **entry,
+                "delivery_status": delivery_status,
+                "delivery_error_code": error_code,
+                "delivery_status_at": datetime.now(UTC).isoformat(),
+            }
+        )
+        updated = True
+
+    if not updated:
+        return False
+
+    state[OWNER_NOTIFICATIONS_KEY] = updated_notifications
+    conv.state_json = state
+    await db.flush()
+    return True

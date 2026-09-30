@@ -225,6 +225,11 @@ export interface OwnerNotification {
   sid: string | null; // Twilio message SID, when accepted
   error: string | null;
   sent_at: string | null;
+  // Set later by the Twilio status callback: delivered | undelivered | failed |
+  // sent | ... . Null until a callback arrives (or WEBHOOK_URL isn't set).
+  delivery_status: string | null;
+  delivery_error_code: string | null; // Twilio ErrorCode, e.g. "30044"
+  delivery_status_at: string | null;
 }
 
 export interface ConversationWithMessages extends Conversation {

@@ -1,7 +1,7 @@
-"""Inbound SMS webhook — Twilio posts incoming texts here.
+"""Twilio SMS webhooks: inbound texts and outbound delivery-status callbacks.
 
-Scope for this slice is A2P compliance only: honor STOP / HELP / START keywords
-so we never text a number that has opted out. Conversational SMS intake is a
+`/inbound` scope is A2P compliance only: honor STOP / HELP / START keywords so
+we never text a number that has opted out. Conversational SMS intake is a
 separate, larger feature and is intentionally not handled here.
 
 Opt-outs are recorded in `sms_opt_outs` against the pair of numbers involved —
@@ -13,10 +13,15 @@ their own numbers, the same code scopes the opt-out to the number they texted.
 Twilio sends application/x-www-form-urlencoded with From / To / Body. We reply
 with TwiML so the carrier delivers a confirmation for STOP/HELP.
 
+`/status` is the StatusCallback every send registers (app.services.sms.send_sms)
+when WEBHOOK_URL is set — it's how we learn a message Twilio *accepted* later
+came back delivered/undelivered/failed, updating the owner-alert trace that
+`app.services.owner_notifications` recorded at send time.
+
 Every request here is validated against Twilio's `X-Twilio-Signature` (see
-`_verify_twilio_signature`) — without it, anyone who finds this URL could forge
-a STOP (silently killing a customer's texts) or a START (re-subscribing an
-opted-out number, a carrier-compliance problem).
+`_verify_twilio_signature`) — without it, anyone who finds these URLs could
+forge a STOP (silently killing a customer's texts), a START (re-subscribing an
+opted-out number, a carrier-compliance problem), or a fake delivery status.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.services.owner_notifications import record_delivery_status
 from app.services.sms import clear_opt_out, record_opt_out
 
 log = structlog.get_logger()
@@ -132,3 +138,35 @@ async def inbound_sms(
 
     # Anything else: ack with no reply (conversational SMS is out of scope here).
     return _twiml(None)
+
+
+@router.post("/status", status_code=status.HTTP_204_NO_CONTENT)
+async def sms_status(
+    request: Request,
+    message_sid: str = Form(default="", alias="MessageSid"),
+    message_status: str = Form(default="", alias="MessageStatus"),
+    error_code: str | None = Form(default=None, alias="ErrorCode"),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Twilio's delivery-status callback — updates an owner alert's trace.
+
+    Registered as every send's StatusCallback (see app.services.sms.send_sms).
+    Most callbacks are for sends we don't track (customer-facing SMS has no
+    SmsDeliveryReceipt row) and just no-op; only owner alerts have a matching
+    row. Always 204 regardless of outcome — Twilio doesn't read the body, and
+    a non-2xx would make it retry a callback we're never going to match.
+    """
+    form_params = {key: str(value) for key, value in (await request.form()).items()}
+    signature = request.headers.get("X-Twilio-Signature")
+    if not _verify_twilio_signature(_public_url(request), form_params, signature):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature")
+
+    matched = await record_delivery_status(db, message_sid, message_status, error_code)
+    log.info(
+        "sms.delivery_status",
+        sid=message_sid,
+        delivery_status=message_status,
+        error_code=error_code,
+        matched=matched,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

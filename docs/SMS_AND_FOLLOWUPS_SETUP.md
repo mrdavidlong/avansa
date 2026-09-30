@@ -160,6 +160,14 @@ person entirely; that matches the carrier, which blocks the pair regardless of
 what we store. Once businesses have their own numbers, the same rows scope the
 opt-out to the number the customer actually texted.
 
+`send_sms()` also sets Twilio's `StatusCallback` to
+`{WEBHOOK_URL}/api/v1/sms/status` on every send when `WEBHOOK_URL` is
+configured — no separate Twilio-console setup needed, since it's a per-message
+param, not a number-level webhook. This is how owner SMS alerts learn a
+message Twilio *accepted* later came back `delivered` / `undelivered` /
+`failed` (surfaced on the conversation page). Without `WEBHOOK_URL` set, alerts
+still send — they just never learn what happened after Twilio accepted them.
+
 ## A2P 10DLC registration (required before real *public* traffic)
 
 US carriers require Application-to-Person (A2P) 10DLC registration for automated

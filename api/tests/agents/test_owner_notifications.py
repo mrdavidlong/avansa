@@ -14,6 +14,7 @@ import uuid
 from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.context import current_business_id, current_conversation_id, db_session
@@ -28,8 +29,9 @@ from app.models import (
     Provider,
     ProviderAvailability,
     ServiceCatalogItem,
+    SmsDeliveryReceipt,
 )
-from app.services.owner_notifications import notify_owner
+from app.services.owner_notifications import notify_owner, record_delivery_status
 from app.services.sms import SmsResult
 
 
@@ -65,12 +67,18 @@ def _business(**settings_overrides) -> Business:
 
 
 def _stub_sms(monkeypatch, module_path: str) -> list[tuple[str, str]]:
-    """Patch send_sms at `module_path` to record (to, body) calls instead of sending."""
+    """Patch send_sms at `module_path` to record (to, body) calls instead of sending.
+
+    Each call gets a distinct sid ("SM_test" on the first, "SM_test_2" etc.
+    after) — like real Twilio sids, which are unique per message, and required
+    now that SmsDeliveryReceipt.sid is a unique column.
+    """
     calls: list[tuple[str, str]] = []
 
     async def _fake_send_sms(db, to: str, body: str):
         calls.append((to, body))
-        return SmsResult(ok=True, status="sent", sid="SM_test")
+        sid = "SM_test" if len(calls) == 1 else f"SM_test_{len(calls)}"
+        return SmsResult(ok=True, status="sent", sid=sid)
 
     monkeypatch.setattr(module_path, _fake_send_sms)
     return calls
@@ -467,3 +475,90 @@ async def test_create_booking_records_owner_alert(db: AsyncSession, monkeypatch)
 
     assert "Booking confirmed" in result
     assert [r["event"] for r in conv.owner_notifications] == ["booking"]
+
+
+# ── Delivery-status receipts (backlog #32) ───────────────────────────────────
+
+
+async def test_notify_owner_creates_delivery_receipt_when_sid_present(
+    db: AsyncSession, monkeypatch
+) -> None:
+    _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+
+    await notify_owner(db, biz, "escalation", "body", conversation_id=str(conv.id))
+
+    receipt = (
+        await db.execute(select(SmsDeliveryReceipt).where(SmsDeliveryReceipt.sid == "SM_test"))
+    ).scalar_one()
+    assert receipt.conversation_id == conv.id
+
+
+async def test_no_delivery_receipt_when_send_has_no_sid(db: AsyncSession, monkeypatch) -> None:
+    async def _fake_send_sms(db, to: str, body: str):
+        return SmsResult(ok=False, status="opted_out", sid=None)
+
+    monkeypatch.setattr("app.services.owner_notifications.send_sms", _fake_send_sms)
+    biz = _business()
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+
+    await notify_owner(db, biz, "escalation", "body", conversation_id=str(conv.id))
+
+    receipts = (await db.execute(select(SmsDeliveryReceipt))).scalars().all()
+    assert receipts == []
+
+
+@pytest.mark.parametrize(
+    "delivery_status,error_code",
+    [
+        ("delivered", None),
+        ("undelivered", "30044"),
+        ("failed", "30003"),
+        ("sent", None),
+    ],
+)
+async def test_record_delivery_status_updates_matching_alert(
+    db: AsyncSession, monkeypatch, delivery_status: str, error_code: str | None
+) -> None:
+    _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+    await notify_owner(db, biz, "escalation", "body", conversation_id=str(conv.id))
+
+    matched = await record_delivery_status(db, "SM_test", delivery_status, error_code)
+
+    assert matched is True
+    [record] = conv.owner_notifications
+    assert record["delivery_status"] == delivery_status
+    assert record["delivery_error_code"] == error_code
+    assert datetime.fromisoformat(record["delivery_status_at"]).tzinfo is not None
+
+
+async def test_record_delivery_status_unknown_sid_is_a_noop(db: AsyncSession) -> None:
+    assert await record_delivery_status(db, "SM_nonexistent", "delivered", None) is False
+
+
+async def test_record_delivery_status_terminal_state_is_not_overwritten(
+    db: AsyncSession, monkeypatch
+) -> None:
+    """A late 'sent' callback arriving after 'delivered' must not regress it —
+    Twilio callbacks aren't guaranteed to arrive in order."""
+    _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
+    biz = _business()
+    conv = Conversation(business_id=biz.id, channel="chat", status="open")
+    db.add_all([biz, conv])
+    await db.flush()
+    await notify_owner(db, biz, "escalation", "body", conversation_id=str(conv.id))
+
+    assert await record_delivery_status(db, "SM_test", "delivered", None) is True
+    assert await record_delivery_status(db, "SM_test", "sent", None) is True
+
+    [record] = conv.owner_notifications
+    assert record["delivery_status"] == "delivered"

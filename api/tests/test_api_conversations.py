@@ -243,6 +243,9 @@ async def test_get_conversation_returns_owner_notifications(
         "sid": None,
         "error": None,
         "sent_at": None,
+        "delivery_status": None,
+        "delivery_error_code": None,
+        "delivery_status_at": None,
     }
 
 

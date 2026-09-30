@@ -213,11 +213,17 @@ async def send_sms(db: AsyncSession, to: str, body: str) -> SmsResult:
     from_number = settings.twilio_from_number
 
     url = f"{_TWILIO_API_BASE}/Accounts/{account_sid}/Messages.json"
+    data = {"To": normalized, "From": from_number, "Body": body}
+    if settings.webhook_url:
+        # Lets /api/v1/sms/status learn delivered/undelivered/failed after
+        # Twilio accepts the message. Harmless when nothing is tracking this
+        # sid (e.g. a booking link) — the endpoint just no-ops on unknown sids.
+        data["StatusCallback"] = f"{settings.webhook_url}/api/v1/sms/status"
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
                 url,
-                data={"To": normalized, "From": from_number, "Body": body},
+                data=data,
                 auth=(account_sid, auth_token),
             )
         if resp.status_code >= 400:

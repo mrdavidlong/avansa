@@ -30,13 +30,24 @@ const ownerAlertEventLabel: Record<string, string> = {
 };
 
 // Keyed by the send_sms status recorded at send time. "sent" only means Twilio
-// accepted the text — a later carrier failure isn't visible here yet.
+// accepted the text — see ownerAlertDeliveryStatus below for what happened after.
 const ownerAlertStatus: Record<string, { label: string; className: string }> = {
   sent: { label: "Sent", className: "text-emerald-700" },
   skipped_no_creds: { label: "Not sent — SMS not configured", className: "text-amber-700" },
   opted_out: { label: "Not sent — number opted out", className: "text-amber-700" },
   invalid_number: { label: "Not sent — invalid number", className: "text-red-700" },
   error: { label: "Failed", className: "text-red-700" },
+};
+
+// Keyed by Twilio's MessageStatus, reported later via the status callback
+// (POST /api/v1/sms/status). Only rendered when present on the alert.
+const ownerAlertDeliveryStatus: Record<string, { label: string; className: string }> = {
+  delivered: { label: "Delivered", className: "text-emerald-700" },
+  undelivered: { label: "Undelivered", className: "text-red-700" },
+  failed: { label: "Failed", className: "text-red-700" },
+  sent: { label: "Sent to carrier", className: "text-slate-600" },
+  sending: { label: "Sending", className: "text-slate-600" },
+  queued: { label: "Queued", className: "text-slate-600" },
 };
 
 // Sentiment badge styling + label meanings live in @/lib/sentiment, shared with
@@ -314,6 +325,12 @@ export default async function InboxConversationPage({
                           label: alert.status ?? "Unknown",
                           className: "text-slate-500",
                         };
+                        const delivery = alert.delivery_status
+                          ? (ownerAlertDeliveryStatus[alert.delivery_status] ?? {
+                              label: alert.delivery_status,
+                              className: "text-slate-500",
+                            })
+                          : null;
                         return (
                           <li key={alert.sid ?? `${alert.sent_at}-${index}`} className="text-xs">
                             <div className="font-medium text-slate-800">
@@ -324,6 +341,12 @@ export default async function InboxConversationPage({
                               <span className={status.className}>{status.label}</span>
                               {alert.sent_at && ` · ${formatTime(alert.sent_at, tz)}`}
                             </div>
+                            {delivery && (
+                              <div className="text-slate-400">
+                                Delivery: <span className={delivery.className}>{delivery.label}</span>
+                                {alert.delivery_error_code && ` (${alert.delivery_error_code})`}
+                              </div>
+                            )}
                           </li>
                         );
                       })}
