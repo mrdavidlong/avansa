@@ -401,3 +401,43 @@ async def test_second_turn_replays_first_turn_history() -> None:
 
     second_call_humans = [m.content for m in model.calls[1] if isinstance(m, HumanMessage)]
     assert second_call_humans == ["hello I need help", "I am not happy"]
+
+
+async def test_concurrent_runs_keep_outbound_blocked_until_the_last_finishes() -> None:
+    """Two overlapping runs: the first to finish must not restore the real sender."""
+    import asyncio
+
+    from app.services import sms as sms_module
+    from evals.harness import neutralize_outbound
+
+    real_send_sms = sms_module.send_sms
+    first_done = asyncio.Event()
+
+    async def short_run() -> None:
+        with neutralize_outbound():
+            await asyncio.sleep(0)
+        first_done.set()
+
+    async def long_run() -> bool:
+        with neutralize_outbound() as recorder:
+            await first_done.wait()
+            still_patched = sms_module.send_sms is not real_send_sms
+            await sms_module.send_sms(None, "+14255550000", "hi")  # type: ignore[arg-type]
+            return still_patched and recorder.attempts == [("+14255550000", "hi")]
+
+    results = await asyncio.gather(long_run(), short_run())
+
+    assert results[0] is True
+    assert sms_module.send_sms is real_send_sms
+
+
+async def test_tool_calls_are_tagged_with_the_turn_they_ran_in() -> None:
+    script = next(s for s in GOOD_SCRIPTS if s.scenario_id == "calendar_booking_happy_path")
+    result, _model = await _run(script)
+
+    # create_lead and get_availability are one parallel batch: order within a
+    # turn is whichever acquires the session lock first, so compare as sets.
+    by_turn: dict[int, set[str]] = {}
+    for call in result.tool_calls:
+        by_turn.setdefault(call.turn, set()).add(call.tool)
+    assert by_turn == {1: {"create_lead", "get_availability"}, 2: {"create_booking"}}

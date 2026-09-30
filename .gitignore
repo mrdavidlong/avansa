@@ -100,3 +100,6 @@ Desktop.ini
 .scratch/
 tmp/
 *.tmp
+
+# Eval run outputs (reports + raw outcomes); results live in LangSmith
+api/evals/results/

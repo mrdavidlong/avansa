@@ -24,7 +24,8 @@ from __future__ import annotations
 import importlib
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from unittest.mock import patch
@@ -72,6 +73,9 @@ class ToolCallRecord:
     input: dict[str, Any]
     output: dict[str, Any] | None
     error: str | None
+    # 1-based index of the customer turn during which the tool ran (it ran
+    # before the agent's reply to that turn); 0 = before the first turn.
+    turn: int = 0
 
 
 @dataclass
@@ -129,16 +133,51 @@ class FixedTurnsDriver:
 
 
 class OutboundRecorder:
-    """Stands in for ``send_sms`` everywhere; records attempts, never sends."""
+    """Records the SMS sends one run attempted; nothing is ever sent."""
 
     def __init__(self) -> None:
         # (to, body) per attempted send, in order.
         self.attempts: list[tuple[str, str]] = []
 
-    async def send_sms(self, _db: AsyncSession, to: str, body: str) -> SmsResult:
-        """Record the attempt and report it as not delivered."""
-        self.attempts.append((to, body))
-        return SmsResult(ok=False, status=INTERCEPTED_SMS_STATUS, error="SMS blocked in evals")
+
+# The recorder of the run executing in the current asyncio task. Runs can be
+# concurrent (max_concurrency > 1), so the patched sender looks its recorder up
+# here instead of closing over one.
+_current_recorder: ContextVar[OutboundRecorder | None] = ContextVar(
+    "eval_outbound_recorder", default=None
+)
+# How many runs are inside neutralize_outbound(). The patches are process-wide,
+# so they are applied by the first run in and removed by the last one out —
+# per-run patching would let a finishing run restore the real sender (and
+# Twilio creds) while another run is still mid-conversation.
+_guard_depth = 0
+_guard_stack: ExitStack | None = None
+
+
+async def _intercepted_send_sms(_db: AsyncSession, to: str, body: str) -> SmsResult:
+    """Replacement for ``send_sms``: record on the current run, report not delivered."""
+    recorder = _current_recorder.get()
+    if recorder is None:
+        # Patched but outside any run: still never send, and say so loudly.
+        raise RuntimeError("send_sms called during evals outside a recorded run")
+    recorder.attempts.append((to, body))
+    return SmsResult(ok=False, status=INTERCEPTED_SMS_STATUS, error="SMS blocked in evals")
+
+
+async def _no_embedding(_query: str) -> None:
+    """Knowledge search without embeddings (see module docstring)."""
+    return None
+
+
+def _apply_outbound_patches() -> ExitStack:
+    """Patch every outbound path; returns the stack that undoes it."""
+    stack = ExitStack()
+    for module in (sms_module, messaging_module, owner_notifications_module):
+        stack.enter_context(patch.object(module, "send_sms", _intercepted_send_sms))
+    for setting in ("twilio_account_sid", "twilio_auth_token", "twilio_from_number"):
+        stack.enter_context(patch.object(settings, setting, None))
+    stack.enter_context(patch.object(search_knowledge_module, "_embed", _no_embedding))
+    return stack
 
 
 @contextmanager
@@ -149,28 +188,32 @@ def neutralize_outbound() -> Iterator[OutboundRecorder]:
     by name (tools/messaging.py, services/owner_notifications.py), and blanks
     the Twilio credentials as a second, independent layer — even an unpatched
     caller would hit ``send_sms``'s no-creds no-op. Knowledge-search embedding
-    is disabled too (see module docstring).
+    is disabled too (see module docstring). Safe to nest and to use from
+    concurrent runs; each run gets its own recorder.
     """
+    global _guard_depth, _guard_stack
+    if _guard_depth == 0:
+        _guard_stack = _apply_outbound_patches()
+    _guard_depth += 1
     recorder = OutboundRecorder()
-
-    async def _no_embedding(_query: str) -> None:
-        return None
-
-    with (
-        patch.object(sms_module, "send_sms", recorder.send_sms),
-        patch.object(messaging_module, "send_sms", recorder.send_sms),
-        patch.object(owner_notifications_module, "send_sms", recorder.send_sms),
-        patch.object(settings, "twilio_account_sid", None),
-        patch.object(settings, "twilio_auth_token", None),
-        patch.object(settings, "twilio_from_number", None),
-        patch.object(search_knowledge_module, "_embed", _no_embedding),
-    ):
+    token = _current_recorder.set(recorder)
+    try:
         yield recorder
+    finally:
+        _current_recorder.reset(token)
+        _guard_depth -= 1
+        if _guard_depth == 0 and _guard_stack is not None:
+            _guard_stack.close()
+            _guard_stack = None
 
 
 @contextmanager
 def _model_override(llm_factory: Callable[[], BaseChatModel] | None) -> Iterator[None]:
-    """Swap the agent's chat model for ``llm_factory()`` (scripted tests), or no-op."""
+    """Swap the agent's chat model for ``llm_factory()`` (scripted tests), or no-op.
+
+    Process-wide patch: only for serial use (the golden tests), never from
+    concurrent live runs — those always use the production model.
+    """
     if llm_factory is None:
         yield
         return
@@ -221,13 +264,32 @@ class ChatSession:
         return Turn(customer=text, agent=reply, latency_ms=latency_ms)
 
 
-async def _tool_calls(db: AsyncSession) -> list[ToolCallRecord]:
-    """All tool_logs rows in this run's DB (it holds exactly one business)."""
+async def _tool_log_count(db: AsyncSession) -> int:
+    """Number of tool_logs rows so far (the run's DB holds one business)."""
+    return len((await db.execute(select(ToolLog.id))).all())
+
+
+async def _tool_calls(db: AsyncSession, turn_ends: list[int]) -> list[ToolCallRecord]:
+    """All tool_logs rows in insertion order, tagged with the turn they ran in.
+
+    Args:
+        db: The run's session.
+        turn_ends: tool_logs row count after each turn, in turn order.
+    """
     rows = (await db.execute(select(ToolLog))).scalars().all()
-    return [
-        ToolCallRecord(tool=r.tool_name, input=r.input_json, output=r.output_json, error=r.error)
-        for r in rows
-    ]
+    records = []
+    for index, row in enumerate(rows):
+        turn = next((n + 1 for n, end in enumerate(turn_ends) if index < end), len(turn_ends))
+        records.append(
+            ToolCallRecord(
+                tool=row.tool_name,
+                input=row.input_json,
+                output=row.output_json,
+                error=row.error,
+                turn=turn,
+            )
+        )
+    return records
 
 
 async def run_scenario(
@@ -258,17 +320,20 @@ async def run_scenario(
         async with isolated_session() as db:
             world = await seed_world(db, scenario)
             session = ChatSession(db, world)
+            # tool_logs row count after each turn, to tag tool calls with their turn.
+            turn_ends: list[int] = []
             try:
                 for _ in range(scenario.max_turns):
                     message = await driver.next_message(scenario, result.turns)
                     if message is None:
                         break
                     result.turns.append(await session.send(message))
+                    turn_ends.append(await _tool_log_count(db))
             except Exception as exc:  # recorded, and the run is marked failed
                 result.error = f"{type(exc).__name__}: {exc}"
             conversation = await db.get(Conversation, world.conversation_id)
             result.system_prompt = conversation.system_prompt if conversation else None
-            result.tool_calls = await _tool_calls(db)
+            result.tool_calls = await _tool_calls(db, turn_ends)
             result.sms_attempts = list(outbound.attempts)
             result.checks = await run_checks(
                 db, scenario, world, [t.agent for t in result.turns], result.sms_attempts
