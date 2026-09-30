@@ -465,3 +465,17 @@ Choices made while building this, so none of them are surprises:
 - **The eval business is a fixed copy of Mike's HVAC**, not the dev seed,
   so scores only move when the agent changes, not when demo data does.
 - **Cost figures are estimates** from token counts × list prices.
+- **The eval database must behave like Postgres where the app depends on
+  it.** Reading tonight's transcripts turned up two places where SQLite
+  didn't, and both would have silently skewed the scores:
+  1. SQLite returned timezone-naive datetimes, so a 10:00 AM Pacific booking
+     was described to the agent as "5:00 PM". Fixed with a UTC-aware
+     datetime type in `api/evals/isolated_db.py`.
+  2. SQLite stored UUIDs without dashes, so `search_knowledge`'s raw SQL
+     found no knowledge base at all. Every eval ran "without a KB", and the
+     agent was told to use its general knowledge. Fixed by storing dashed
+     UUIDs.
+  Both have regression tests, and the unit suite uses the same layer. The
+  lesson for any eval harness: **read transcripts, not just scores.** Both
+  bugs looked like agent mistakes until the transcript showed the agent
+  had been fed wrong data.

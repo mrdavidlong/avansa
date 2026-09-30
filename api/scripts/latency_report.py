@@ -23,6 +23,7 @@ Usage (from api/)::
 from __future__ import annotations
 
 import argparse
+import itertools
 import math
 import os
 import sys
@@ -118,6 +119,17 @@ def summarize_runs(runs: Iterable[Any], business_id: str | None = None) -> dict[
     return dict(categories)
 
 
+def fetch_runs(client: Any, project: str, since: datetime, max_runs: int) -> list[Any]:
+    """Up to ``max_runs`` runs of ``project`` started after ``since``.
+
+    The SDK paginates on its own; its ``limit`` argument is sent as the page
+    size, which the API caps at 100, so the total is capped here instead.
+    """
+    return list(
+        itertools.islice(client.list_runs(project_name=project, start_time=since), max_runs)
+    )
+
+
 def render_table(categories: dict[str, list[float]]) -> str:
     """Fixed-width table: category, n, p50, p95, max."""
 
@@ -166,7 +178,7 @@ def main(argv: list[str]) -> int:
     since = datetime.now(UTC) - timedelta(hours=args.hours)
     runs: list[Any] = []
     for project in projects:
-        runs.extend(client.list_runs(project_name=project, start_time=since, limit=args.limit))
+        runs.extend(fetch_runs(client, project, since, args.limit))
     categories = summarize_runs(runs, business_id=args.business_id)
     print(f"Projects: {', '.join(projects)} | since {since:%Y-%m-%d %H:%M} UTC | {len(runs)} runs")
     print(render_table(categories))

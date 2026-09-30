@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.latency_report import percentile, render_table, summarize_runs
+from scripts.latency_report import fetch_runs, percentile, render_table, summarize_runs
 
 T0 = datetime(2026, 9, 30, 8, 0, tzinfo=UTC)
 
@@ -108,3 +108,16 @@ def test_table_lists_every_category(runs: list[SimpleNamespace]) -> None:
 def test_empty_input_renders_dashes() -> None:
     table = render_table(summarize_runs([]))
     assert "chat_turn" in table and "-" in table
+
+
+def test_fetch_runs_caps_total_without_sending_a_page_limit() -> None:
+    """The API rejects limit > 100 (it is the page size), so cap client-side."""
+    calls: list[dict] = []
+
+    class _Client:
+        def list_runs(self, **kwargs):  # noqa: ANN003, ANN202
+            calls.append(kwargs)
+            return iter(range(250))
+
+    assert fetch_runs(_Client(), "proj", T0, max_runs=120) == list(range(120))
+    assert "limit" not in calls[0]
