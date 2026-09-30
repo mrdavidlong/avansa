@@ -1,0 +1,74 @@
+name: Evals
+
+# Live-model evals (docs/EVALS.md tiers T2b + T3). Billable and statistical, so
+# they run nightly and on demand — never on every push; the deterministic
+# tiers (T1 unit + T2a scripted golden tests) run in ci.yml.
+#
+# Gate: each scenario must pass at least its `min_pass_rate` of N repetitions
+# (per-scenario in api/evals/scenarios/*.json, default 2/3); run_langsmith.py
+# exits non-zero otherwise, which fails this job.
+#
+# Required repository secrets: OPENAI_API_KEY (agent + simulated customer),
+# ANTHROPIC_API_KEY (judge), LANGCHAIN_API_KEY (datasets + experiments).
+on:
+  workflow_dispatch:
+    inputs:
+      repetitions:
+        description: "Runs per scenario"
+        default: "3"
+  schedule:
+    # 10:00 UTC = 03:00 PT, outside business hours for the shared OpenAI rate limit.
+    - cron: "0 10 * * *"
+
+concurrency:
+  group: evals
+  cancel-in-progress: false
+
+jobs:
+  evals:
+    name: Live evals
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: api
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      LANGCHAIN_API_KEY: ${{ secrets.LANGCHAIN_API_KEY }}
+      LANGCHAIN_TRACING_V2: "true"
+      LANGCHAIN_PROJECT: avansa-evals-ci
+      LLM_PROVIDER: openai
+      # Concurrency 1: the OpenAI org's gpt-4o token-per-minute limit throttles
+      # parallel runs (see docs/EVALS.md, "Latency").
+      EVAL_ARGS: >-
+        --reps ${{ github.event.inputs.repetitions || '3' }}
+        --max-concurrency 1
+        --backend langsmith
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same runtime as ci.yml / the Dockerfile.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v3
+
+      - run: uv sync --extra dev
+
+      - name: Component evals (T2b)
+        run: make eval-component EVAL_ARGS="$EVAL_ARGS --budget-usd 1"
+
+      # Runs even if the component gate failed, so one bad night reports both.
+      - name: End-to-end evals (T3)
+        if: ${{ !cancelled() }}
+        run: make eval-e2e EVAL_ARGS="$EVAL_ARGS --budget-usd 6"
+
+      - name: Upload reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-reports
+          path: api/evals/results/
+          if-no-files-found: warn
