@@ -457,19 +457,31 @@ async def test_chat_turn_completion_log_reports_duration() -> None:
     assert all(isinstance(e["duration_ms"], int) and e["duration_ms"] >= 0 for e in completions)
 
 
-def test_patient_production_model_only_raises_retries() -> None:
-    """The eval-only wrapper keeps production's model, temperature and tokens."""
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_patient_production_model_only_raises_retries(
+    provider: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The eval-only wrapper keeps production's model and sampling, and the retry
+    budget reaches the SDK client that actually sends requests (a copied field
+    alone does not for ChatOpenAI)."""
     from app.agents import graph as graph_module
+    from app.core.config import settings
     from evals.harness import EVAL_LLM_MAX_RETRIES, patient_production_model
 
+    monkeypatch.setattr(settings, "llm_provider", provider)
+    monkeypatch.setattr(settings, "openai_api_key", "sk-test")
+    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-test")
     production = graph_module._build_llm()
     with patient_production_model():
         patient = graph_module._build_llm()
     restored = graph_module._build_llm()
 
+    sdk_client = patient.root_async_client if provider == "openai" else patient._async_client
+    assert sdk_client.max_retries == EVAL_LLM_MAX_RETRIES
     assert patient.max_retries == EVAL_LLM_MAX_RETRIES
-    assert (patient.model_name, patient.temperature, patient.max_tokens) == (
-        production.model_name,
+    name_attr = "model_name" if provider == "openai" else "model"
+    assert (getattr(patient, name_attr), patient.temperature, patient.max_tokens) == (
+        getattr(production, name_attr),
         production.temperature,
         production.max_tokens,
     )

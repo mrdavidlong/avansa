@@ -239,8 +239,18 @@ def patient_production_model() -> Iterator[None]:
     production_build_llm = graph_module._build_llm
 
     def _build_with_retries(model: str | None = None) -> BaseChatModel:
-        llm = production_build_llm(model)
-        return llm.model_copy(update={"max_retries": EVAL_LLM_MAX_RETRIES})
+        llm = production_build_llm(model).model_copy(update={"max_retries": EVAL_LLM_MAX_RETRIES})
+        # ChatOpenAI builds its SDK clients at construction with the retry count
+        # baked in, so a copied field alone changes nothing; rebuild the clients.
+        # (ChatAnthropic reads max_retries lazily, so the copy is enough there.)
+        root_client = getattr(llm, "root_client", None)
+        root_async_client = getattr(llm, "root_async_client", None)
+        if root_client is not None and root_async_client is not None:
+            llm.root_client = root_client.with_options(max_retries=EVAL_LLM_MAX_RETRIES)
+            llm.root_async_client = root_async_client.with_options(max_retries=EVAL_LLM_MAX_RETRIES)
+            llm.client = llm.root_client.chat.completions
+            llm.async_client = llm.root_async_client.chat.completions
+        return llm
 
     with patch.object(graph_module, "_build_llm", _build_with_retries):
         yield
