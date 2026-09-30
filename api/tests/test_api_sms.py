@@ -7,7 +7,10 @@ than on a Customer row. Ledger semantics themselves live in test_sms_opt_out.py.
 
 from __future__ import annotations
 
+import base64
+import hmac
 from collections.abc import AsyncIterator
+from hashlib import sha1
 
 import pytest
 import pytest_asyncio
@@ -202,4 +205,133 @@ async def test_empty_body_is_acked(client: AsyncClient, db: AsyncSession) -> Non
     )
     assert resp.status_code == 200
     assert resp.text == "<Response></Response>"
+    assert await _opt_outs(db) == []
+
+
+# ── auth (_verify_twilio_signature) ─────────────────────────────────────────
+# Pin every path of the webhook auth: dev short-circuit, the prod "no token
+# configured ⇒ reject" gate, a valid signature, a tampered param, and a missing
+# header. Mirrors test_api_vapi.py's _verify_vapi_signature coverage.
+
+_WEBHOOK_URL = "https://api.avansa.test"
+
+
+def _sign(url: str, params: dict[str, str], token: str) -> str:
+    """Compute a Twilio-shaped X-Twilio-Signature for `params` posted to `url`."""
+    data = url + "".join(f"{key}{params[key]}" for key in sorted(params))
+    digest = hmac.new(token.encode(), data.encode("utf-8"), sha1).digest()
+    return base64.b64encode(digest).decode()
+
+
+@pytest.mark.asyncio
+async def test_inbound_dev_mode_skips_signature_check(
+    client: AsyncClient, db: AsyncSession
+) -> None:
+    """ENV=dev short-circuits signature verification (default test env)."""
+    resp = await client.post(
+        "/api/v1/sms/inbound",
+        data={"From": CUSTOMER_NUMBER, "To": AVANSA_NUMBER, "Body": "STOP"},
+    )
+    assert resp.status_code == 200
+    assert await _opt_outs(db) == [(CUSTOMER_NUMBER, AVANSA_NUMBER)]
+
+
+@pytest.mark.asyncio
+async def test_inbound_prod_rejects_when_no_token_configured(
+    client: AsyncClient, db: AsyncSession
+) -> None:
+    """ENV=prod + TWILIO_AUTH_TOKEN unset ⇒ every request 401."""
+    from app.core.config import settings as app_settings
+
+    orig_env, orig_token = app_settings.env, app_settings.twilio_auth_token
+    app_settings.env = "prod"  # type: ignore[assignment]
+    app_settings.twilio_auth_token = None
+    try:
+        resp = await client.post(
+            "/api/v1/sms/inbound",
+            data={"From": CUSTOMER_NUMBER, "To": AVANSA_NUMBER, "Body": "STOP"},
+        )
+    finally:
+        app_settings.env = orig_env  # type: ignore[assignment]
+        app_settings.twilio_auth_token = orig_token
+    assert resp.status_code == 401
+    assert await _opt_outs(db) == []
+
+
+@pytest.mark.asyncio
+async def test_inbound_prod_accepts_valid_signature(client: AsyncClient, db: AsyncSession) -> None:
+    from app.core.config import settings as app_settings
+
+    orig_env, orig_token, orig_webhook = (
+        app_settings.env,
+        app_settings.twilio_auth_token,
+        app_settings.webhook_url,
+    )
+    app_settings.env = "prod"  # type: ignore[assignment]
+    app_settings.twilio_auth_token = "test-auth-token"
+    app_settings.webhook_url = _WEBHOOK_URL
+    params = {"From": CUSTOMER_NUMBER, "To": AVANSA_NUMBER, "Body": "STOP"}
+    signature = _sign(f"{_WEBHOOK_URL}/api/v1/sms/inbound", params, "test-auth-token")
+    try:
+        resp = await client.post(
+            "/api/v1/sms/inbound",
+            data=params,
+            headers={"X-Twilio-Signature": signature},
+        )
+    finally:
+        app_settings.env = orig_env  # type: ignore[assignment]
+        app_settings.twilio_auth_token = orig_token
+        app_settings.webhook_url = orig_webhook
+    assert resp.status_code == 200
+    assert await _opt_outs(db) == [(CUSTOMER_NUMBER, AVANSA_NUMBER)]
+
+
+@pytest.mark.asyncio
+async def test_inbound_prod_rejects_tampered_param(client: AsyncClient, db: AsyncSession) -> None:
+    """A signature computed over a different Body than what's posted must fail."""
+    from app.core.config import settings as app_settings
+
+    orig_env, orig_token, orig_webhook = (
+        app_settings.env,
+        app_settings.twilio_auth_token,
+        app_settings.webhook_url,
+    )
+    app_settings.env = "prod"  # type: ignore[assignment]
+    app_settings.twilio_auth_token = "test-auth-token"
+    app_settings.webhook_url = _WEBHOOK_URL
+    signed_params = {"From": CUSTOMER_NUMBER, "To": AVANSA_NUMBER, "Body": "START"}
+    signature = _sign(f"{_WEBHOOK_URL}/api/v1/sms/inbound", signed_params, "test-auth-token")
+    posted_params = {**signed_params, "Body": "STOP"}  # tampered after signing
+    try:
+        resp = await client.post(
+            "/api/v1/sms/inbound",
+            data=posted_params,
+            headers={"X-Twilio-Signature": signature},
+        )
+    finally:
+        app_settings.env = orig_env  # type: ignore[assignment]
+        app_settings.twilio_auth_token = orig_token
+        app_settings.webhook_url = orig_webhook
+    assert resp.status_code == 401
+    assert await _opt_outs(db) == []
+
+
+@pytest.mark.asyncio
+async def test_inbound_prod_rejects_missing_signature_header(
+    client: AsyncClient, db: AsyncSession
+) -> None:
+    from app.core.config import settings as app_settings
+
+    orig_env, orig_token = app_settings.env, app_settings.twilio_auth_token
+    app_settings.env = "prod"  # type: ignore[assignment]
+    app_settings.twilio_auth_token = "test-auth-token"
+    try:
+        resp = await client.post(
+            "/api/v1/sms/inbound",
+            data={"From": CUSTOMER_NUMBER, "To": AVANSA_NUMBER, "Body": "STOP"},
+        )
+    finally:
+        app_settings.env = orig_env  # type: ignore[assignment]
+        app_settings.twilio_auth_token = orig_token
+    assert resp.status_code == 401
     assert await _opt_outs(db) == []

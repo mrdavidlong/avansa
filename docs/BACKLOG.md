@@ -611,6 +611,64 @@ is the wrong key for "what order did these turns happen in."
     delivered/undelivered/failed with the error code. Needs a sid→conversation
     lookup (scan is fine at pilot volume; an index table if not). ~half a day.
 
+    **Refined plan (scoped 2026-09-29, not started):**
+    - *What it does and doesn't buy.* This makes failure **visible**; it doesn't
+      make the alert arrive. Actually reaching the owner needs a fallback channel
+      (#34). The 30044 that surfaced this is a trial-account limit, so upgrading
+      Twilio off trial removes that failure class outright — do that before
+      relying on this webhook to catch it.
+    - *Send side.* `send_sms` (`api/app/services/sms.py`) adds
+      `StatusCallback={settings.webhook_url}/api/v1/sms/status` to the Twilio
+      POST when `webhook_url` is set; omitted otherwise (local dev), so nothing
+      changes without a public URL.
+    - *Endpoint.* `POST /api/v1/sms/status` in `api/app/api/v1/sms.py`: form
+      fields `MessageSid`, `MessageStatus`, `ErrorCode`. Rejects with 403 on a bad
+      or missing `X-Twilio-Signature` (shared validator from #33). Always 200s
+      a valid-but-unknown sid — Twilio retries non-2xx, and customer
+      booking-link texts have no trace entry to update (they get a log line only).
+    - *Lookup.* No scan or index table: JSONB containment,
+      `Conversation.state_json.contains({"owner_notifications": [{"sid": sid}]})`
+      — one query. Add a GIN index only if volume ever demands it.
+    - *Update rule.* Twilio callbacks can arrive out of order
+      (queued → sent → delivered, but `sent` may land after `delivered`). Rank
+      statuses and never move a terminal one (delivered / undelivered / failed)
+      back to an intermediate one. Store `error_code` and a `status_updated_at`
+      on the entry; reassign `state_json` (plain JSONB column, not mutated in place).
+      The update is keyed on the sid alone but the sid came from our own send, so
+      it can't cross tenants.
+    - *Schema + UI.* `OwnerNotificationRead` gains `error_code` and
+      `status_updated_at`; the "Owner Alerts" card on
+      `web/app/app/inbox/[id]/page.tsx` shows Delivered / Failed (30044) /
+      Sent (awaiting delivery), and `lib/api.ts` types follow.
+    - *Tests.* Parameterized over delivered / undelivered / failed / sent;
+      out-of-order (delivered then sent stays delivered); unknown sid → 200, no
+      change; bad and missing signature → 403; `StatusCallback` present only when
+      `webhook_url` is set.
+    - *Docs.* `docs/SMS_AND_FOLLOWUPS_SETUP.md` — the status callback needs
+      `WEBHOOK_URL` set to the public API origin; nothing to configure in the
+      Twilio console since it's per-message.
+33. **`/sms/inbound` doesn't validate Twilio's signature.** Found 2026-09-29
+    while scoping #32 — #32's "signature-validated like `/sms/inbound`" was
+    wrong; `api/app/api/v1/sms.py::inbound_sms` trusts any POST. Anyone who
+    finds the URL can forge a STOP (silently opting a customer out of our
+    texts, including booking links) or a START (re-subscribing someone who
+    opted out — a TCPA/A2P compliance problem). Fix: a shared FastAPI
+    dependency that checks `X-Twilio-Signature` = base64(HMAC-SHA1(auth_token,
+    full URL + sorted form key/value pairs)), stdlib only, no Twilio SDK. Must
+    rebuild the URL as Twilio saw it (public `webhook_url` + path, not the
+    proxied internal URL) or every request fails validation in prod. Skip
+    validation only when Twilio creds are unset (dev), matching `send_sms`.
+    Tests: valid signature, tampered param, missing header, wrong token.
+    ~1–2 hours; prerequisite for #32's endpoint.
+34. **Owner-alert fallback when the SMS doesn't arrive.** #32 only shows that
+    an escalation text failed; the owner still hasn't heard. Once #32 lands, a
+    `failed`/`undelivered` status on an `escalation` alert should trigger a
+    second channel (email to the owner's login address is the obvious one — no
+    new infra beyond an email sender, which we don't have yet). Product
+    decision first: which events deserve a fallback (escalation surely; lead and
+    booking probably not), and whether a missing delivery receipt after N
+    minutes also counts as failed.
+
 ### Found while building the prospect demos (2026-09-15)
 
 Not fixed yet — each is either a product decision or larger than a demo-day fix.

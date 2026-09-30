@@ -12,14 +12,25 @@ their own numbers, the same code scopes the opt-out to the number they texted.
 
 Twilio sends application/x-www-form-urlencoded with From / To / Body. We reply
 with TwiML so the carrier delivers a confirmation for STOP/HELP.
+
+Every request here is validated against Twilio's `X-Twilio-Signature` (see
+`_verify_twilio_signature`) — without it, anyone who finds this URL could forge
+a STOP (silently killing a customer's texts) or a START (re-subscribing an
+opted-out number, a carrier-compliance problem).
 """
 
 from __future__ import annotations
 
+import base64
+import hmac
+from collections.abc import Mapping
+from hashlib import sha1
+
 import structlog
-from fastapi import APIRouter, Depends, Form, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.services.sms import clear_opt_out, record_opt_out
 
@@ -32,6 +43,46 @@ _START_KEYWORDS = {"start", "yes", "unstop"}
 _HELP_KEYWORDS = {"help", "info"}
 
 
+def _verify_twilio_signature(
+    url: str,
+    params: Mapping[str, str],
+    signature_header: str | None,
+) -> bool:
+    """Return True if a Twilio webhook request is authenticated (or we're in dev).
+
+    Twilio's algorithm (https://www.twilio.com/docs/usage/webhooks/webhooks-security):
+    take the full URL Twilio requested, append every POST param's key
+    immediately followed by its value, sorted by key, then base64-encode the
+    HMAC-SHA1 of that string keyed on the account auth token. `url` must be the
+    public URL Twilio actually signed (settings.webhook_url + path), not
+    whatever internal/proxied URL FastAPI sees, or every request fails behind
+    a reverse proxy.
+
+    Dev mode short-circuits, matching `_verify_vapi_signature`'s convention.
+    """
+    if settings.env == "dev":
+        return True
+    if not settings.twilio_auth_token:
+        # No token configured ⇒ nothing to validate against; reject rather
+        # than silently accept.
+        return False
+    if not signature_header:
+        return False
+
+    data = url + "".join(f"{key}{params[key]}" for key in sorted(params))
+    digest = hmac.new(settings.twilio_auth_token.encode(), data.encode("utf-8"), sha1).digest()
+    expected = base64.b64encode(digest).decode()
+    return hmac.compare_digest(expected, signature_header)
+
+
+def _public_url(request: Request) -> str:
+    """Reconstruct the URL Twilio signed: our public webhook_url + this path."""
+    url = f"{settings.webhook_url}{request.url.path}"
+    if request.url.query:
+        url += f"?{request.url.query}"
+    return url
+
+
 def _twiml(message: str | None) -> Response:
     """Return a TwiML response — with a reply <Message> or an empty ack."""
     body = (
@@ -42,6 +93,7 @@ def _twiml(message: str | None) -> Response:
 
 @router.post("/inbound")
 async def inbound_sms(
+    request: Request,
     # Twilio posts the capitalized field names From / To / Body; map them to
     # lint-friendly lowercase params via aliases. `to_number` is the Avansa
     # number that was texted — the second half of the opt-out key.
@@ -51,6 +103,13 @@ async def inbound_sms(
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     """Handle inbound SMS — STOP/START/HELP keywords only (A2P compliance)."""
+    # Signature covers every field Twilio sent, not just the three we read
+    # above, so pull the full form rather than reusing the typed params.
+    form_params = {key: str(value) for key, value in (await request.form()).items()}
+    signature = request.headers.get("X-Twilio-Signature")
+    if not _verify_twilio_signature(_public_url(request), form_params, signature):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature")
+
     keyword = body.strip().lower()
     log.info("sms.inbound", from_=from_number, to=to_number, keyword=keyword[:32])
 
