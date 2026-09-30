@@ -103,3 +103,5 @@ tmp/
 
 # Eval run outputs (reports + raw outcomes); results live in LangSmith
 api/evals/results/
+# Drafts from scripts/conversation_to_scenario.py may hold customer details; review, then move up
+api/evals/scenarios/drafts/
