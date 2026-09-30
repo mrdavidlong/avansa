@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from uuid import UUID
 
 import structlog
@@ -363,6 +364,8 @@ async def run_chat_turn(
     State between turns is reconstructed from the Message history in DB —
     no LangGraph checkpointer needed for V1.
     """
+    # Wall-clock start, reported as duration_ms on agent.chat_turn_complete.
+    turn_started = time.perf_counter()
     # Render system prompt fresh from DB config on each turn.
     try:
         system_prompt = await _config_svc.render_system_prompt(business_id, db)
@@ -485,6 +488,7 @@ async def run_chat_turn(
             business_id=business_id,
             conversation_id=conversation_id,
             reply_len=len(reply),
+            duration_ms=round((time.perf_counter() - turn_started) * 1000),
         )
         return reply
 

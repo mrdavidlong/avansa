@@ -441,3 +441,17 @@ async def test_tool_calls_are_tagged_with_the_turn_they_ran_in() -> None:
     for call in result.tool_calls:
         by_turn.setdefault(call.turn, set()).add(call.tool)
     assert by_turn == {1: {"create_lead", "get_availability"}, 2: {"create_booking"}}
+
+
+async def test_chat_turn_completion_log_reports_duration() -> None:
+    from structlog.testing import capture_logs
+
+    script = next(
+        s for s in GOOD_SCRIPTS if s.scenario_id == "pinned_no_escalation_on_vague_unhappy"
+    )
+    with capture_logs() as logs:
+        await _run(script)
+
+    completions = [e for e in logs if e["event"] == "agent.chat_turn_complete"]
+    assert len(completions) == 2
+    assert all(isinstance(e["duration_ms"], int) and e["duration_ms"] >= 0 for e in completions)
