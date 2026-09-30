@@ -7,10 +7,10 @@ Order: #1 → #2 → #3 → #6 → #7 → docs → #4 → #5.
 - [x] #2 Scenario schema + golden set (JSON) + T2a scripted-model tests + T2b component evals
 - [x] #3 Simulated customer + judge + LangSmith datasets/experiments (+ comparison experiment)
 - [x] #6 Latency: per-turn metric in experiments + `scripts/latency_report.py`
-- [ ] #7 `.github/workflows/evals.yml` (nightly + dispatch, pass-rate gate)
-- [ ] Docs: `docs/EVALS.md`, OPERATIONS §4, `.env.example`, Makefile help
-- [ ] #4 `scripts/conversation_to_scenario.py`
-- [ ] #5 Retrieval confidence gate (calibrated) + out-of-knowledge scenario
+- [x] #7 `.github/workflows/evals.yml` (nightly + dispatch, pass-rate gate)
+- [x] Docs: `docs/EVALS.md`, OPERATIONS §4, `.env.example`, Makefile help
+- [x] #4 `scripts/conversation_to_scenario.py`
+- [x] #5 (measured; gate NOT shipped — see EVALS §10) Retrieval confidence gate (calibrated) + out-of-knowledge scenario
 - [ ] Morning summary `tasks/eval-run-summary.md` (committed)
 
 LLM spend so far: $0 / ~$10 cap

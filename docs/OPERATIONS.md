@@ -134,39 +134,18 @@ local-first) is good for RAG/eval; **Helicone** is the lowest-effort proxy optio
 
 ### Testing & evaluation — by layer
 
-There is **no golden-conversation set and no evaluation harness today.** What
-exists is a strong *deterministic* test suite (328 tests) that covers the
-lower layers; the conversation-level and quality layers are the gap. The plan
-below is organized by layer so it's clear what each catches and what's already
-built.
+The full explanation — tests vs evals, the golden set, the judge, how to run
+each tier, and how to read results in LangSmith — lives in
+**[EVALS.md](EVALS.md)**. Status by layer:
 
 | Layer | What it checks | Today | Where |
 |---|---|---|---|
-| **1. Tool logic** | Each tool's behavior in isolation, no LLM (availability math, overlap/gap, lead writes, SMS opt-out) | ✅ **Exists** — many tests incl. regressions | `api/tests/agents/test_booking_tools.py`, `test_lead_tools.py`, `test_native_adapter.py`, `test_send_booking_link.py`, `test_summarize.py` |
-| **2. Prompt rendering** | The rendered `concierge.j2` contains/omits the right instructions per booking mode/tone (e.g. doesn't invent booking links, doesn't ask for a time in `none` mode) | ✅ **Exists** | `api/tests/agents/test_agent_config_service.py` |
-| **3. Runtime plumbing** | `run_chat_turn` wiring, ContextVars, the deterministic availability pre-fetch — **with the LLM mocked** (`_build_llm → object()`, `create_react_agent → FakeAgent`) | ⚠️ **Partial** — one file, LLM stubbed | `api/tests/agents/test_graph_availability_refinement.py` |
-| **4. Golden conversations** | Representative *multi-turn* scripts run end-to-end, asserting the **right tools fire and the right outcome is reached** (lead created, correct slot booked, handoff on out-of-scope) | ❌ **Missing** | *planned — see below* |
-| **5. Response quality (LLM-as-judge)** | Tone, accuracy, and rule-following graded over the golden set, tracked across prompt changes | ❌ **Missing** | *planned* |
-| **6. Outcome metrics** | Booking-completion rate, handoff rate, tool calls per conversation from `tool_logs` | ❌ **Missing** (needs the tool-log viewer) | *planned* |
-
-**Plan for the missing layers (in build order):**
-
-1. **Golden set (layer 4) — start here.** Create `api/tests/golden/` with a small
-   set of representative conversation scripts as fixtures (JSON/YAML), one per key
-   flow: happy-path calendar booking, reschedule, cancel, out-of-scope → handoff,
-   `booking_link` mode, `none` mode (message-taker), and a knowledge question.
-   Each fixture lists the customer turns and the **expected tool sequence +
-   outcome**. Run them through `run_chat_turn`. Two modes: a deterministic
-   `FakeAgent` that scripts tool calls (fast, in CI on every push, extends the
-   existing pattern in `test_graph_availability_refinement.py`), and a **real-model**
-   run gated behind an API key (nightly, not per-push) to catch actual model
-   regressions.
-2. **LLM-as-judge (layer 5).** Feed each golden transcript to a grading model with
-   a rubric (tone, factual accuracy, followed booking rules, no invented facts).
-   Track scores over time in **Braintrust** or **Arize Phoenix** (LangSmith can do
-   this too), so a prompt change that lowers quality is visible.
-3. **Outcome metrics (layer 6).** Once the tool-log viewer exists, roll up
-   booking-completion and handoff rates from `tool_logs` as a live quality signal.
+| **1. Tool logic** | Each tool's behavior in isolation, no LLM (availability math, overlap/gap, lead writes, SMS opt-out) | ✅ Exists | `api/tests/agents/test_booking_tools.py`, `test_lead_tools.py`, `test_native_adapter.py`, `test_send_booking_link.py`, `test_summarize.py` |
+| **2. Prompt rendering** | The rendered `concierge.j2` contains/omits the right instructions per booking mode/tone | ✅ Exists | `api/tests/agents/test_agent_config_service.py`, `test_handoff_instructions.py` |
+| **3. Runtime plumbing** | `run_chat_turn` wiring, ContextVars, the availability pre-fetch, the chat endpoint (agent stubbed) | ✅ Exists; a conftest guard fails any unit test that reaches a real LLM | `api/tests/agents/test_graph_availability_refinement.py`, `api/tests/test_api_chat.py`, `api/tests/conftest.py` |
+| **4. Golden conversations** | Scenarios (persona + goal + facts + expected outcome) run through the real agent; deterministic outcome checks on DB rows and `tool_logs` | ✅ Exists — scripted-model tier in CI; live component + end-to-end tiers nightly | `api/evals/scenarios/`, `api/tests/golden/`, `make eval-component`, `make eval-e2e` |
+| **5. Response quality (LLM-as-judge)** | Task success, groundedness, booking-mode compliance, tone, conciseness, scored 1–5 by an Anthropic judge; tracked as LangSmith experiments | ✅ Exists — sanity-checked, **not yet calibrated against human labels** | `api/evals/judge.py`, `api/tests/golden/test_judge_sanity_live.py` |
+| **6. Outcome metrics** | Booking-completion rate, handoff rate, tool calls per conversation from production `tool_logs` | ❌ Missing | *planned* — latency per turn and tool calls per turn are available now via `api/scripts/latency_report.py` |
 
 This is tracked in [BACKLOG.md](BACKLOG.md).
 

@@ -230,15 +230,22 @@ Full runbook in [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md).
 - **`api`** — `uv sync --extra dev`, then `uv run pytest -v` against everything
   under [`api/tests/`](api/tests/) (`api/tests/*.py` plus `api/tests/agents/`,
   ~39 test files) on Python 3.12 (matches `api/Dockerfile`, not the 3.14 local
-  dev venv). Two carve-outs, both commented inline in `ci.yml`:
-  `--ignore=tests/test_api_chat.py` (makes real, billable LLM calls — wrong
-  thing for a deploy gate to depend on) and `-k 'not
+  dev venv). This includes the scripted golden tests in `api/tests/golden/`.
+  No test calls a real LLM: `live_llm` tests are deselected by default and
+  `tests/conftest.py` fails any unmarked test that reaches a provider. One
+  carve-out, commented inline in `ci.yml`: `-k 'not
   test_next_available_day_keeps_both_options_on_that_day'` (a pre-existing
-  flaky test tied to wall-clock time). Neither is skipped by `make test`.
+  flaky test tied to wall-clock time), which `make test` does not skip.
 - **`web`** — `pnpm install --frozen-lockfile` + `pnpm typecheck` in `web/app`.
   Type-checking only — no test suite runs here today.
 
-Neither job runs `ruff`, `mypy`, or `pnpm lint` (pre-existing lint/type debt
+`.github/workflows/evals.yml` runs the live-model evals (`make eval-component`,
+`make eval-e2e`) nightly and on demand, recording LangSmith experiments and
+failing if any scenario's pass rate drops below its threshold. It is not a
+deploy gate. Needs repo secrets `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and
+`LANGCHAIN_API_KEY`. See [docs/EVALS.md](docs/EVALS.md).
+
+Neither `ci.yml` job runs `ruff`, `mypy`, or `pnpm lint` (pre-existing lint/type debt
 tracked in `docs/BACKLOG.md`).
 
 **What actually gates a deploy:**
