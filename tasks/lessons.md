@@ -1137,3 +1137,28 @@ setting instead (docs/BACKLOG.md, docs/PRODUCTION_SETUP.md).
    the plan revealed** ("would have deleted 30 env vars and
    disconnected the GitHub source") — this is the kind of thing that
    should never be discovered after the fact by the user.
+
+## L23 — Verify a config change at the object that does the I/O; patch process-wide state once, not per task
+
+**Trigger:** changing a client setting (retries, timeouts, base URL, creds) on
+an already-built SDK wrapper, or patching module globals from code that can
+run concurrently (asyncio tasks, threads).
+
+**Mistakes to avoid (both from the 2026-09-30 eval build):**
+1. `ChatOpenAI(...).model_copy(update={"max_retries": 8})` changes the field
+   but not the `openai.AsyncOpenAI` client ChatOpenAI built at construction,
+   which still retried twice — runs kept dying of 429s. The unit test asserted
+   on the field, so it passed while the behavior was unchanged. (ChatAnthropic
+   reads the field lazily, so the same code worked there — provider wrappers
+   differ.)
+2. A per-run `with patch.object(sms_module, "send_sms", …)` looks safe until
+   two runs overlap: the first to exit restores the real sender (and the real
+   Twilio creds) while the second is mid-conversation.
+
+**Rule:**
+1. Assert on the object that performs the request (`llm.root_async_client.
+   max_retries`, the HTTP transport, the actual socket), not on the config
+   field you set. A test that checks the field you just wrote proves nothing.
+2. Process-wide patches are applied once (ref-counted: first in applies, last
+   out removes); per-run state rides on a `ContextVar`. Add a test with two
+   overlapping tasks asserting the patch holds until the last one exits.
