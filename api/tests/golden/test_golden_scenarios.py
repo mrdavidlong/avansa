@@ -497,3 +497,24 @@ def test_patient_production_model_only_raises_retries(
         production.max_tokens,
     )
     assert restored.max_retries == production.max_retries
+
+
+async def test_seeded_booking_time_reads_back_in_business_local_time() -> None:
+    """SQLite must behave like Postgres timestamptz: a 10:00 AM Pacific booking
+    is described to the agent as 10:00 AM, not shifted by the machine's zone."""
+    from app.agents.graph import _build_conversation_state_prompt
+    from evals.fixtures import seed_world
+    from evals.isolated_db import isolated_session
+
+    scenario = SCENARIOS["calendar_reschedule"]
+    async with isolated_session() as db:
+        world = await seed_world(db, scenario)
+        prompt = await _build_conversation_state_prompt(
+            business_id=str(world.business_id),
+            conversation_id=str(world.conversation_id),
+            db=db,
+        )
+
+    hour = scenario.existing_booking.local_hour  # type: ignore[union-attr]
+    assert prompt is not None
+    assert f"at {hour}:00 AM" in prompt

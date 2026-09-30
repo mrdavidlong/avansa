@@ -11,13 +11,14 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import event
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.types import JSON, Text
+from sqlalchemy.types import JSON, DateTime, Text, TypeDecorator
 from sqlalchemy.types import Uuid as NativeUuid
 
 from app.models import Base
@@ -30,12 +31,38 @@ except ImportError:  # pragma: no cover - pgvector is a hard dependency today
 SQLITE_MEMORY_URL = "sqlite+aiosqlite:///:memory:"
 
 
+class UtcDateTime(TypeDecorator[datetime]):
+    """A timezone-aware DateTime for SQLite, matching Postgres ``timestamptz``.
+
+    SQLite has no timezone type: SQLAlchemy writes the wall-clock value and
+    reads back a *naive* datetime. Code that then calls ``astimezone()`` treats
+    that naive value as the machine's local time — e.g. a 10:00 AM Pacific
+    booking stored as 17:00 UTC reads back as "5:00 PM" on a Pacific laptop.
+    Postgres returns aware UTC values, so this makes SQLite behave the same:
+    store in UTC, return aware UTC.
+    """
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Any) -> datetime | None:
+        if value is None or value.tzinfo is None:
+            return value  # naive values are already UTC by convention
+        return value.astimezone(UTC).replace(tzinfo=None)
+
+    def process_result_value(self, value: datetime | None, dialect: Any) -> datetime | None:
+        if value is None:
+            return None
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
 @event.listens_for(Base.metadata, "before_create")
 def _sqlite_compat(target: Any, connection: Any, **_kw: Any) -> None:
     """Swap Postgres-only column types for SQLite equivalents before CREATE TABLE.
 
     PG_UUID → NativeUuid(native_uuid=False): stored as text, round-trips to uuid.UUID.
     JSONB   → JSON: transparent to the ORM.
+    DateTime(timezone=True) → UtcDateTime: aware UTC in and out, like timestamptz.
     Vector  → Text: embeddings can't be searched on SQLite; pgvector tests are
               marked ``pg`` and the eval harness uses the no-embedding
               knowledge-search path (see evals/harness.py).
@@ -48,6 +75,8 @@ def _sqlite_compat(target: Any, connection: Any, **_kw: Any) -> None:
                 col.type = NativeUuid(native_uuid=False)
             elif isinstance(col.type, JSONB):
                 col.type = JSON()
+            elif isinstance(col.type, DateTime) and col.type.timezone:
+                col.type = UtcDateTime()
             elif _Vector is not None and isinstance(col.type, _Vector):
                 col.type = Text()
 

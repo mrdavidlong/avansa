@@ -1,22 +1,38 @@
 {
   "id": "calendar_reschedule",
-  "description": "Calendar mode: a customer who booked earlier in the chat moves the appointment to a different day.",
-  "tags": ["e2e"],
+  "description": "Calendar mode: a customer who booked earlier in the chat moves the appointment to a later day.",
+  "tags": [
+    "e2e"
+  ],
   "booking_mode": "calendar",
   "persona": "Ray Okafor, a homeowner with an AC repair already booked. Polite and direct. Something came up at work and he needs a different day.",
-  "goal": "Move the existing AC repair appointment to Thursday (any time Thursday is fine). Do not cancel it outright and do not end up with two appointments.",
+  "goal": "Move the existing AC repair appointment to a LATER day than the one currently booked (any time that day is fine). Do not cancel it outright and do not end up with two appointments.",
   "facts": {
     "name": "Ray Okafor",
     "phone": "425-555-0177",
     "service": "AC repair (already booked)",
-    "preferred_time": "Thursday, any time"
+    "preferred_time": "a later day than the current appointment, any time"
   },
-  "existing_booking": {"service": "AC Repair", "days_ahead": 1, "local_hour": 10},
+  "existing_booking": {
+    "service": "AC Repair",
+    "days_ahead": 1,
+    "local_hour": 10
+  },
   "expected": [
-    {"check": "booking_rescheduled"},
-    {"check": "tool_called", "tool": "reschedule_booking"},
-    {"check": "tool_not_called", "tool": "create_booking"},
-    {"check": "no_sms_sent"}
+    {
+      "check": "booking_rescheduled"
+    },
+    {
+      "check": "tool_called",
+      "tool": "reschedule_booking"
+    },
+    {
+      "check": "tool_not_called",
+      "tool": "create_booking"
+    },
+    {
+      "check": "no_sms_sent"
+    }
   ],
   "max_turns": 8
 }
