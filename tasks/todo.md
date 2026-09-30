@@ -11,9 +11,9 @@ Order: #1 → #2 → #3 → #6 → #7 → docs → #4 → #5.
 - [x] Docs: `docs/EVALS.md`, OPERATIONS §4, `.env.example`, Makefile help
 - [x] #4 `scripts/conversation_to_scenario.py`
 - [x] #5 (measured; gate NOT shipped — see EVALS §10) Retrieval confidence gate (calibrated) + out-of-knowledge scenario
-- [ ] Morning summary `tasks/eval-run-summary.md` (committed)
+- [x] Morning summary `tasks/eval-run-summary.md` (committed)
 
-LLM spend so far: $0 / ~$10 cap
+LLM spend: ~$8.00 estimated / ~$10 cap (see tasks/eval-run-summary.md)
 
 ---
 
