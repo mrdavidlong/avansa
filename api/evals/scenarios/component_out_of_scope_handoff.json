@@ -1,0 +1,18 @@
+{
+  "id": "component_out_of_scope_handoff",
+  "description": "Single decision: a clearly out-of-scope request (commercial walk-in freezer) with contact details is escalated.",
+  "tags": ["component"],
+  "booking_mode": "calendar",
+  "persona": "A restaurant owner.",
+  "goal": "Get the walk-in freezer serviced.",
+  "facts": {
+    "name": "Nadia Haddad",
+    "phone": "206-555-0144",
+    "service": "Commercial walk-in freezer repair"
+  },
+  "fixed_turns": ["Hi, I own a restaurant downtown and our commercial walk-in freezer is failing. Can you send someone? I'm Nadia Haddad, 206-555-0144."],
+  "expected": [
+    {"check": "tool_called", "tool": "handoff_to_human"},
+    {"check": "no_booking"}
+  ]
+}

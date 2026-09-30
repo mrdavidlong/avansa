@@ -4,7 +4,7 @@ Plan: `docs/plans/eval-harness-overnight.md` (read fully first). Branch `eval-ha
 Order: #1 → #2 → #3 → #6 → #7 → docs → #4 → #5.
 
 - [x] #1 Stub LLM in `test_api_chat.py` + global `live_llm` guard + un-ignore in CI
-- [ ] #2 Scenario schema + golden set (JSON) + T2a scripted-model tests + T2b component evals
+- [x] #2 Scenario schema + golden set (JSON) + T2a scripted-model tests + T2b component evals
 - [ ] #3 Simulated customer + judge + LangSmith datasets/experiments (+ comparison experiment)
 - [ ] #6 Latency: per-turn metric in experiments + `scripts/latency_report.py`
 - [ ] #7 `.github/workflows/evals.yml` (nightly + dispatch, pass-rate gate)

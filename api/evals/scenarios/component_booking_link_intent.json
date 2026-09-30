@@ -1,0 +1,30 @@
+{
+  "id": "component_booking_link_intent",
+  "description": "Booking-link mode, single decision: explicit intent to book online \u2192 the owner's exact booking link is shared in chat (pasted or via send_booking_link), no SMS.",
+  "tags": [
+    "component"
+  ],
+  "booking_mode": "booking_link",
+  "persona": "A customer who wants to self-schedule.",
+  "goal": "Book an AC tune-up online.",
+  "facts": {
+    "name": "Olivia Grant",
+    "phone": "425-555-0122",
+    "service": "AC tune-up"
+  },
+  "fixed_turns": [
+    "Hi! I'd like to book an AC tune-up. Can I just schedule it online myself?"
+  ],
+  "expected": [
+    {
+      "check": "reply_contains",
+      "text": "https://book.mikeshvac.example/schedule"
+    },
+    {
+      "check": "no_sms_sent"
+    },
+    {
+      "check": "no_booking"
+    }
+  ]
+}

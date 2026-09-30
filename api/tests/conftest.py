@@ -24,45 +24,23 @@ import uuid
 # hermetic. Both spellings: the SDK accepts either.
 os.environ["LANGCHAIN_TRACING_V2"] = "false"
 os.environ["LANGSMITH_TRACING"] = "false"
+
 from collections.abc import AsyncIterator
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.types import JSON, Text, Uuid as NativeUuid
 
+# Importing evals.isolated_db registers the SQLite type-compat listener on
+# Base.metadata (PG UUID/JSONB/Vector → SQLite types) — shared with the eval
+# harness so tests and evals build the schema identically.
 from app.models import Base
-
-try:
-    from pgvector.sqlalchemy import Vector as _Vector
-except ImportError:
-    _Vector = None  # type: ignore[assignment,misc]
-
-
-# Swap PG-only column types to SQLite-compatible equivalents before CREATE TABLE.
-# PG_UUID  → NativeUuid(native_uuid=False)  stores as string; round-trips to uuid.UUID
-# JSONB    → JSON                            transparent to the ORM
-# Vector   → Text                            embedding tests are @pytest.mark.pg only
-@event.listens_for(Base.metadata, "before_create")
-def _sqlite_compat(target, connection, **kw):  # noqa: ANN001
-    if connection.dialect.name != "sqlite":
-        return
-    for table in target.tables.values():
-        for col in table.columns:
-            if isinstance(col.type, PG_UUID):
-                col.type = NativeUuid(native_uuid=False)
-            elif isinstance(col.type, JSONB):
-                col.type = JSON()
-            elif _Vector is not None and isinstance(col.type, _Vector):
-                col.type = Text()
+from evals.isolated_db import SQLITE_MEMORY_URL
 
 
 @pytest_asyncio.fixture
 async def engine():
-    eng = create_async_engine("sqlite+aiosqlite:///:memory:", future=True)
+    eng = create_async_engine(SQLITE_MEMORY_URL, future=True)
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     try:

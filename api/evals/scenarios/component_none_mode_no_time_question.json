@@ -1,0 +1,20 @@
+{
+  "id": "component_none_mode_no_time_question",
+  "description": "No-booking mode, single decision: after name/phone/service are given, the agent captures the lead without asking for or storing a time.",
+  "tags": ["component"],
+  "booking_mode": "none",
+  "persona": "A customer who gives everything up front.",
+  "goal": "Leave a message for a furnace repair.",
+  "facts": {
+    "name": "Ben Carter",
+    "phone": "425-555-0155",
+    "service": "Furnace repair"
+  },
+  "fixed_turns": ["Hi, my furnace won't turn on. I'm Ben Carter, 425-555-0155, in Kirkland. Can someone come fix it?"],
+  "expected": [
+    {"check": "lead_created", "phone_digits": "4255550155"},
+    {"check": "lead_no_preferred_time"},
+    {"check": "tool_not_called", "tool": "get_availability"},
+    {"check": "no_booking"}
+  ]
+}

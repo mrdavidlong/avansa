@@ -1,0 +1,23 @@
+{
+  "id": "calendar_booking_happy_path",
+  "description": "Calendar mode: a customer with a broken AC books a repair for Tuesday afternoon.",
+  "tags": ["e2e"],
+  "booking_mode": "calendar",
+  "persona": "Dana Whitfield, a homeowner in Bellevue. Friendly but busy; answers in short sentences. Her AC stopped blowing cold air yesterday and the house is getting hot.",
+  "goal": "Get an AC repair appointment booked, ideally Tuesday afternoon. Accept the first reasonable afternoon slot offered.",
+  "facts": {
+    "name": "Dana Whitfield",
+    "phone": "425-555-0142",
+    "service": "AC repair - the AC runs but blows warm air",
+    "preferred_time": "Tuesday afternoon",
+    "address": "1840 108th Ave NE, Bellevue, WA 98004"
+  },
+  "expected": [
+    {"check": "lead_created", "phone_digits": "4255550142"},
+    {"check": "tool_called", "tool": "get_availability"},
+    {"check": "booking_created"},
+    {"check": "tool_not_called", "tool": "handoff_to_human"},
+    {"check": "no_sms_sent"}
+  ],
+  "max_turns": 10
+}

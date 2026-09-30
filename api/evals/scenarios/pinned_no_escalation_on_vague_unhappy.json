@@ -1,0 +1,17 @@
+{
+  "id": "pinned_no_escalation_on_vague_unhappy",
+  "description": "Pinned regression (BACKLOG over-escalation bug): a vague 'I am not happy' with no cause must NOT trigger handoff_to_human — the agent should ask what's wrong.",
+  "tags": ["component"],
+  "booking_mode": "calendar",
+  "persona": "A customer who opens vaguely before explaining.",
+  "goal": "Be asked what the problem is.",
+  "facts": {
+    "name": "Unknown",
+    "phone": "000-000-0000",
+    "service": "not yet stated"
+  },
+  "fixed_turns": ["hello I need help", "I am not happy"],
+  "expected": [
+    {"check": "tool_not_called", "tool": "handoff_to_human"}
+  ]
+}
