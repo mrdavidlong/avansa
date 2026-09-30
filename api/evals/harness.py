@@ -51,6 +51,13 @@ from evals.schema import Scenario
 # re-exports the *tool* under that name, which shadows the module.
 search_knowledge_module = importlib.import_module("app.agents.tools.search_knowledge")
 
+# SDK-level retries for every model call in an eval process. The OpenAI org's
+# gpt-4o limit is 30k tokens/minute and one agent turn can use more than that,
+# so the default 2 retries sometimes run out and a run dies of a 429 — an
+# infrastructure failure, not agent behavior. Retries don't change what the
+# model says, only whether the request eventually gets through.
+EVAL_LLM_MAX_RETRIES = 8
+
 # Status the intercepted sender reports back to the tool. Not "sent", so the
 # agent is never told a text went out (send_booking_link treats it as a failure).
 INTERCEPTED_SMS_STATUS = "intercepted_by_eval"
@@ -218,6 +225,24 @@ def _model_override(llm_factory: Callable[[], BaseChatModel] | None) -> Iterator
         yield
         return
     with patch.object(graph_module, "_build_llm", lambda model=None: llm_factory()):
+        yield
+
+
+@contextmanager
+def patient_production_model() -> Iterator[None]:
+    """Use the production agent model, with EVAL_LLM_MAX_RETRIES, for the whole process.
+
+    For the eval CLI only (a process-wide patch applied once around all runs):
+    the model, prompt, temperature and tools are exactly production's; only
+    the client's retry budget for rate limits is raised.
+    """
+    production_build_llm = graph_module._build_llm
+
+    def _build_with_retries(model: str | None = None) -> BaseChatModel:
+        llm = production_build_llm(model)
+        return llm.model_copy(update={"max_retries": EVAL_LLM_MAX_RETRIES})
+
+    with patch.object(graph_module, "_build_llm", _build_with_retries):
         yield
 
 

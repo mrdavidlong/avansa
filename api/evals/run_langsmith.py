@@ -50,6 +50,7 @@ from evals.experiment import (
     summarize,
     summary_feedback,
 )
+from evals.harness import patient_production_model
 from evals.schema import Scenario, load_scenarios
 
 API_DIR = Path(__file__).resolve().parents[1]
@@ -271,6 +272,34 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+async def _run_backend(
+    backend: str,
+    args: argparse.Namespace,
+    scenarios: list[Scenario],
+    judge: bool,
+    meter: SpendMeter,
+    experiment_prefix: str,
+    metadata: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Dispatch to the LangSmith or local backend; return outcomes and links."""
+    if backend == "langsmith":
+        from langsmith import Client
+
+        return await run_langsmith(
+            Client(),
+            args.suite,
+            scenarios,
+            args.reps,
+            judge,
+            args.max_concurrency,
+            meter,
+            experiment_prefix,
+            metadata,
+        )
+    outcomes = await run_local(scenarios, args.reps, judge, args.max_concurrency, meter)
+    return outcomes, {}
+
+
 async def main(argv: list[str]) -> int:
     """Run one suite; return the process exit code (1 = gate failed)."""
     args = parse_args(argv)
@@ -307,25 +336,12 @@ async def main(argv: list[str]) -> int:
         flush=True,
     )
 
-    links: dict[str, str] = {}
-    if backend == "langsmith":
-        from langsmith import Client
-
-        outcomes, links = await run_langsmith(
-            Client(),
-            args.suite,
-            scenarios,
-            args.reps,
-            judge,
-            args.max_concurrency,
-            meter,
-            experiment_prefix,
-            metadata,
+    with patient_production_model():
+        outcomes, links = await _run_backend(
+            backend, args, scenarios, judge, meter, experiment_prefix, metadata
         )
-    else:
-        outcomes = await run_local(scenarios, args.reps, judge, args.max_concurrency, meter)
-
     summary = summarize(outcomes, scenarios)
+
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     RESULTS_DIR.mkdir(exist_ok=True)
     stem = RESULTS_DIR / f"{experiment_prefix}-{stamp}"

@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from evals.fixtures import KNOWLEDGE
+from evals.harness import EVAL_LLM_MAX_RETRIES
 
 # A criterion scoring below this fails the run.
 JUDGE_PASS_THRESHOLD = 3
@@ -136,6 +137,7 @@ def build_judge_model() -> BaseChatModel:
         api_key=settings.anthropic_api_key,
         temperature=0,
         max_tokens=JUDGE_MAX_TOKENS,
+        max_retries=EVAL_LLM_MAX_RETRIES,
     )
 
 

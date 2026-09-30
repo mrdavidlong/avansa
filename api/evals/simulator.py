@@ -17,7 +17,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 
 from app.core.config import settings
 from evals.fixtures import BUSINESS_NAME, OPENING_MESSAGE
-from evals.harness import Turn
+from evals.harness import EVAL_LLM_MAX_RETRIES, Turn
 from evals.schema import Scenario
 
 STOP_TOKEN = "<<DONE>>"
@@ -34,6 +34,7 @@ def build_simulator_model() -> BaseChatModel:
         api_key=settings.openai_api_key,
         temperature=SIMULATOR_TEMPERATURE,
         max_tokens=SIMULATOR_MAX_TOKENS,
+        max_retries=EVAL_LLM_MAX_RETRIES,
     )
 
 

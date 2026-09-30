@@ -455,3 +455,22 @@ async def test_chat_turn_completion_log_reports_duration() -> None:
     completions = [e for e in logs if e["event"] == "agent.chat_turn_complete"]
     assert len(completions) == 2
     assert all(isinstance(e["duration_ms"], int) and e["duration_ms"] >= 0 for e in completions)
+
+
+def test_patient_production_model_only_raises_retries() -> None:
+    """The eval-only wrapper keeps production's model, temperature and tokens."""
+    from app.agents import graph as graph_module
+    from evals.harness import EVAL_LLM_MAX_RETRIES, patient_production_model
+
+    production = graph_module._build_llm()
+    with patient_production_model():
+        patient = graph_module._build_llm()
+    restored = graph_module._build_llm()
+
+    assert patient.max_retries == EVAL_LLM_MAX_RETRIES
+    assert (patient.model_name, patient.temperature, patient.max_tokens) == (
+        production.model_name,
+        production.temperature,
+        production.max_tokens,
+    )
+    assert restored.max_retries == production.max_retries
