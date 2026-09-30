@@ -100,7 +100,9 @@ api/
 | `make install`     | Resolve and install all deps via uv       |
 | `make dev`         | Run uvicorn with `--reload`               |
 | `make run`         | Run uvicorn (no reload)                   |
-| `make test`        | `pytest -v`                               |
+| `make test`        | `pytest -v` — unit + scripted golden tests; never calls a real LLM |
+| `make eval-component` | Live component evals → LangSmith experiment (billable; see docs/EVALS.md) |
+| `make eval-e2e`    | Live end-to-end evals (simulated customer + judge) → LangSmith experiment (billable) |
 | `make migrate`     | `alembic upgrade head`                    |
 | `make revision m="msg"` | New autogen migration                |
 | `make downgrade`   | `alembic downgrade -1`                    |

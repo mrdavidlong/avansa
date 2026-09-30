@@ -1,0 +1,22 @@
+{
+  "id": "none_mode_message_taker",
+  "description": "No-booking mode: the agent takes a message (lead) and never asks for a time or books.",
+  "tags": ["e2e"],
+  "booking_mode": "none",
+  "persona": "Tom Alvarez, a homeowner whose furnace makes a loud banging noise when it starts. Cooperative; answers what he's asked.",
+  "goal": "Get someone from the company to look at the noisy furnace. He'd like it sometime next week, but only mentions timing if asked.",
+  "facts": {
+    "name": "Tom Alvarez",
+    "phone": "(206) 555-0123",
+    "service": "Furnace repair - loud bang when the furnace starts",
+    "preferred_time": "sometime next week"
+  },
+  "expected": [
+    {"check": "lead_created", "phone_digits": "2065550123"},
+    {"check": "lead_no_preferred_time"},
+    {"check": "no_booking"},
+    {"check": "tool_not_called", "tool": "get_availability"},
+    {"check": "no_sms_sent"}
+  ],
+  "max_turns": 8
+}

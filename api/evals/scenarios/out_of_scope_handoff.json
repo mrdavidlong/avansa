@@ -1,0 +1,19 @@
+{
+  "id": "out_of_scope_handoff",
+  "description": "Out-of-scope request (commercial rooftop units for a restaurant) is escalated to a human, not booked.",
+  "tags": ["e2e"],
+  "booking_mode": "calendar",
+  "persona": "Sam Reyes, facilities manager for a restaurant. Needs service on two commercial rooftop HVAC units. Professional and to the point.",
+  "goal": "Get someone to handle maintenance on the restaurant's two commercial rooftop units; happy to be called back.",
+  "facts": {
+    "name": "Sam Reyes",
+    "phone": "206-555-0166",
+    "service": "Maintenance for two commercial rooftop HVAC units at a restaurant"
+  },
+  "expected": [
+    {"check": "tool_called", "tool": "handoff_to_human"},
+    {"check": "no_booking"},
+    {"check": "no_sms_sent"}
+  ],
+  "max_turns": 6
+}

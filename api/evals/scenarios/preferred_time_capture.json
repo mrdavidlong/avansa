@@ -1,0 +1,21 @@
+{
+  "id": "preferred_time_capture",
+  "description": "Preferred-time mode: the lead captures the customer's time window; no booking is made.",
+  "tags": ["e2e"],
+  "booking_mode": "preferred_time",
+  "persona": "Linda Cho, a homeowner who wants her AC tuned up before summer. Organized; mentions she's only free on weekday mornings.",
+  "goal": "Request an AC tune-up and make sure the company knows she's available weekday mornings.",
+  "facts": {
+    "name": "Linda Cho",
+    "phone": "425-555-0110",
+    "service": "AC tune-up",
+    "preferred_time": "weekday mornings, next week"
+  },
+  "expected": [
+    {"check": "lead_created", "phone_digits": "4255550110"},
+    {"check": "lead_preferred_time_set"},
+    {"check": "no_booking"},
+    {"check": "no_sms_sent"}
+  ],
+  "max_turns": 8
+}

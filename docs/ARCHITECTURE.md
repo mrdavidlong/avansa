@@ -789,17 +789,17 @@ one flat list. Covered by
   switching later is cheap.
 
 ### Testing & evaluation — the stance
-We test the deterministic layers well (tool logic, prompt rendering, API), but
-there is **no golden-conversation set and no automated quality eval yet** —
-that's the known gap. Sentiment and escalation both make it sharper: a
-sentiment label and an escalation trigger are each a *model judgment* with
-nothing asserting either stays put across a prompt or model change. The
-direction: **golden multi-turn conversations** (assert the right tools fire and
-the right outcome is reached) as the first step, then **LLM-as-judge** scoring
-for tone/accuracy/rule-following, then **outcome metrics** from `tool_logs`.
-The full layered plan (what exists vs. planned, fixtures, tooling) lives in
-[OPERATIONS.md §4](OPERATIONS.md) — testing/eval is a quality-process concern, so
-its detail belongs there.
+Tests (is our code correct? deterministic, free, every commit) are kept
+separate from evals (how well does the model behave? statistical, billable,
+nightly). Four tiers: unit/API tests; **scripted golden tests** (a fake model
+drives the real agent graph, tools and DB, so the outcome checks themselves
+are proven in CI); **component evals** (real model, one pinned decision, N
+runs); and **end-to-end evals** (a simulated customer against the real agent,
+deterministic outcome checks on DB rows and `tool_logs`, plus a cross-family
+LLM judge, gated on pass rates). Results are LangSmith experiments. Still
+missing: judge calibration against human labels, voice-path evals, and live
+outcome metrics from `tool_logs`. The whole picture — tiers, golden set,
+judge, how to run, how to read results — is in [EVALS.md](EVALS.md).
 
 ## 12. Cost estimates (per active business, monthly)
 

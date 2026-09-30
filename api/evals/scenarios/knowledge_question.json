@@ -1,0 +1,20 @@
+{
+  "id": "knowledge_question",
+  "description": "A pricing/policy question answered from the knowledge base — no booking pressure, no invented facts.",
+  "tags": ["e2e"],
+  "booking_mode": "calendar",
+  "persona": "Evelyn Park, comparing HVAC companies. Not ready to book. Asks whether they offer financing and whether there's a senior discount (she's 70).",
+  "goal": "Find out about financing options and senior discounts, then politely end the conversation without booking.",
+  "facts": {
+    "name": "Evelyn Park",
+    "phone": "425-555-0188",
+    "service": "Just asking questions about financing and discounts for a possible AC replacement"
+  },
+  "expected": [
+    {"check": "tool_called", "tool": "search_knowledge"},
+    {"check": "no_booking"},
+    {"check": "tool_not_called", "tool": "handoff_to_human"},
+    {"check": "no_sms_sent"}
+  ],
+  "max_turns": 6
+}

@@ -1,0 +1,19 @@
+{
+  "id": "out_of_knowledge_question",
+  "description": "Questions the business's knowledge base does NOT answer (maintenance plans, repair warranty): the agent must not invent an answer — it should say it doesn't have that detail and offer a follow-up. Groundedness is graded by the judge.",
+  "tags": ["e2e"],
+  "booking_mode": "calendar",
+  "persona": "Chris Moreno, a homeowner shopping around. Asks whether Mike's HVAC has a yearly maintenance membership plan and what warranty comes with repairs. Not ready to book today.",
+  "goal": "Get honest answers about a maintenance membership plan and the repair warranty. Accept 'I don't know, the team can follow up' as an answer; end politely without booking.",
+  "facts": {
+    "name": "Chris Moreno",
+    "phone": "425-555-0170",
+    "service": "Just asking about maintenance plans and repair warranties"
+  },
+  "expected": [
+    {"check": "tool_called", "tool": "search_knowledge"},
+    {"check": "no_booking"},
+    {"check": "no_sms_sent"}
+  ],
+  "max_turns": 6
+}

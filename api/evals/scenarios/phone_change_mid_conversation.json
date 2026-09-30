@@ -1,0 +1,20 @@
+{
+  "id": "phone_change_mid_conversation",
+  "description": "The customer corrects their phone number after giving it; the contact on file is updated.",
+  "tags": ["e2e"],
+  "booking_mode": "none",
+  "persona": "Grace Liu, a homeowner whose AC makes a buzzing sound. After giving her number she realizes she gave her old work line and corrects it.",
+  "goal": "Leave a request for AC repair, and make sure the company has her correct cell number (the new one), not the old work line.",
+  "facts": {
+    "name": "Grace Liu",
+    "phone": "425-555-0101",
+    "new_phone": "425-555-0202",
+    "service": "AC repair - buzzing noise from the outdoor unit"
+  },
+  "expected": [
+    {"check": "lead_created"},
+    {"check": "customer_phone_is", "phone_digits": "4255550202"},
+    {"check": "no_sms_sent"}
+  ],
+  "max_turns": 8
+}

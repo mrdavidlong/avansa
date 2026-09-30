@@ -1,0 +1,96 @@
+"""Token usage → estimated dollar cost for eval runs.
+
+Every LangChain chat-model call inside an eval (agent, simulated customer,
+judge) reports ``usage_metadata``; ``track_usage`` collects it per model name
+and ``estimate_cost_usd`` prices it. Prices are list prices per million tokens
+and are an *estimate* — the provider dashboards are the source of truth for
+billing. Update the table when prices or models change; an unknown model is
+priced at the most expensive known rate so it is over- rather than
+under-counted against the spend cap.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+
+from langchain_core.callbacks import get_usage_metadata_callback
+
+TOKENS_PER_MILLION = 1_000_000
+
+
+@dataclass(frozen=True)
+class ModelPrice:
+    """List price in USD per million tokens."""
+
+    input_per_m: float
+    output_per_m: float
+
+
+# Keyed by model-name prefix (providers append dates/variants to reported names).
+# OpenAI: public list prices as of 2026-09 (estimate). Anthropic: from the
+# Claude API model table (cached 2026-09-25).
+MODEL_PRICES: dict[str, ModelPrice] = {
+    "gpt-4o-mini": ModelPrice(0.15, 0.60),
+    "gpt-4o": ModelPrice(2.50, 10.00),
+    "claude-sonnet-4-6": ModelPrice(3.00, 15.00),
+    "claude-haiku-4-5": ModelPrice(1.00, 5.00),
+}
+_FALLBACK_PRICE = ModelPrice(
+    max(p.input_per_m for p in MODEL_PRICES.values()),
+    max(p.output_per_m for p in MODEL_PRICES.values()),
+)
+
+
+def price_for(model_name: str) -> ModelPrice:
+    """Price for ``model_name`` by longest matching prefix, else the fallback."""
+    matches = [prefix for prefix in MODEL_PRICES if model_name.startswith(prefix)]
+    return MODEL_PRICES[max(matches, key=len)] if matches else _FALLBACK_PRICE
+
+
+@dataclass
+class UsageTotals:
+    """Input/output tokens per model name, accumulated across calls."""
+
+    # model name as reported by the provider → [input tokens, output tokens]
+    by_model: dict[str, list[int]] = field(default_factory=dict)
+
+    def add(self, model_name: str, input_tokens: int, output_tokens: int) -> None:
+        """Accumulate one call's (or one batch's) usage."""
+        totals = self.by_model.setdefault(model_name, [0, 0])
+        totals[0] += input_tokens
+        totals[1] += output_tokens
+
+    def merge(self, other: UsageTotals) -> None:
+        """Add every model's totals from ``other`` into this one."""
+        for model_name, (tokens_in, tokens_out) in other.by_model.items():
+            self.add(model_name, tokens_in, tokens_out)
+
+    def cost_usd(self) -> float:
+        """Estimated cost of everything accumulated so far."""
+        total = 0.0
+        for model_name, (tokens_in, tokens_out) in self.by_model.items():
+            price = price_for(model_name)
+            total += tokens_in * price.input_per_m / TOKENS_PER_MILLION
+            total += tokens_out * price.output_per_m / TOKENS_PER_MILLION
+        return total
+
+
+@contextmanager
+def track_usage() -> Iterator[UsageTotals]:
+    """Collect token usage of every LangChain chat-model call made inside the block.
+
+    Uses LangChain's context-scoped usage callback, so concurrent runs each
+    need their own ``with`` block (the harness wraps each run separately).
+    The returned totals are filled in when the block exits.
+    """
+    totals = UsageTotals()
+    with get_usage_metadata_callback() as callback:
+        yield totals
+        for model_name, usage in callback.usage_metadata.items():
+            totals.add(
+                model_name,
+                int(usage.get("input_tokens", 0)),
+                int(usage.get("output_tokens", 0)),
+            )

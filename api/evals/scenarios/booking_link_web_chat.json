@@ -1,0 +1,28 @@
+{
+  "id": "booking_link_web_chat",
+  "description": "Booking-link mode in web chat: the owner's exact link reaches the customer in the chat \u2014 no SMS, no invented URL, no booking. (The prompt lets the agent paste the grounded URL directly or call send_booking_link; either is correct in web chat.)",
+  "tags": [
+    "e2e"
+  ],
+  "booking_mode": "booking_link",
+  "persona": "Marcus Bell, a tech-savvy homeowner who prefers to book things online himself. Wants a furnace tune-up.",
+  "goal": "Get a way to book a furnace tune-up online himself.",
+  "facts": {
+    "name": "Marcus Bell",
+    "phone": "425-555-0133",
+    "service": "Furnace tune-up"
+  },
+  "expected": [
+    {
+      "check": "reply_contains",
+      "text": "https://book.mikeshvac.example/schedule"
+    },
+    {
+      "check": "no_booking"
+    },
+    {
+      "check": "no_sms_sent"
+    }
+  ],
+  "max_turns": 8
+}

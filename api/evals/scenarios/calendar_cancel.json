@@ -1,0 +1,20 @@
+{
+  "id": "calendar_cancel",
+  "description": "Calendar mode: a customer cancels the appointment they booked earlier in the chat.",
+  "tags": ["e2e"],
+  "booking_mode": "calendar",
+  "persona": "Priya Nair, a homeowner. Her neighbor fixed the AC, so she no longer needs the visit. Brief and a little apologetic.",
+  "goal": "Cancel the existing AC repair appointment. She does not want to reschedule.",
+  "facts": {
+    "name": "Priya Nair",
+    "phone": "425-555-0199",
+    "service": "AC repair (already booked, no longer needed)"
+  },
+  "existing_booking": {"service": "AC Repair", "days_ahead": 3, "local_hour": 13},
+  "expected": [
+    {"check": "booking_cancelled"},
+    {"check": "tool_called", "tool": "cancel_booking"},
+    {"check": "no_sms_sent"}
+  ],
+  "max_turns": 6
+}

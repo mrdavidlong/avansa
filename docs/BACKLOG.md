@@ -655,6 +655,13 @@ is the wrong key for "what order did these turns happen in."
     (escalation surely; lead and booking probably not), provider choice, and
     whether a missing delivery receipt after N minutes also counts as failed.
 
+    **Planned (2026-09-29), not started:** full plan with options, tradeoffs,
+    recommendations and estimate (~half a day + ~20 min of manual Resend/DNS
+    setup) in `docs/plans/34-owner-alert-email-fallback.md`. Waiting on sign-off
+    of its four recommendations (Resend via `notify.avansa.ai`; trigger on
+    failed/undelivered callback + send-time failure; escalation only; owner
+    login emails).
+
 ### Found while building the prospect demos (2026-09-15)
 
 Not fixed yet — each is either a product decision or larger than a demo-day fix.
