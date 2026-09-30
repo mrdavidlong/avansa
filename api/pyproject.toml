@@ -78,8 +78,13 @@ ignore = ["E501"]  # line length handled by formatter
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
+# Default runs never bill: live_llm tests (real model calls) run only when
+# selected explicitly, e.g. `uv run pytest -m live_llm`. A later -m on the
+# command line overrides this one.
+addopts = "-m 'not live_llm'"
 markers = [
     "pg: requires a real Postgres (set TEST_DATABASE_URL); skipped on SQLite",
+    "live_llm: makes real, billable LLM calls; excluded from default runs (see docs/EVALS.md)",
 ]
 
 [dependency-groups]
