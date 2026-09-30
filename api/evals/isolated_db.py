@@ -9,6 +9,7 @@ suite (tests/conftest.py) uses the same listener — one source of truth.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -18,7 +19,7 @@ from sqlalchemy import event
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.types import JSON, DateTime, Text, TypeDecorator
+from sqlalchemy.types import JSON, DateTime, String, Text, TypeDecorator
 from sqlalchemy.types import Uuid as NativeUuid
 
 from app.models import Base
@@ -29,6 +30,25 @@ except ImportError:  # pragma: no cover - pgvector is a hard dependency today
     _Vector = None  # type: ignore[assignment,misc]
 
 SQLITE_MEMORY_URL = "sqlite+aiosqlite:///:memory:"
+
+
+class DashedUuid(TypeDecorator[uuid.UUID]):
+    """UUIDs stored as canonical dashed strings, so raw SQL sees what Postgres sees.
+
+    SQLAlchemy's non-native Uuid stores 32 hex chars without dashes. ORM
+    queries don't care, but hand-written SQL that binds ``str(uuid)`` — e.g.
+    search_knowledge's ``WHERE ks.business_id = :business_id`` — silently
+    matched nothing on SQLite, so evals ran with an "empty" knowledge base.
+    """
+
+    impl = String(36)
+    cache_ok = True
+
+    def process_bind_param(self, value: uuid.UUID | str | None, dialect: Any) -> str | None:
+        return None if value is None else str(uuid.UUID(str(value)))
+
+    def process_result_value(self, value: str | None, dialect: Any) -> uuid.UUID | None:
+        return None if value is None else uuid.UUID(value)
 
 
 class UtcDateTime(TypeDecorator[datetime]):
@@ -60,7 +80,7 @@ class UtcDateTime(TypeDecorator[datetime]):
 def _sqlite_compat(target: Any, connection: Any, **_kw: Any) -> None:
     """Swap Postgres-only column types for SQLite equivalents before CREATE TABLE.
 
-    PG_UUID → NativeUuid(native_uuid=False): stored as text, round-trips to uuid.UUID.
+    PG_UUID → DashedUuid: stored as dashed text (like Postgres renders it), round-trips to uuid.UUID.
     JSONB   → JSON: transparent to the ORM.
     DateTime(timezone=True) → UtcDateTime: aware UTC in and out, like timestamptz.
     Vector  → Text: embeddings can't be searched on SQLite; pgvector tests are
@@ -71,8 +91,8 @@ def _sqlite_compat(target: Any, connection: Any, **_kw: Any) -> None:
         return
     for table in target.tables.values():
         for col in table.columns:
-            if isinstance(col.type, PG_UUID):
-                col.type = NativeUuid(native_uuid=False)
+            if isinstance(col.type, PG_UUID | NativeUuid):
+                col.type = DashedUuid()
             elif isinstance(col.type, JSONB):
                 col.type = JSON()
             elif isinstance(col.type, DateTime) and col.type.timezone:

@@ -518,3 +518,14 @@ async def test_seeded_booking_time_reads_back_in_business_local_time() -> None:
     hour = scenario.existing_booking.local_hour  # type: ignore[union-attr]
     assert prompt is not None
     assert f"at {hour}:00 AM" in prompt
+
+
+async def test_knowledge_search_returns_the_seeded_knowledge_base() -> None:
+    """Regression: on SQLite, search_knowledge's raw SQL matched no rows (UUID
+    format), so evals silently ran with an empty knowledge base."""
+    script = next(s for s in GOOD_SCRIPTS if s.scenario_id == "knowledge_question")
+    _result, model = await _run(script)
+
+    tool_result = next(m for m in model.calls[1] if getattr(m, "name", None) == "search_knowledge")
+    assert "GreenSky" in str(tool_result.content)
+    assert "No knowledge base entries" not in str(tool_result.content)
