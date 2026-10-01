@@ -791,7 +791,7 @@ one flat list. Covered by
 ### Testing & evaluation — the stance
 Tests (is our code correct? deterministic, free, every commit) are kept
 separate from evals (how well does the model behave? statistical, billable,
-nightly). Four tiers: unit/API tests; **scripted golden tests** (a fake model
+run on demand). Four tiers: unit/API tests; **scripted golden tests** (a fake model
 drives the real agent graph, tools and DB, so the outcome checks themselves
 are proven in CI); **component evals** (real model, one pinned decision, N
 runs); and **end-to-end evals** (a simulated customer against the real agent,

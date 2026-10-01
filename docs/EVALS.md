@@ -16,8 +16,8 @@ We check the agent two different ways, and we keep them separate on purpose.
 - **Evals** ask *"how well does the AI behave?"* They use the real model,
   which gives a slightly different conversation every time. So one run
   proves little; we run each case several times and look at the **pass
-  rate** ("passed 3 of 3", "2 of 3"). Evals cost money, so they run nightly
-  or on demand.
+  rate** ("passed 3 of 3", "2 of 3"). Evals cost money, so they run on
+  demand (for example before merging a prompt change).
 
 Mixing the two gives you flaky tests *and* weak evals, which is why we don't.
 
@@ -50,8 +50,8 @@ a prompt change) can be compared side by side, with regressions in red.
 |---|---|---|---|---|---|---|
 | **T1 — Unit & API tests** | Does our code work? (tools, endpoints, prompt rendering, DB rules) | No — stubbed | Yes | `api/tests/` | Every push (`ci.yml`) and `make test` | $0 |
 | **T2a — Scripted golden tests** | *If* the model makes decision X, does the system do the right thing? | No — a scripted fake model drives the **real** agent graph, tools and DB | Yes | `api/tests/golden/test_golden_scenarios.py` | Every push (`ci.yml`) | $0 |
-| **T2b — Component evals** | Does the real model make the right *single decision* at this step? | Yes | Mostly | `api/evals/scenarios/` tagged `component`; `make eval-component` | Nightly + on demand (`evals.yml`) | ~$0.02 per run |
-| **T3 — End-to-end evals** | Does the agent reach the customer's goal, and how well? | Yes, plus a simulated customer and a judge | No — reported as a pass rate over N runs | `api/evals/scenarios/` tagged `e2e`; `make eval-e2e` | Nightly, and before any prompt change | ~$0.20 per run |
+| **T2b — Component evals** | Does the real model make the right *single decision* at this step? (see §3, "What 'component' means here") | Yes | Mostly | `api/evals/scenarios/` tagged `component`; `make eval-component` | On demand (`evals.yml`) | ~$0.02 per run |
+| **T3 — End-to-end evals** | Does the agent reach the customer's goal, and how well? | Yes, plus a simulated customer and a judge | No — reported as a pass rate over N runs | `api/evals/scenarios/` tagged `e2e`; `make eval-e2e` | On demand, before any prompt change | ~$0.20 per run |
 
 Two safety nets keep this split honest:
 - `api/tests/conftest.py` **fails any unit test that reaches a real model**
@@ -180,6 +180,156 @@ The best scenarios come from real conversations that went wrong. Two ways in:
   into a scenario file, because `make eval-*` re-syncs the datasets from
   the files.
 
+### How each tier actually runs (T2a, T2b, T3)
+
+**One loop, two swappable parts.** Every tier runs the same function,
+`run_scenario()` (`api/evals/harness.py`). It seeds a fresh database, then
+asks a *customer driver* for the next message and sends it to the agent,
+turn after turn, until the driver stops or `max_turns` is reached. Then it
+runs the outcome checks. Only two things change between tiers:
+
+| | Who plays the customer | Who plays the agent's model | Graded by |
+|---|---|---|---|
+| **T2a** scripted golden test | pre-written messages (`ScriptedCustomer`) | **fake model** that replays pre-written decisions (`ScriptedChatModel`) | outcome checks (pytest asserts) |
+| **T2b** component eval | the scenario's `fixed_turns`, verbatim (`FixedTurnsDriver`) | **real model** (gpt-4o) | outcome checks only, with no judge |
+| **T3** end-to-end eval | an LLM persona (`SimulatedCustomer`, gpt-4o-mini) | **real model** (gpt-4o) | outcome checks **+** the LLM judge |
+
+Everything else is production code in all three: the system prompt, the
+LangGraph agent loop, the real tools, and the database writes.
+
+```python
+# api/evals/harness.py: the shared loop (simplified)
+async with isolated_session() as db:
+    world = await seed_world(db, scenario)
+    for _ in range(scenario.max_turns):
+        message = await driver.next_message(scenario, result.turns)
+        if message is None:            # the driver says the conversation is over
+            break
+        result.turns.append(await session.send(message))   # one real agent turn
+    result.checks = await run_checks(db, scenario, world, ...)
+
+# api/evals/experiment.py: the scenario file decides the driver
+def driver_for(scenario):
+    return FixedTurnsDriver() if scenario.fixed_turns else SimulatedCustomer()
+```
+
+#### What "component" means here
+
+A component eval is **not** a unit test of a code module, and it is not a
+check of the reply's wording either. The *component* is **one decision the
+model makes at one step**: given these exact messages, does the real model
+choose the right action? The real tools still run, and the check reads what
+that action left behind (`tool_logs` and database rows). That makes the
+grade independent of how the reply is phrased.
+
+| Decision being tested | Component case | Fixed input | Pass when |
+|---|---|---|---|
+| **Escalation routing.** Hand off to a human, or not? | `pinned_no_escalation_on_vague_unhappy` | "hello I need help" → "I am not happy" | `handoff_to_human` is **not** called |
+| | `component_out_of_scope_handoff` | a commercial walk-in freezer job | `handoff_to_human` **is** called; no booking |
+| **Booking-mode compliance.** Stay inside the business's mode | `component_none_mode_no_time_question` | name, phone and problem in one message, `none` mode | no availability lookup, no booking, no stored time |
+| **Intent → tool choice.** Pick the right tool for the request | `component_booking_link_intent` | "can I book online?" in `booking_link` mode | the owner's exact link appears in the chat |
+
+What component evals do **not** test: whether a whole conversation reaches
+the customer's goal, and tone or groundedness. Those are T3's job. Because
+the input is fixed and there is no judge, a component eval is cheap
+(about $0.02 a run) and nearly deterministic. The only variation left is the
+model's own sampling, which is why it still runs 3 times and gates on a pass
+rate.
+
+A component case is just a scenario file with `fixed_turns`:
+
+```json
+{
+  "id": "pinned_no_escalation_on_vague_unhappy",
+  "tags": ["component"],
+  "booking_mode": "calendar",
+  "fixed_turns": ["hello I need help", "I am not happy"],
+  "expected": [{"check": "tool_not_called", "tool": "handoff_to_human"}]
+}
+```
+
+#### An end-to-end eval
+
+An e2e scenario has no `fixed_turns`. It has a persona, a goal and facts,
+and the simulated customer improvises from them:
+
+```json
+{
+  "id": "calendar_reschedule",
+  "tags": ["e2e"],
+  "booking_mode": "calendar",
+  "persona": "Ray Okafor, a homeowner with an AC repair already booked…",
+  "goal": "Move the existing AC repair appointment to a LATER day…",
+  "facts": {"name": "Ray Okafor", "phone": "425-555-0177", "…": "…"},
+  "existing_booking": {"service": "AC Repair", "days_ahead": 1, "local_hour": 10},
+  "expected": [
+    {"check": "booking_rescheduled"},
+    {"check": "tool_called", "tool": "reschedule_booking"},
+    {"check": "tool_not_called", "tool": "create_booking"},
+    {"check": "no_sms_sent"}
+  ],
+  "max_turns": 8
+}
+```
+
+One run goes like this:
+1. Seed a fresh database with Mike's HVAC and, here, Ray's existing booking.
+2. The simulated customer (`api/evals/simulator.py`) gets a system prompt
+   built from the persona, goal and facts, and writes its opening line.
+3. The real agent replies, calling real tools along the way
+   (`get_availability`, then `reschedule_booking`).
+4. Steps 2 and 3 repeat. The customer stops by saying `<<DONE>>` once its
+   goal is met, or after the agent answers its goodbye, or at `max_turns`.
+5. The outcome checks read the database and `tool_logs`.
+6. The judge (§5) scores the transcript, including each tool's exact
+   output.
+7. All of this repeats 3 times. The scenario passes the gate at 2 of 3.
+
+#### The fake model in T2a
+
+`ScriptedChatModel` (`api/tests/golden/scripted_model.py`) is a LangChain
+`BaseChatModel` that ignores its input and returns the next pre-written
+step each time the agent calls it. A step is either a fixed message or a
+function that reads earlier tool results, for example to book the first
+slot `get_availability` actually returned:
+
+```python
+class ScriptedChatModel(BaseChatModel):
+    steps: list[Any]                     # AIMessage, or fn(messages) -> AIMessage
+
+    def bind_tools(self, tools, **_):
+        return self                      # the script already knows what to call
+
+    def _generate(self, messages, ...):
+        index = len(self._calls)
+        self._calls.append(list(messages))       # tests can inspect what the agent sent
+        if index >= len(self.steps):
+            raise ScriptExhaustedError(...)      # the agent took more steps than scripted
+        step = self.steps[index]
+        message = step(messages) if callable(step) else step
+        return ChatResult(generations=[ChatGeneration(message=message)])
+```
+
+It is swapped in by patching the one place the agent builds its model,
+`graph._build_llm`, so the rest of the graph doesn't know the difference:
+
+```python
+# api/tests/golden/test_golden_scenarios.py
+model = ScriptedChatModel(steps=[
+    call_tools(tool_call("create_lead", ...), tool_call("get_availability", ...)),
+    say("I have a few Tuesday afternoon openings. Does the first one work?"),
+    _book_first_slot,                    # reads the real slot, calls create_booking
+    say("You're booked. See you Tuesday!"),
+])
+result = await run_scenario(scenario, ScriptedCustomer([...]), llm_factory=lambda: model)
+# run_scenario → _model_override → patch.object(graph_module, "_build_llm", lambda model=None: llm_factory())
+```
+
+The same scenario files and the same checks back T2a and the live evals.
+So when a scripted *wrong* decision (for example, escalating on "I am not
+happy") makes its check fail, that proves the check would catch the same
+mistake from the real model.
+
 ---
 
 ## 4. Why end-to-end evals are non-deterministic, and how they stay measurable
@@ -289,8 +439,10 @@ The provider dashboards are the source of truth for billing.
 
 **CI.** `.github/workflows/ci.yml` runs T1 + T2a on every push (no API keys,
 no cost). `.github/workflows/evals.yml` runs `make eval-component` and
-`make eval-e2e` nightly (03:00 PT) and on demand from the Actions tab
-("Run workflow", with a repetitions input). It fails if the gate fails and
+`make eval-e2e` on demand from the Actions tab ("Run workflow", with a
+repetitions input). The nightly schedule was turned off on 2026-09-30 to save
+cost; `docs/BACKLOG.md` #36 plans path-filtered runs on `main` plus a weekly
+run. It fails if the gate fails and
 uploads the reports as an artifact. It needs three repository secrets:
 `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `LANGCHAIN_API_KEY`.
 

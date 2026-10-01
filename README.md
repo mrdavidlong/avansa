@@ -240,7 +240,7 @@ Full runbook in [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md).
   Type-checking only — no test suite runs here today.
 
 `.github/workflows/evals.yml` runs the live-model evals (`make eval-component`,
-`make eval-e2e`) nightly and on demand, recording LangSmith experiments and
+`make eval-e2e`) on demand, recording LangSmith experiments and
 failing if any scenario's pass rate drops below its threshold. It is not a
 deploy gate. Needs repo secrets `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and
 `LANGCHAIN_API_KEY`. See [docs/EVALS.md](docs/EVALS.md).
