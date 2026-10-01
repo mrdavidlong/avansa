@@ -16,8 +16,8 @@ We check the agent two different ways, and we keep them separate on purpose.
 - **Evals** ask *"how well does the AI behave?"* They use the real model,
   which gives a slightly different conversation every time. So one run
   proves little; we run each case several times and look at the **pass
-  rate** ("passed 3 of 3", "2 of 3"). Evals cost money, so they run nightly
-  or on demand.
+  rate** ("passed 3 of 3", "2 of 3"). Evals cost money, so they run on
+  demand (for example before merging a prompt change).
 
 Mixing the two gives you flaky tests *and* weak evals, which is why we don't.
 
@@ -50,8 +50,8 @@ a prompt change) can be compared side by side, with regressions in red.
 |---|---|---|---|---|---|---|
 | **T1 — Unit & API tests** | Does our code work? (tools, endpoints, prompt rendering, DB rules) | No — stubbed | Yes | `api/tests/` | Every push (`ci.yml`) and `make test` | $0 |
 | **T2a — Scripted golden tests** | *If* the model makes decision X, does the system do the right thing? | No — a scripted fake model drives the **real** agent graph, tools and DB | Yes | `api/tests/golden/test_golden_scenarios.py` | Every push (`ci.yml`) | $0 |
-| **T2b — Component evals** | Does the real model make the right *single decision* at this step? | Yes | Mostly | `api/evals/scenarios/` tagged `component`; `make eval-component` | Nightly + on demand (`evals.yml`) | ~$0.02 per run |
-| **T3 — End-to-end evals** | Does the agent reach the customer's goal, and how well? | Yes, plus a simulated customer and a judge | No — reported as a pass rate over N runs | `api/evals/scenarios/` tagged `e2e`; `make eval-e2e` | Nightly, and before any prompt change | ~$0.20 per run |
+| **T2b — Component evals** | Does the real model make the right *single decision* at this step? | Yes | Mostly | `api/evals/scenarios/` tagged `component`; `make eval-component` | On demand (`evals.yml`) | ~$0.02 per run |
+| **T3 — End-to-end evals** | Does the agent reach the customer's goal, and how well? | Yes, plus a simulated customer and a judge | No — reported as a pass rate over N runs | `api/evals/scenarios/` tagged `e2e`; `make eval-e2e` | On demand, before any prompt change | ~$0.20 per run |
 
 Two safety nets keep this split honest:
 - `api/tests/conftest.py` **fails any unit test that reaches a real model**
@@ -289,8 +289,10 @@ The provider dashboards are the source of truth for billing.
 
 **CI.** `.github/workflows/ci.yml` runs T1 + T2a on every push (no API keys,
 no cost). `.github/workflows/evals.yml` runs `make eval-component` and
-`make eval-e2e` nightly (03:00 PT) and on demand from the Actions tab
-("Run workflow", with a repetitions input). It fails if the gate fails and
+`make eval-e2e` on demand from the Actions tab ("Run workflow", with a
+repetitions input). The nightly schedule was turned off on 2026-09-30 to save
+cost; `docs/BACKLOG.md` #36 plans path-filtered runs on `main` plus a weekly
+run. It fails if the gate fails and
 uploads the reports as an artifact. It needs three repository secrets:
 `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `LANGCHAIN_API_KEY`.
 

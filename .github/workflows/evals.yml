@@ -1,8 +1,10 @@
 name: Evals
 
 # Live-model evals (docs/EVALS.md tiers T2b + T3). Billable and statistical, so
-# they run nightly and on demand — never on every push; the deterministic
-# tiers (T1 unit + T2a scripted golden tests) run in ci.yml.
+# they run on demand only (Actions tab -> "Run workflow"), e.g. before merging a
+# prompt or tool change. The nightly schedule was turned off on 2026-09-30 to
+# save cost; docs/BACKLOG.md #36 has the planned replacement triggers. The
+# deterministic tiers (T1 unit + T2a scripted golden tests) run in ci.yml.
 #
 # Gate: each scenario must pass at least its `min_pass_rate` of N repetitions
 # (per-scenario in api/evals/scenarios/*.json, default 2/3); run_langsmith.py
@@ -16,9 +18,6 @@ on:
       repetitions:
         description: "Runs per scenario"
         default: "3"
-  schedule:
-    # 10:00 UTC = 03:00 PT, outside business hours for the shared OpenAI rate limit.
-    - cron: "0 10 * * *"
 
 concurrency:
   group: evals
