@@ -407,6 +407,16 @@ async def test_booking_link_mode_grounds_real_url_in_prompt(db: AsyncSession) ->
     # ask for a preferred time (regression: it was asking "when would you prefer?").
     assert "Preferred appointment day and time window" not in prompt
     assert "Do NOT ask for a preferred time" in prompt
+    # Regression (eval finding F7): the tools section told web chat to get the
+    # link from send_booking_link while the chat rules said to paste it, and the
+    # judge marked gpt-4o down whichever it picked. Web chat now has one path:
+    # paste the grounded URL (create_lead records booking_link_shared).
+    assert "In this chat you don't need this tool" in prompt
+    assert "In this chat the tool returns the link" not in prompt
+    # The chat rule used to say "no need to ask for a phone number" while the
+    # mode rules said "Either way, call create_lead" (which needs one), so the
+    # agent shared the link and left no lead. Share, then ask.
+    assert "ask for their name and best phone number so the team has their request" in prompt
 
 
 @pytest.mark.asyncio
