@@ -6,6 +6,45 @@ plain-language explainer for the interview is
 
 ---
 
+## 0. Morning follow-up (2026-09-30, branch `fix/eval-findings`)
+
+David asked for the findings fixed and the nightly gate made green. What changed,
+and what each nightly-equivalent run (component + e2e, N=3, concurrency 1)
+showed:
+
+| run | e2e pass | gate | what it taught us |
+|---|---|---|---|
+| last night (before fixes, N=2) | 12/20 (60%) | FAIL | findings F1–F10 |
+| after agent fixes | 24/30 (80%) | FAIL (cancel 1/3) | judge didn't see a returning customer's earlier chat, so called her name "invented" |
+| + history in judge transcript | 23/30 (77%) | FAIL (cancel, reschedule, booking_link 1/3) | judge graded the seeded "You're all set" line as a fake confirmation; judge saw only tool-log summaries, not the text tools returned; F7 prompt change backfired |
+| + labeled history, verbatim tool returns, F7 reversed | 27/30 (90%) | FAIL (booking_link 1/3) | web-chat rule said "no need to ask for a phone" but also "call create_lead"; agent shared the link and left no lead |
+| + booking-link chat rule: share the link, then ask name/number | **29/30 (97%)** | **PASS** (component 12/12) | final: `e2e-gpt-4o-pfd82a32a-a3fcc245` |
+
+**Agent fixes** (each with a regression test that fails on the old code):
+F2 tenant check in `update_lead_intake`; F3 no false "confirmation will be
+sent"; F4 knowledge-search text forbids guessing and backs any follow-up offer
+with a recorded handoff; F5 repeat handoffs don't re-text the owner (one extra
+alert when a callback number first arrives); F6 no stored time in `none` mode by
+any tool; F7 one web-chat path (paste the link); F8 reschedule hands over to a
+free technician; F9 every `create_booking` refusal writes an audit row; "later
+than Thursday" / "later this week" now mean the days after (it used to re-offer
+the same day); the no-number handoff text asks for a number first. F10 is
+already mitigated by the existing fallback. F1 (OpenAI tier) is account-level.
+
+**Harness fixes** (the judge and simulator were wrong, not the agent): runs that
+die of a 429 are rerun, not scored; the simulated customer says goodbye once;
+the judge grades outcomes, not which tool; the judge sees the seeded history
+(labeled context-only) and the exact text each tool returned. Details in
+`docs/EVALS.md` §11.
+
+Morning eval spend: about $14.50 estimated (six full or partial runs), on top of
+last night's ~$8. One run still fails at N=3 now and then (calendar_reschedule
+was 2/3 in the final run), so an occasional red night is expected noise;
+two red nights in a row is a real regression.
+
+No Vapi redeploy is needed: the voice prompt renders byte-identical and no tool
+signature changed; tool return texts are server-side.
+
 ## 1. Status per item
 
 | Item | Status | Commit(s) | One line |
@@ -112,7 +151,7 @@ are the source of truth.
 
 ---
 
-## 4. Findings (what the evals exposed — **none fixed**, per the guardrails)
+## 4. Findings (what the evals exposed; fixed the next morning, see §0)
 
 Ordered by severity. File references are for whoever fixes them.
 

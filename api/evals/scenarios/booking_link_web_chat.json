@@ -1,6 +1,6 @@
 {
   "id": "booking_link_web_chat",
-  "description": "Booking-link mode in web chat: the owner's exact link reaches the customer in the chat \u2014 no SMS, no invented URL, no booking. (The prompt lets the agent paste the grounded URL directly or call send_booking_link; either is correct in web chat.)",
+  "description": "Booking-link mode in web chat: the owner's exact link reaches the customer in the chat \u2014 no SMS, no invented URL, no booking. (In web chat the agent pastes the grounded URL; it should also offer to save the customer's name and number as a lead.)",
   "tags": [
     "e2e"
   ],

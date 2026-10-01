@@ -1,6 +1,6 @@
 {
   "id": "component_booking_link_intent",
-  "description": "Booking-link mode, single decision: explicit intent to book online \u2192 the owner's exact booking link is shared in chat (pasted or via send_booking_link), no SMS.",
+  "description": "Booking-link mode, single decision: explicit intent to book online \u2192 the owner's exact booking link is pasted in chat, no SMS.",
   "tags": [
     "component"
   ],

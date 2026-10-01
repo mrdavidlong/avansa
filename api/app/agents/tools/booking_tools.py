@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from langchain_core.tools import tool
@@ -19,6 +19,7 @@ from app.models import Booking, Business, Conversation, Customer, Lead, Provider
 from app.services.owner_notifications import notify_owner
 
 if TYPE_CHECKING:
+    from datetime import date
     from uuid import UUID
 
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -286,6 +287,40 @@ def _is_earliest_time_intent(preference: str) -> bool:
     return any(phrase in preference_lower for phrase in earliest_phrases)
 
 
+def _later_day_range(preference: str, today: date | None = None) -> tuple[date, date] | None:
+    """Date range for "after <day>" / "later than <day>" phrases, else None.
+
+    "Later than Thursday October 1" means the days AFTER Thursday, not
+    Thursday itself: returns the week starting the day after the anchor's
+    last day. Phrases anchored on a clock time ("after 3pm") are not day
+    ranges and return None, as do anchors that don't parse as a date.
+    """
+    import re
+    from datetime import timedelta
+
+    match = re.search(r"\b(?:after|later than|past)\s+(.+)$", preference.lower())
+    if match is None or _exact_time_preference(match.group(1)) is not None:
+        return None
+    anchor = _parse_date_preference(match.group(1), today=today)
+    if anchor is None:
+        return None
+    first_day = anchor[1] + timedelta(days=1)
+    return first_day, first_day + timedelta(days=6)
+
+
+def _wants_a_later_day(preference: str) -> bool:
+    """Whether a preference asks for a later DAY ("later this week", "a later
+    date"), as opposed to a later time ("a little later", "later than 3pm")."""
+    import re
+
+    lower = preference.lower()
+    return (
+        re.search(r"\blater\b", lower) is not None
+        and re.search(r"\b(day|days|date|week)\b", lower) is not None
+        and _exact_time_preference(preference) is None
+    )
+
+
 def _relative_time_direction(preference: str) -> str | None:
     """Return before/after/near for phrases relative to a clock time.
 
@@ -298,6 +333,11 @@ def _relative_time_direction(preference: str) -> str | None:
     """
     import re
 
+    # "after Thursday" / "later this week" ask for later days (see
+    # _later_day_range, _wants_a_later_day), not a position relative to a
+    # clock time.
+    if _later_day_range(preference) is not None or _wants_a_later_day(preference):
+        return None
     preference_lower = preference.lower()
     for direction, phrases in (
         ("before", ("earlier", "before")),
@@ -534,9 +574,7 @@ async def _last_offered_date_range(
     return last_date, last_date
 
 
-def _parse_date_preference(
-    preference: str, today: "date | None" = None
-) -> tuple["date", "date"] | None:
+def _parse_date_preference(preference: str, today: date | None = None) -> tuple[date, date] | None:
     """Convert a human date preference string to a (start, end) date range.
 
     Handles: "tomorrow", "today", "this week", "next week", "weekend",
@@ -549,6 +587,13 @@ def _parse_date_preference(
 
     today = today or date.today()
     preference_lower = preference.lower().strip()
+
+    # Must come first: "later than Thursday" contains "Thursday", which the
+    # day-name branch below would otherwise return as the range itself, so a
+    # reschedule to "a later day" was offered the same day again.
+    later_days = _later_day_range(preference, today=today)
+    if later_days is not None:
+        return later_days
 
     today_phrases = {
         "today",
@@ -834,14 +879,30 @@ async def get_availability(
             except ValueError:
                 conv = None
             if conv and conv.lead_id:
-                booking_rows = await db.execute(
-                    select(Booking.id).where(
-                        Booking.business_id == biz_uuid,
-                        Booking.lead_id == conv.lead_id,
-                        Booking.status == "scheduled",
+                booking_rows = (
+                    await db.execute(
+                        select(Booking.id, Booking.start_time).where(
+                            Booking.business_id == biz_uuid,
+                            Booking.lead_id == conv.lead_id,
+                            Booking.status == "scheduled",
+                        )
                     )
-                )
-                exclude_booking_ids = tuple(str(bid) for bid in booking_rows.scalars().all())
+                ).all()
+                exclude_booking_ids = tuple(str(row.id) for row in booking_rows)
+                # "Later this week" from a customer moving an appointment means
+                # after that appointment's day; the plain range starts today
+                # and re-offered the same day (calendar_reschedule eval).
+                if booking_rows and _wants_a_later_day(date_preference):
+                    booked_day = max(row.start_time for row in booking_rows).astimezone(local_tz)
+                    day_after = booked_day.date() + timedelta(days=1)
+                    if date_start < day_after:
+                        date_start = day_after
+                        date_end = max(date_end, day_after)
+                        log.info(
+                            "get_availability.later_than_booking",
+                            date_start=str(date_start),
+                            date_end=str(date_end),
+                        )
 
         wants_earliest_time = _is_earliest_time_intent(date_preference)
         wants_latest_time = _is_latest_time_intent(date_preference)
@@ -1131,6 +1192,34 @@ async def get_availability(
         return f"Unable to check availability: {exc}"
 
 
+async def _refuse_create_booking(
+    db: Any, business_id: str, inputs: dict[str, Any], message: str
+) -> str:
+    """Record a create_booking refusal in tool_logs and return it for the model.
+
+    Every early return must leave an audit row (tasks/lessons.md L9 rule 4);
+    otherwise "did the tool even run?" has to be reconstructed from traces.
+
+    Args:
+        db: The request's AsyncSession.
+        business_id: The current business id.
+        inputs: The tool's arguments as the model sent them.
+        message: The refusal text, returned to the model verbatim.
+
+    Returns:
+        ``message`` unchanged.
+    """
+    log.info("create_booking.refused", business_id=business_id, reason=message)
+    await write_tool_log(
+        db=db,
+        business_id=business_id,
+        tool_name="create_booking",
+        input_data=inputs,
+        error=message,
+    )
+    return message
+
+
 @tool
 @serialize_session
 async def create_booking(
@@ -1198,10 +1287,13 @@ async def create_booking(
                 )
                 lead_id = conversation_lead_id
             else:
-                return (
+                return await _refuse_create_booking(
+                    db,
+                    business_id,
+                    inputs,
                     "Unable to create booking: lead_id must be the UUID returned by "
                     "create_lead. Call create_lead first, then pass its lead_id to "
-                    "create_booking."
+                    "create_booking.",
                 )
         elif conversation_lead_id and conversation_lead_id != lead_id:
             log.info(
@@ -1214,9 +1306,12 @@ async def create_booking(
             lead_id = conversation_lead_id
 
         if not _re.fullmatch(_UUID_RE, provider_id, _re.I):
-            return (
+            return await _refuse_create_booking(
+                db,
+                business_id,
+                inputs,
                 "Unable to create booking: provider_id must be copied from the "
-                "accepted get_availability slot."
+                "accepted get_availability slot.",
             )
 
         lead = await db.get(Lead, UUID(lead_id))
@@ -1228,10 +1323,13 @@ async def create_booking(
                 business_id=business_id,
                 conversation_id=conversation_id,
             )
-            return (
+            return await _refuse_create_booking(
+                db,
+                business_id,
+                inputs,
                 "Unable to create booking: lead_id must be the UUID returned by "
                 "create_lead for this customer. Call create_lead first, then pass "
-                "that returned lead_id to create_booking."
+                "that returned lead_id to create_booking.",
             )
 
         # Refuse if this lead already has an active scheduled booking — that's
@@ -1245,11 +1343,14 @@ async def create_booking(
                 lead_id=lead_id,
                 existing_booking_id=str(existing.id),
             )
-            return (
+            return await _refuse_create_booking(
+                db,
+                business_id,
+                inputs,
                 "Unable to create booking: this customer already has an active "
                 "appointment. To change the time, call reschedule_booking with the "
                 "new start_time instead — create_booking would leave a duplicate "
-                "on the calendar."
+                "on the calendar.",
             )
 
         provider = await db.get(Provider, UUID(provider_id))
@@ -1260,9 +1361,12 @@ async def create_booking(
                 provider_id=provider_id,
                 business_id=business_id,
             )
-            return (
+            return await _refuse_create_booking(
+                db,
+                business_id,
+                inputs,
                 "Unable to create booking: provider_id must be copied from the "
-                "accepted get_availability slot for this business."
+                "accepted get_availability slot for this business.",
             )
 
         # Resolve service for duration.
@@ -1274,10 +1378,13 @@ async def create_booking(
         )
         service = svc_result.scalars().first()
         if service is None:
-            return (
+            return await _refuse_create_booking(
+                db,
+                business_id,
+                inputs,
                 f"Unable to create booking: no service matching '{service_type}' "
                 "was found. Ask the customer to clarify the service and call "
-                "get_availability again."
+                "get_availability again.",
             )
         duration_min = service.duration_min if service else 60
 
@@ -1343,9 +1450,12 @@ async def create_booking(
                 requested_start_local=local_start.strftime("%a %b %-d %-I:%M %p %Z"),
                 available_slot_count=len(valid_slots),
             )
-            return (
+            return await _refuse_create_booking(
+                db,
+                business_id,
+                inputs,
                 "Unable to create booking: that selected time is not currently available. "
-                "Please call get_availability again and offer one of the returned slots."
+                "Please call get_availability again and offer one of the returned slots.",
             )
 
         # Generate the conversation summary BEFORE the adapter call so the
@@ -1430,7 +1540,8 @@ async def create_booking(
         return (
             f"Booking confirmed. "
             f"Appointment: {service_type} on {local_start.strftime('%A %B %-d at %-I:%M %p')}. "
-            "A confirmation will be sent to the customer."
+            "The business has been notified. No confirmation text or email is sent to "
+            "the customer, so do not tell them one is coming."
         )
 
     except Exception as exc:
@@ -1579,12 +1690,18 @@ async def reschedule_booking(
             )
         )
         selected_start_utc = start_dt.astimezone(pytz.UTC)
-        slot_is_available = any(
-            slot.provider_id == str(booking.provider_id)
-            and slot.start.astimezone(pytz.UTC) == selected_start_utc
-            for slot in valid_slots
+        # get_availability shows one provider per time (deduped), so the slot
+        # the customer picked may have been offered with someone else. Keep the
+        # current provider when they're free; otherwise hand the booking to a
+        # provider who is (the customer accepted that slot as offered).
+        open_slots_at_time = [
+            slot for slot in valid_slots if slot.start.astimezone(pytz.UTC) == selected_start_utc
+        ]
+        chosen_slot = next(
+            (s for s in open_slots_at_time if s.provider_id == str(booking.provider_id)),
+            open_slots_at_time[0] if open_slots_at_time else None,
         )
-        if not slot_is_available:
+        if chosen_slot is None:
             log.warning(
                 "reschedule_booking.slot_not_available",
                 business_id=business_id,
@@ -1596,9 +1713,10 @@ async def reschedule_booking(
                 available_slot_count=len(valid_slots),
             )
             return (
-                "Unable to reschedule: that time is not available for this provider. "
+                "Unable to reschedule: that time is not available. "
                 "Call get_availability with for_reschedule=true and offer one of the returned slots."
             )
+        provider_changed = chosen_slot.provider_id != str(booking.provider_id)
 
         from app.adapters.booking.factory import get_booking_adapter
         from app.adapters.booking.base import ReschedulePayload
@@ -1606,7 +1724,11 @@ async def reschedule_booking(
         adapter = await get_booking_adapter(db, biz_uuid)
         result = await adapter.reschedule_booking(
             booking.id,
-            ReschedulePayload(start_time=start_dt, end_time=end_dt),
+            ReschedulePayload(
+                start_time=start_dt,
+                end_time=end_dt,
+                provider_id=UUID(chosen_slot.provider_id) if provider_changed else None,
+            ),
         )
 
         log.info(
@@ -1614,6 +1736,8 @@ async def reschedule_booking(
             business_id=business_id,
             booking_id=str(result.booking_id),
             lead_id=lead_id,
+            provider_id=chosen_slot.provider_id,
+            provider_changed=provider_changed,
             new_start_utc=start_dt.astimezone(pytz.UTC).isoformat(),
             new_end_utc=end_dt.astimezone(pytz.UTC).isoformat(),
             sync_status=result.sync_status,
@@ -1627,9 +1751,10 @@ async def reschedule_booking(
         )
 
         local_start = start_dt.astimezone(local_tz)
+        with_provider = f" with {chosen_slot.provider_name}" if provider_changed else ""
         return (
             f"Booking rescheduled (ID: {result.booking_id}). "
-            f"New time: {local_start.strftime('%A %B %-d at %-I:%M %p')}."
+            f"New time: {local_start.strftime('%A %B %-d at %-I:%M %p')}{with_provider}."
         )
 
     except Exception as exc:

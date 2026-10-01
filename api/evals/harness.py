@@ -31,6 +31,8 @@ from typing import Any, Protocol
 from unittest.mock import patch
 
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import ToolMessage
+from langchain_core.tools import BaseTool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -85,6 +87,19 @@ class ToolCallRecord:
     turn: int = 0
 
 
+@dataclass(frozen=True)
+class ToolReturn:
+    """One tool call as the agent experienced it: its arguments and the exact
+    text the tool handed back to the model (tool_logs keeps only a summary)."""
+
+    tool: str
+    input: Any  # the arguments the model passed (a dict for tool calls)
+    output: str  # verbatim return text, or "error: ..." if the tool raised
+    # 1-based customer turn during which the tool ran (same meaning as
+    # ToolCallRecord.turn).
+    turn: int
+
+
 @dataclass
 class RunResult:
     """Everything one scenario run produced — the input to checks, judge and reports."""
@@ -100,6 +115,13 @@ class RunResult:
     system_prompt: str | None = None
     # Set when the run crashed (e.g. the model API failed); a crashed run fails.
     error: str | None = None
+    # (speaker, text) of the messages already in the chat before the first
+    # simulated turn: the widget greeting, plus the earlier booking exchange for
+    # a returning customer. The agent sees them, so the judge must too.
+    prior_messages: list[tuple[str, str]] = field(default_factory=list)
+    # Every tool call with its verbatim return text, in call order. The judge
+    # grades against these, since they're what the agent actually read.
+    tool_returns: list[ToolReturn] = field(default_factory=list)
     # Tokens used by every model call in the run (agent and simulated customer).
     usage: UsageTotals = field(default_factory=UsageTotals)
 
@@ -113,9 +135,28 @@ class RunResult:
         """Tool names in call order."""
         return [t.tool for t in self.tool_calls]
 
-    def transcript_text(self, include_greeting: str | None = None) -> str:
-        """The conversation as plain text, e.g. for the judge or a report."""
-        lines = [f"AGENT: {include_greeting}"] if include_greeting else []
+    def transcript_text(self) -> str:
+        """The whole conversation the agent saw, as plain text (for the judge).
+
+        Starts with ``prior_messages``: without the seeded history the judge
+        took a returning customer's name, which the agent read in that
+        history, for an invented fact.
+        """
+        prior = [f"{speaker}: {text}" for speaker, text in self.prior_messages]
+        if len(prior) > 1:
+            # More than the widget greeting: a returning customer's earlier
+            # exchange. Label it, or the judge grades the old "You're all set"
+            # line as a booking confirmed with no create_booking call.
+            lines = [
+                "[Earlier in this chat, before the evaluated part. Context only; "
+                "not graded. Anything confirmed here already exists in the "
+                "business's records.]",
+                *prior,
+                "",
+                "[Evaluated conversation starts here]",
+            ]
+        else:
+            lines = prior
         for turn in self.turns:
             lines.append(f"CUSTOMER: {turn.customer}")
             lines.append(f"AGENT: {turn.agent}")
@@ -140,11 +181,15 @@ class FixedTurnsDriver:
 
 
 class OutboundRecorder:
-    """Records the SMS sends one run attempted; nothing is ever sent."""
+    """Records one run's side of the agent boundary: the SMS sends it attempted
+    (nothing is ever sent) and every tool's return text."""
 
     def __init__(self) -> None:
         # (to, body) per attempted send, in order.
         self.attempts: list[tuple[str, str]] = []
+        self.tool_returns: list[ToolReturn] = []
+        # The customer turn in progress (1-based); run_scenario advances it.
+        self.turn = 0
 
 
 # The recorder of the run executing in the current asyncio task. Runs can be
@@ -171,6 +216,34 @@ async def _intercepted_send_sms(_db: AsyncSession, to: str, body: str) -> SmsRes
     return SmsResult(ok=False, status=INTERCEPTED_SMS_STATUS, error="SMS blocked in evals")
 
 
+_real_tool_ainvoke = BaseTool.ainvoke
+
+
+async def _recording_tool_ainvoke(
+    self: BaseTool, input: Any, config: Any = None, **kwargs: Any
+) -> Any:
+    """``BaseTool.ainvoke`` that also records the call on the current run.
+
+    LangGraph's ToolNode runs every agent tool through ``ainvoke`` with a
+    ToolCall ({"name", "args", "id", "type"}), and gets a ToolMessage back.
+    Outside a recorded run this is a plain pass-through.
+    """
+    recorder = _current_recorder.get()
+    args = input.get("args", input) if isinstance(input, dict) else input
+    try:
+        output = await _real_tool_ainvoke(self, input, config, **kwargs)
+    except Exception as exc:
+        if recorder is not None:
+            recorder.tool_returns.append(
+                ToolReturn(self.name, args, f"error: {type(exc).__name__}: {exc}", recorder.turn)
+            )
+        raise
+    if recorder is not None:
+        text = output.content if isinstance(output, ToolMessage) else output
+        recorder.tool_returns.append(ToolReturn(self.name, args, str(text), recorder.turn))
+    return output
+
+
 async def _no_embedding(_query: str) -> None:
     """Knowledge search without embeddings (see module docstring)."""
     return None
@@ -184,6 +257,7 @@ def _apply_outbound_patches() -> ExitStack:
     for setting in ("twilio_account_sid", "twilio_auth_token", "twilio_from_number"):
         stack.enter_context(patch.object(settings, setting, None))
     stack.enter_context(patch.object(search_knowledge_module, "_embed", _no_embedding))
+    stack.enter_context(patch.object(BaseTool, "ainvoke", _recording_tool_ainvoke))
     return stack
 
 
@@ -354,6 +428,10 @@ async def run_scenario(
     ):
         async with isolated_session() as db:
             world = await seed_world(db, scenario)
+            result.prior_messages = [
+                ("CUSTOMER" if m.sender_type == "customer" else "AGENT", m.body)
+                for m in world.history
+            ]
             session = ChatSession(db, world)
             # tool_logs row count after each turn, to tag tool calls with their turn.
             turn_ends: list[int] = []
@@ -362,6 +440,7 @@ async def run_scenario(
                     message = await driver.next_message(scenario, result.turns)
                     if message is None:
                         break
+                    outbound.turn = len(result.turns) + 1
                     result.turns.append(await session.send(message))
                     turn_ends.append(await _tool_log_count(db))
             except Exception as exc:  # recorded, and the run is marked failed
@@ -370,6 +449,7 @@ async def run_scenario(
             result.system_prompt = conversation.system_prompt if conversation else None
             result.tool_calls = await _tool_calls(db, turn_ends)
             result.sms_attempts = list(outbound.attempts)
+            result.tool_returns = list(outbound.tool_returns)
             result.checks = await run_checks(
                 db, scenario, world, [t.agent for t in result.turns], result.sms_attempts
             )

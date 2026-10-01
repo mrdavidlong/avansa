@@ -15,6 +15,16 @@ from app.agents.tools.tool_logger import write_tool_log
 
 log = structlog.get_logger()
 
+# What to do when the knowledge base can't answer. A bare "the team will follow
+# up" is a promise nobody can keep without a number and a record (the
+# out_of_knowledge_question eval), so the offer has to be backed by one.
+NO_ANSWER_FOLLOW_UP = (
+    "Tell the customer you don't have that detail and offer to have the team "
+    "follow up. Only promise a follow-up once it is recorded: if they want one, "
+    "get their name and best callback number and call handoff_to_human with the "
+    "question as the reason (or create_lead if they also want service)."
+)
+
 
 async def _embed(query: str) -> list[float] | None:
     """Return an embedding vector, or None if the OpenAI key is missing."""
@@ -93,14 +103,27 @@ async def search_knowledge(query: str) -> str:
 
         chunks = result.scalars().all()
 
+        # Both texts tell the model not to fill gaps itself. Top-k search always
+        # returns the nearest chunks, relevant or not, and the old empty-result
+        # line said "use your general knowledge"; with that, gpt-4o invented a
+        # repair warranty the knowledge base never mentions (eval finding F4).
         if not chunks:
-            output = "No knowledge base entries found. Use your general knowledge and the service catalog."
+            output = (
+                "No knowledge base entries found. Answer only from the structured "
+                "business details in your instructions (services, prices, hours). "
+                "If they don't answer the question, do not guess or make up policies, "
+                "warranties, or prices. " + NO_ANSWER_FOLLOW_UP
+            )
         else:
             output = (
                 "Knowledge base results. Treat these as supplemental context; "
                 "structured service names, service durations, service price ranges, "
                 "and regular business hours from the system prompt take precedence "
-                "if there is any conflict.\n\n"
+                "if there is any conflict. These are the closest matches, not "
+                "necessarily answers: if none of them actually answers the customer's "
+                "question, do not guess or make up policies, warranties, or prices. "
+                + NO_ANSWER_FOLLOW_UP
+                + "\n\n"
                 + "\n\n---\n\n".join(chunks)
             )
 

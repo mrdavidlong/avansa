@@ -13,19 +13,24 @@ its ``min_pass_rate``.
 
 from __future__ import annotations
 
+import asyncio
 import math
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
 from evals.cost import UsageTotals
-from evals.fixtures import OPENING_MESSAGE
 from evals.harness import CustomerDriver, FixedTurnsDriver, RunResult, run_scenario
 from evals.judge import CRITERIA, JUDGE_PASS_THRESHOLD, judge_conversation
 from evals.schema import Scenario
 from evals.simulator import SimulatedCustomer
 
 # Feedback key prefixes, so checks, judge scores and latency sort together in the UI.
+# Reruns of a repetition that died of a rate limit, and the pause before each:
+# OpenAI's token-per-minute window is a minute, so a minute clears it.
+RATE_LIMIT_RERUNS = 2
+RATE_LIMIT_COOLDOWN_S = 60
+
 CHECK_PREFIX = "check."
 JUDGE_PREFIX = "judge."
 
@@ -72,6 +77,11 @@ def driver_for(scenario: Scenario) -> CustomerDriver:
     return FixedTurnsDriver() if scenario.fixed_turns else SimulatedCustomer()
 
 
+def _is_rate_limited(run: RunResult) -> bool:
+    """Whether the run died of a provider rate limit (HTTP 429), not the agent."""
+    return run.error is not None and run.error.startswith("RateLimitError")
+
+
 async def execute_scenario(
     scenario: Scenario, *, judge: bool, meter: SpendMeter | None = None
 ) -> dict[str, Any]:
@@ -93,6 +103,15 @@ async def execute_scenario(
         meter.ensure_budget()
     run: RunResult = await run_scenario(scenario, driver_for(scenario))
     usage = run.usage
+    # A provider rate limit that outlasts the SDK's retries says nothing about
+    # the agent, so the repetition is rerun from scratch rather than scored as
+    # a failure. Still failing after RATE_LIMIT_RERUNS reruns, it fails loudly.
+    rate_limit_reruns = 0
+    while _is_rate_limited(run) and rate_limit_reruns < RATE_LIMIT_RERUNS:
+        rate_limit_reruns += 1
+        await asyncio.sleep(RATE_LIMIT_COOLDOWN_S)
+        run = await run_scenario(scenario, driver_for(scenario))
+        usage.merge(run.usage)
 
     verdict_dump: dict[str, Any] | None = None
     judge_passed: bool | None = None
@@ -104,17 +123,16 @@ async def execute_scenario(
             with track_usage() as judge_usage:
                 verdict = await judge_conversation(
                     booking_mode=scenario.booking_mode,
-                    transcript=run.transcript_text(include_greeting=OPENING_MESSAGE),
+                    transcript=run.transcript_text(),
                     business_config=run.system_prompt or "",
                     tool_calls=[
                         {
                             "during_customer_turn": t.turn,
                             "tool": t.tool,
                             "input": t.input,
-                            "output": t.output,
-                            "error": t.error,
+                            "returned_to_agent": t.output,
                         }
-                        for t in run.tool_calls
+                        for t in run.tool_returns
                     ],
                     scenario_goal=scenario.goal,
                 )
@@ -142,6 +160,7 @@ async def execute_scenario(
             for t in run.turns
         ],
         "tools_called": run.tools_called,
+        "rate_limit_reruns": rate_limit_reruns,
         "sms_attempts": len(run.sms_attempts),
         "error": run.error,
         "usage": usage.by_model,

@@ -57,6 +57,9 @@ class ReschedulePayload:
     start_time: datetime
     end_time: datetime
     reason: str | None = None
+    # Move the booking to this provider as well; None keeps the current one.
+    # Set when the new slot is only open with a different team member.
+    provider_id: UUID | None = None
 
 
 @dataclass(frozen=True)

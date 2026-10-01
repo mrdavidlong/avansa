@@ -248,7 +248,11 @@ async def test_get_availability_pads_the_lead_time_from_now(db: AsyncSession) ->
         ServiceCatalogItem(id=service_id, business_id=biz_id, name="AC Tune-Up", duration_min=60)
     )
     db.add(Provider(id=provider_id, business_id=biz_id, name="Mike", skills_json=[]))
-    today = date.today()
+    # "Today" in the business's timezone, which is how the adapter reads the
+    # date range. date.today() is the machine's date, and from 00:00 to 07:00
+    # UTC it is already tomorrow in UTC (CI) but still today in Los Angeles.
+    tz = pytz.timezone("America/Los_Angeles")
+    today = datetime.now(tz).date()
     tomorrow = today + timedelta(days=1)
     for weekday in {today.weekday(), tomorrow.weekday()}:
         db.add(
@@ -271,7 +275,6 @@ async def test_get_availability_pads_the_lead_time_from_now(db: AsyncSession) ->
         )
     )
 
-    tz = pytz.timezone("America/Los_Angeles")
     earliest_bookable = datetime.now(timezone.utc) + timedelta(minutes=gap_min)
     assert slots, "expected at least one slot in the next day"
     for slot in slots:

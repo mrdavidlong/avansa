@@ -79,21 +79,8 @@ async def handoff_to_human(
     db = db_session.get()
     business_id = current_business_id.get()
 
-    await write_tool_log(
-        db=db,
-        business_id=business_id,
-        tool_name="handoff_to_human",
-        input_data={
-            "reason": reason,
-            "trigger": trigger,
-            "customer_name": customer_name,
-            "customer_phone": customer_phone,
-        },
-        output_data={"status": "escalated"},
-    )
-
     # Best-effort: mark the conversation so it surfaces in the owner's Inbox.
-    # The tool_logs row above is the durable audit record regardless of
+    # The tool_logs row below is the durable audit record regardless of
     # whether this succeeds — current_conversation_id falls back to the raw
     # Vapi call_id (not a UUID) when conversation resolution failed upstream
     # (api/v1/vapi.py), and that must not stop the handoff from being logged.
@@ -114,7 +101,66 @@ async def handoff_to_human(
     # not to re-collect it.
     has_callback_number = bool(customer_phone)
 
-    if conv is not None:
+    # An escalation that is still open (flagged, not yet marked handled) means
+    # the team already has this conversation in its Inbox and the owner was
+    # already alerted. Re-escalating — the model tends to on every "thanks" or
+    # "bye" after a handoff — must not text the owner again.
+    already_escalated = (
+        conv is not None
+        and conv.escalation_status == "needs_review"
+        and conv.escalation_handled_at is None
+    )
+    # The one repeat that IS news: the first escalation had no way to reach the
+    # customer and a number just arrived. The owner hears about that once.
+    callback_number_added = (
+        already_escalated and conv is not None and conv.customer_id is None and bool(customer_phone)
+    )
+    if callback_number_added:
+        status = "callback_number_added"
+    elif already_escalated:
+        status = "already_escalated"
+    else:
+        status = "escalated"
+
+    await write_tool_log(
+        db=db,
+        business_id=business_id,
+        tool_name="handoff_to_human",
+        input_data={
+            "reason": reason,
+            "trigger": trigger,
+            "customer_name": customer_name,
+            "customer_phone": customer_phone,
+        },
+        output_data={"status": status},
+    )
+
+    if conv is not None and already_escalated:
+        if callback_number_added:
+            customer = await _find_or_create_customer(
+                db, UUID(business_id), customer_name or None, customer_phone
+            )
+            conv.customer_id = customer.id
+            await db.flush()
+            business = await db.get(Business, UUID(business_id))
+            if business is not None:
+                conversation_url = f"{settings.frontend_base_url.rstrip('/')}/inbox/{conv.id}"
+                await notify_owner(
+                    db,
+                    business,
+                    "escalation",
+                    f"{business.name}: {customer_name or 'The customer'} left a callback "
+                    f"number for their earlier request. View: {conversation_url}",
+                    conversation_id=conversation_id_raw,
+                )
+        elif conv.customer_id is None and customer_name and not conv.captured_name:
+            # Same Inbox fallback as a first escalation: a name without a phone.
+            conv.captured_name = customer_name
+            await db.flush()
+        elif conv.customer_id is not None and not has_callback_number:
+            existing_customer = await db.get(Customer, conv.customer_id)
+            has_callback_number = bool(existing_customer and existing_customer.phone)
+    elif conv is not None:
         conv.escalation_status = "needs_review"
         conv.escalation_trigger = trigger
         conv.escalation_reason = reason
@@ -167,7 +213,16 @@ async def handoff_to_human(
         reason=reason,
         trigger=trigger,
         has_callback_number=has_callback_number,
+        status=status,
     )
+    if status == "already_escalated" and has_callback_number:
+        return (
+            "Already escalated earlier in this conversation — the team has it and "
+            "the owner was already alerted, so nothing new was sent. Do not call "
+            "handoff_to_human again in this conversation unless the customer raises "
+            "a new problem. If the customer is just saying thanks or goodbye, reply "
+            "briefly and warmly."
+        )
     if has_callback_number:
         # "One business day" is still the right promise here even though owner
         # SMS alerts now exist (see notify_owner above) — that alert is opt-in
@@ -182,14 +237,18 @@ async def handoff_to_human(
         )
     # No callback number on file — a "someone will follow up" promise would be
     # a lie nobody can act on, so the instruction below tells the model not
-    # to make it.
+    # to make it. Asking comes first: with the two options listed side by side,
+    # gpt-4o told customers it had never asked "we can't reach you, call back"
+    # (seen in the out_of_scope_handoff eval).
     return (
         "Escalation recorded, but there is no callback number on file for this "
-        "customer, so nobody can actually follow up. Do NOT tell the customer "
-        "someone will follow up. If you have not yet asked for a callback "
-        "number, ask now. If you already asked and they declined or didn't "
-        "answer, tell them plainly that without a number the team can't reach "
-        "them and they're welcome to call back anytime."
+        "customer yet, so nobody can follow up. Do NOT tell the customer someone "
+        "will follow up. Your next reply must ask for their best callback number "
+        "(and name, if you don't have it); once they give it, call handoff_to_human "
+        "again with customer_phone so the team can reach them. Only if they have "
+        "ALREADY declined or ignored that question earlier in this conversation, "
+        "tell them plainly that without a number the team can't reach them and "
+        "they're welcome to call back anytime."
     )
 
 

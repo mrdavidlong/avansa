@@ -18,7 +18,12 @@ config-driven authoring, RAG, orchestration).
    "conversation_id"}, "run_name": ...}` so traces filter by tenant. Covered by
    `api/tests/agents/test_langsmith_trace_metadata.py`. Rationale + Langfuse
    fallback in `docs/ARCHITECTURE.md` §11.
-2. **Agent golden-conversation set + eval harness (quality).** No conversation-
+2. ~~**Agent golden-conversation set + eval harness (quality).**~~ — **SHIPPED
+   2026-09-30** as the tiered harness in `api/evals/` (scripted golden tests in
+   CI, live component + end-to-end evals nightly via `.github/workflows/evals.yml`,
+   results in LangSmith). Plain-language guide: `docs/EVALS.md`. Findings it
+   produced are tracked below under "Found by the eval harness". Original
+   scope, kept for reference: No conversation-
    level tests or quality evals exist today (only deterministic tool/prompt tests).
    Build in order: (a) `api/tests/golden/` fixtures of representative multi-turn
    scripts (happy-path booking, reschedule, cancel, out-of-scope→handoff,
@@ -199,7 +204,13 @@ and #21 by number, so the existing numbering can't shift.)
      fix" pointed at a live system prompt inherits that exact failure mode,
      and clustering is the mitigation, not an optional refinement.
 
-### `test_api_chat.py` makes real LLM calls
+  Concrete build plan, merged with the post-hoc reviewer above: #35.
+
+### ~~`test_api_chat.py` makes real LLM calls~~ — FIXED 2026-09-30
+
+`run_chat_turn` is stubbed (autouse) and a conftest guard fails any real
+provider call in unit tests unless marked `live_llm`; CI runs the file again.
+
 
 **Confirmed 2026-07-28.** `api/tests/test_api_chat.py` contains no
 `monkeypatch` / `patch` / `mock` of any kind — it POSTs to
@@ -277,6 +288,40 @@ column default; or add a monotonic per-conversation sequence column and order by
 it (correct regardless of clock behavior); or set `created_at` explicitly in
 Python at insert time. The sequence column is the durable answer — a timestamp
 is the wrong key for "what order did these turns happen in."
+
+### Found by the eval harness (2026-09-30)
+
+Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
+
+- ~~F2 `update_lead_intake` had no tenant check~~ — fixed: writes only to the
+  conversation's lead or a lead of this business.
+- ~~F3 `create_booking` told the model "a confirmation will be sent"~~ — fixed
+  (nothing sends one). If customer confirmations are wanted, that is a feature.
+- ~~F4 invented facts when the KB has no answer~~ — fixed in `search_knowledge`'s
+  result text; the retrieval confidence gate is still open (next bullet).
+- ~~F5 repeated handoffs re-texted the owner~~ — fixed: idempotent while the
+  escalation is open.
+- ~~F6 `none` mode stored `preferred_time`~~ — fixed server-side in
+  `create_lead` and `update_lead_intake`.
+- ~~F7 booking-link chat rule contradicted the tools section~~ — fixed (web chat
+  only; voice prompt unchanged).
+- ~~F8 reschedule kept the original technician~~ — fixed: hands over to a
+  provider free at the chosen time.
+- ~~F9 `create_booking` refusals wrote no `tool_logs` row~~ — fixed.
+- F10 the model still passes a provider id as `lead_id` — mitigated by the
+  existing conversation-lead fallback; no change.
+- **F1 OpenAI org limit is 30k TPM for gpt-4o** (affects production latency):
+  raise the usage tier; longer term, trim/cache the ~9k-token prompt.
+- **Retrieval confidence gate:** chunks are too large for a similarity cutoff to
+  separate answerable from unanswerable questions (`docs/EVALS.md` §10). Split
+  the KB into smaller chunks, re-run `scripts/calibrate_knowledge_threshold.py`,
+  then gate.
+- **Judge calibration:** hand-label ~20 transcripts and measure agreement with
+  the judge before trusting its scores for decisions.
+- **Voice-path evals** from Vapi transcripts; **production outcome metrics**
+  (booking completion, handoff rate) from `tool_logs`.
+- **Production evals** (grade real conversations, attribute the cause to
+  Avansa's prompt or the business's): #35.
 
 ## Next up — Group B: reliability & correctness
 
@@ -661,6 +706,61 @@ is the wrong key for "what order did these turns happen in."
     of its four recommendations (Resend via `notify.avansa.ai`; trigger on
     failed/undelivered callback + send-time failure; escalation only; owner
     login emails).
+35. **Production evals: flag conversations the agent handled badly, say why,
+    and route the fix to whoever owns it.** Raised 2026-09-30. Today the evals
+    in `api/evals/` only grade *synthetic* conversations (nightly). On real
+    traffic we have customer sentiment and live `handoff_to_human`
+    escalations, but nothing grades the *agent's* handling of a real
+    conversation. This item is the production counterpart of the nightly
+    evals, and the concrete build for two notes under "Conversation sentiment
+    — follow-ups" above ("Post-hoc reviewer pass" and "The agent-tuning
+    dimension"). Build them as one reviewer call, not three.
+    - **What it does.** After a conversation ends (phone: the Vapi end-of-call
+      webhook, next to sentiment; chat: a sweep of chats idle for N minutes,
+      since chat has no end event), one model call grades the transcript plus
+      the exact tool returns, reusing the rubric in `api/evals/judge.py` (it
+      already learned not to blame the agent for context it couldn't see;
+      see `docs/EVALS.md` §11). It writes, per conversation: a verdict
+      (`ok` / `flagged`), structured failure categories (an enum, e.g.
+      invented a fact, ignored an instruction, looped, promised follow-up
+      without recording it, wrong booking action), the turn(s) as evidence,
+      and a **root-cause owner**:
+      - `platform`: Avansa's system prompt (`concierge.j2`) or tool behavior.
+        Fixed by an Avansa admin.
+      - `business`: the business's own custom instructions
+        (`agents.instructions` / `agents.intake_instructions`), or a gap in
+        its knowledge base or service catalog. Fixed by the owner.
+      - `both` / `unclear`.
+    - **Who sees what (tenant isolation).** A business owner sees only their
+      own flagged conversations attributed to `business` (plus KB gaps), with
+      a link to Settings → AI Receptionist or Knowledge. They never see
+      platform-internal notes. An **Avansa admin** sees every flag across all
+      tenants, both attributions, and the business's custom prompt for
+      context. Prerequisite: no admin role exists today (`users.role` is
+      `owner | staff`), so this needs a platform-admin role plus a separate,
+      audited admin API. That API is the only place cross-tenant reads would be
+      allowed, so it needs its own auth check and tests, not a flag on the
+      business-scoped endpoints.
+    - **Storage.** A `conversation_reviews` table (`business_id` FK + index,
+      `conversation_id`, verdict, categories, owner, evidence, reviewer prompt
+      version), not more `state_json` keys, because the admin view needs to
+      filter and count across tenants.
+    - **Trust.** The reviewer can be confidently wrong (see "The `reason` can
+      be confidently wrong" above). Per conversation it only *classifies*.
+      Suggested prompt edits come only from clustering many flags (round 2 of
+      the agent-tuning note). Calibrate against ~20 hand-labeled real
+      conversations (the "Judge calibration" bullet under "Found by the eval
+      harness") before showing owners anything.
+    - **Close the loop.** A confirmed flag becomes a new nightly eval scenario
+      (PII scrubbed), so the prompt fix is proven by the gate and stays fixed.
+    - **Cost.** One gpt-4o-mini-class call per finished conversation, roughly
+      $0.001–0.005 each (about the same as sentiment). Grading every
+      conversation with the stronger judge (Claude Sonnet) is about
+      $0.03–0.05 each. Sample if volume grows: all negative-sentiment or
+      escalated conversations, plus a random slice of the rest.
+    - **Size.** ~3–5 days: reviewer + table + sweep (~2), owner-facing list
+      (~1), admin role + admin view (~1–2). Ship the reviewer and the admin
+      view by query/script first; the owner UI comes after calibration.
 
 ### Found while building the prospect demos (2026-09-15)
 

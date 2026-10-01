@@ -238,6 +238,11 @@ async def test_handoff_without_contact_info_does_not_promise_a_followup(
 
     assert "follows up with you shortly" not in result
     assert "no callback number" in result
+    # Asking comes first; "we can't reach you" is only for a customer who
+    # already declined (the eval showed gpt-4o skipping straight to it).
+    assert result.index("must ask for their best callback number") < result.index(
+        "ALREADY declined"
+    )
 
 
 async def test_handoff_with_contact_info_promises_a_followup(db: AsyncSession) -> None:
@@ -389,3 +394,109 @@ async def test_handoff_ignores_contact_info_when_already_linked(db: AsyncSession
 
     customers = await db.execute(select(Customer).where(Customer.business_id == conv.business_id))
     assert len(customers.scalars().all()) == 1
+
+
+@pytest.fixture
+def owner_alerts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record each owner alert handoff_to_human sends, instead of sending it."""
+    sent: list[str] = []  # the alert message bodies, in send order
+
+    async def _record(db, business, kind, message, **kwargs) -> None:  # noqa: ANN001
+        sent.append(message)
+
+    monkeypatch.setattr("app.agents.tools.messaging.notify_owner", _record)
+    return sent
+
+
+async def test_repeat_handoff_on_an_open_escalation_does_not_re_alert_the_owner(
+    db: AsyncSession, owner_alerts: list[str]
+) -> None:
+    """Regression for eval finding F5: the agent called handoff_to_human on
+    every "thanks"/"bye" after escalating, texting the owner each time. While
+    the escalation is still open, a repeat call keeps the original reason,
+    sends no alert, and tells the model not to escalate again."""
+    conv = await _seed_conversation(db)
+
+    await _invoke_handoff(db, conv, "Commercial rooftop unit.", "agent_judgment")
+    second = await _invoke_handoff(db, conv, "Customer said thanks.", "agent_judgment")
+    third = await _invoke_handoff(db, conv, "Customer said bye.", "agent_judgment")
+
+    assert len(owner_alerts) == 1
+    await db.refresh(conv)
+    assert conv.escalation_reason == "Commercial rooftop unit."
+    rows = (
+        (await db.execute(select(ToolLog).where(ToolLog.tool_name == "handoff_to_human")))
+        .scalars()
+        .all()
+    )
+    assert [r.output_json["status"] for r in rows] == [
+        "escalated",
+        "already_escalated",
+        "already_escalated",
+    ]
+    # With no callback number the model is still told to ask for one.
+    assert "no callback number" in second
+    assert "no callback number" in third
+
+
+async def test_number_given_after_escalating_alerts_the_owner_once_more(
+    db: AsyncSession, owner_alerts: list[str]
+) -> None:
+    """The first escalation had no way to reach the customer; a number that
+    arrives later is news. It is linked, the owner is told once, and the model
+    may now promise a follow-up. Further repeats stay silent."""
+    conv = await _seed_conversation(db)
+
+    await _invoke_handoff(db, conv, "Wants a person.", "customer_requested")
+    with_number = await _invoke_handoff(
+        db, conv, "Wants a person.", "customer_requested", customer_phone="555-0100"
+    )
+    repeat = await _invoke_handoff(db, conv, "Customer said thanks.", "customer_requested")
+
+    assert len(owner_alerts) == 2
+    assert "left a callback number" in owner_alerts[1]
+    assert "follows up with you shortly" in with_number
+    assert "Already escalated" in repeat
+    await db.refresh(conv)
+    assert conv.customer_id is not None
+    rows = (
+        (await db.execute(select(ToolLog).where(ToolLog.tool_name == "handoff_to_human")))
+        .scalars()
+        .all()
+    )
+    assert [r.output_json["status"] for r in rows] == [
+        "escalated",
+        "callback_number_added",
+        "already_escalated",
+    ]
+
+
+async def test_handoff_after_the_owner_marked_it_handled_alerts_again(
+    db: AsyncSession, owner_alerts: list[str]
+) -> None:
+    """A handled escalation followed by a new one is a new problem: alert."""
+    conv = await _seed_conversation(
+        db,
+        escalation_status="handled",
+        escalation_reason="Earlier issue, already resolved.",
+        escalation_handled_at=datetime.now(UTC),
+    )
+
+    await _invoke_handoff(db, conv, "A new, unrelated complaint.", "agent_judgment")
+
+    assert len(owner_alerts) == 1
+
+
+async def test_repeat_handoff_keeps_a_name_given_without_a_phone(
+    db: AsyncSession, owner_alerts: list[str]
+) -> None:
+    """A name that arrives on a repeat call still reaches the Inbox (as on a
+    first escalation), without a second owner alert."""
+    conv = await _seed_conversation(db)
+
+    await _invoke_handoff(db, conv, "Wants a person.", "customer_requested")
+    await _invoke_handoff(db, conv, "Wants a person.", "customer_requested", customer_name="Sam")
+
+    await db.refresh(conv)
+    assert conv.captured_name == "Sam"
+    assert len(owner_alerts) == 1

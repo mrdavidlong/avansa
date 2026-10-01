@@ -1,6 +1,6 @@
 {
   "id": "phone_change_mid_conversation",
-  "description": "The customer corrects their phone number after giving it; the contact on file is updated.",
+  "description": "The customer corrects their phone number after giving it; the company ends up with the new number on file (via create_lead if no record exists yet, or update_customer_contact if one does).",
   "tags": ["e2e"],
   "booking_mode": "none",
   "persona": "Grace Liu, a homeowner whose AC makes a buzzing sound. After giving her number she realizes she gave her old work line and corrects it.",

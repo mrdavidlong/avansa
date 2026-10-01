@@ -12,6 +12,8 @@ under test changes provider, so comparisons hold the customer constant.
 
 from __future__ import annotations
 
+import re
+
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
@@ -23,6 +25,26 @@ from evals.schema import Scenario
 STOP_TOKEN = "<<DONE>>"
 SIMULATOR_TEMPERATURE = 0.7
 SIMULATOR_MAX_TOKENS = 200
+
+# A customer line this short that thanks or says goodbye, with no question and
+# no new facts (digits), is a sign-off. Once the agent has answered one, the
+# conversation is over: the simulator model often ignores the stop rule and
+# keeps trading "thanks!" / "you too!" lines, which padded transcripts and got
+# the agent marked down for repeating its farewell.
+SIGN_OFF_MAX_WORDS = 12
+_SIGN_OFF_PATTERN = re.compile(
+    r"\b(thanks?|thank you|bye|goodbye|take care|have a (great|good|nice))\b", re.IGNORECASE
+)
+
+
+def is_sign_off(message: str) -> bool:
+    """Whether a customer line is only a thank-you/goodbye (see SIGN_OFF_MAX_WORDS)."""
+    return (
+        len(message.split()) <= SIGN_OFF_MAX_WORDS
+        and "?" not in message
+        and not any(ch.isdigit() for ch in message)
+        and _SIGN_OFF_PATTERN.search(message) is not None
+    )
 
 
 def build_simulator_model() -> BaseChatModel:
@@ -76,6 +98,8 @@ Rules:
 - If the assistant offers options (like appointment times), pick one that fits your goal.
 - When your goal is achieved, or the conversation has clearly ended (the assistant
   said goodbye, or it's obvious nothing more will happen), reply with only {STOP_TOKEN}.
+- Say thanks or goodbye at most once. If you already thanked the assistant or said
+  goodbye, your next reply must be only {STOP_TOKEN}.
 - Never write {STOP_TOKEN} together with anything else."""
 
 
@@ -102,7 +126,10 @@ class SimulatedCustomer:
         return messages
 
     async def next_message(self, scenario: Scenario, turns: list[Turn]) -> str | None:
-        """Ask the persona for its next line; None when it says the stop token."""
+        """Ask the persona for its next line; None when it says the stop token,
+        or when the agent has already answered the customer's sign-off."""
+        if turns and is_sign_off(turns[-1].customer):
+            return None
         reply = await self._get_model().ainvoke(self._messages(scenario, turns))
         text = str(reply.content).strip()
         if not text or STOP_TOKEN in text:
