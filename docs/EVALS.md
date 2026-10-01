@@ -455,13 +455,36 @@ Choices made while building this, so none of them are surprises:
 - **Prompt hash = template + tool descriptions, not the rendered prompt**,
   because the rendered prompt contains today's date and would change daily.
 - **Booking-link scenarios check "the exact link reached the customer",
-  not "`send_booking_link` was called".** In web chat the prompt allows
-  both pasting the link from the prompt and calling the tool, and gpt-4o
-  usually pastes it. See the finding in `tasks/eval-run-summary.md`.
+  not "`send_booking_link` was called".** In web chat the prompt used to
+  allow both pasting the link and calling the tool (finding F7), and the
+  judge marked the agent down whichever it picked. Web chat now has one
+  path: paste the link from the prompt (the tool only returns the same URL,
+  and `create_lead` records that the link was shared). Voice still texts it
+  with the tool.
 - **Eval-only retries.** Evals build the production agent model with a
   larger rate-limit retry budget (8 instead of 2). Model, prompt and
   sampling are unchanged; this only stops runs from dying of HTTP 429.
 - **Concurrency 1** for eval runs, because of the rate limit.
+- **A run that dies of a rate limit is rerun, not scored.** An HTTP 429 that
+  outlasts the retries says nothing about the agent, so that repetition is
+  rerun from scratch after a one-minute pause (up to 2 times; the report's
+  `rate_limit_reruns` shows how often). If it still fails, it counts as a
+  failure, so a broken provider can't make the gate pass.
+- **The simulated customer says goodbye once.** gpt-4o-mini often ignored
+  its stop rule and kept trading "thanks!" / "you too!" lines, and the judge
+  then marked the agent down for repeating its farewell. Now, once the agent
+  has replied to a short thank-you or goodbye (no question, no new details),
+  the conversation ends. Real customers sometimes thank twice, so this
+  slightly flatters conciseness; it's a known trade-off.
+- **The judge sees the whole conversation the agent saw**, including the
+  seeded history of a returning customer (their earlier booking exchange).
+  Without it, the judge called the agent's use of the customer's name
+  "invented", which failed good cancel and reschedule runs. Same lesson as
+  the SQLite bugs below: a grader with less context than the agent will
+  blame the agent for its own blind spot.
+- **The judge grades outcomes, not the path.** When two tools can reach the
+  same result (a corrected phone number saved by `create_lead` before any
+  record exists, or by `update_customer_contact` after), either one counts.
 - **The eval business is a fixed copy of Mike's HVAC**, not the dev seed,
   so scores only move when the agent changes, not when demo data does.
 - **Cost figures are estimates** from token counts × list prices.
