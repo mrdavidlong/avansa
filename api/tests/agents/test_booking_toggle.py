@@ -127,8 +127,13 @@ pytestmark = pytest.mark.asyncio
 
 
 async def _seed_minimal_business(
-    db: AsyncSession, business_id: uuid.UUID, conversation_id: uuid.UUID
+    db: AsyncSession,
+    business_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    booking_mode: str | None = None,
 ) -> None:
+    """Seed a business (default booking mode unless ``booking_mode`` is given),
+    one service and an open chat conversation."""
     db.add(
         Business(
             id=business_id,
@@ -136,6 +141,7 @@ async def _seed_minimal_business(
             timezone="America/Los_Angeles",
             vertical="hvac",
             plan="standard",
+            settings_json={"booking_mode": booking_mode} if booking_mode else {},
         )
     )
     db.add(
@@ -161,7 +167,7 @@ async def test_create_lead_with_preferred_time_flags_followup(
 ) -> None:
     business_id = uuid.uuid4()
     conversation_id = uuid.uuid4()
-    await _seed_minimal_business(db, business_id, conversation_id)
+    await _seed_minimal_business(db, business_id, conversation_id, booking_mode="preferred_time")
 
     token_db = db_session.set(db)
     token_biz = current_business_id.set(str(business_id))
@@ -189,6 +195,40 @@ async def test_create_lead_with_preferred_time_flags_followup(
     intake = leads[0].intake_json
     assert intake["preferred_time"] == "Tuesday afternoon"
     assert intake["requires_booking_followup"] is True
+
+
+@pytest.mark.parametrize("recall", [False, True], ids=["new-lead", "re-call-on-existing-lead"])
+async def test_create_lead_in_none_mode_drops_preferred_time(
+    db: AsyncSession, recall: bool
+) -> None:
+    """Regression (eval finding F6): in "none" mode a volunteered time must not
+    be stored, and the model is told not to promise one."""
+    business_id = uuid.uuid4()
+    conversation_id = uuid.uuid4()
+    await _seed_minimal_business(db, business_id, conversation_id, booking_mode="none")
+    args = {
+        "customer_name": "Pat",
+        "customer_phone": "5551111111",
+        "service_type": "Furnace Repair",
+    }
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation_id))
+    try:
+        if recall:
+            await create_lead.ainvoke(args)
+        result = await create_lead.ainvoke({**args, "preferred_time": "sometime next week"})
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    leads = (await db.execute(select(Lead))).scalars().all()
+    assert len(leads) == 1
+    assert "preferred_time" not in leads[0].intake_json
+    assert "requires_booking_followup" not in leads[0].intake_json
+    assert result.startswith("IMPORTANT: this business schedules follow-ups itself.")
 
 
 async def test_create_lead_without_preferred_time_does_not_flag(

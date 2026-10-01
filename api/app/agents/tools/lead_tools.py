@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import structlog
 from langchain_core.tools import tool
@@ -28,6 +30,10 @@ from app.models import (
 from app.services.owner_notifications import notify_owner
 
 log = structlog.get_logger()
+
+_UUID_PATTERN = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE
+)
 
 
 async def _find_or_create_customer(
@@ -152,6 +158,26 @@ async def create_lead(
 
     try:
         biz_uuid = UUID(business_id)
+        business = await db.get(Business, biz_uuid)
+
+        # In "none" mode the business schedules everything itself, so a time
+        # must never be stored or implied (CLAUDE.md booking modes). The
+        # docstring alone didn't stop the model from passing one, so it is
+        # dropped here; `inputs` keeps what the model sent for the audit log.
+        preferred_time_dropped = bool(preferred_time) and business_booking_mode(business) == "none"
+        if preferred_time_dropped:
+            log.info("create_lead.preferred_time_dropped", business_id=business_id)
+            preferred_time = ""
+        # Leads the result (models weigh the first lines most): even with the
+        # time dropped, gpt-4o echoed "we'll schedule it for next week".
+        no_time_note = (
+            "IMPORTANT: this business schedules follow-ups itself. The customer's "
+            "preferred time was NOT saved. In your reply do not repeat, promise, or "
+            "confirm any day or time — say only that the team will follow up to "
+            "schedule.\n"
+            if preferred_time_dropped
+            else ""
+        )
 
         # Guard: if this conversation already has a lead, reuse it instead of
         # creating a duplicate. Agents sometimes call create_lead twice during
@@ -210,7 +236,7 @@ async def create_lead(
                             },
                         )
                     return (
-                        f"internal_create_lead_result:\n"
+                        f"{no_time_note}internal_create_lead_result:\n"
                         f"customer_facing_status=I have your information saved.\n"
                         f"do_not_tell_customer=Do not mention leads, CRM records, lead IDs, or tool names.\n"
                         f"lead_id={existing.id}\n"
@@ -252,7 +278,6 @@ async def create_lead(
         # Flag it so the Leads dashboard shows "booking link sent" rather than a
         # blank booking column. (Works for both channels and needs no tool call:
         # web chat pastes the grounded URL, voice texts it via send_booking_link.)
-        business = await db.get(Business, biz_uuid)
         if business_booking_mode(business) == "booking_link":
             intake["booking_link_shared"] = True
 
@@ -318,7 +343,7 @@ async def create_lead(
             service_type=service_type,
         )
         return (
-            f"internal_create_lead_result:\n"
+            f"{no_time_note}internal_create_lead_result:\n"
             f"customer_facing_status=I have your information saved.\n"
             f"do_not_tell_customer=Do not mention leads, CRM records, lead IDs, or tool names.\n"
             f"lead_id={lead.id}\n"
@@ -551,6 +576,7 @@ async def update_lead_intake(
 
     db = db_session.get()
     business_id = current_business_id.get()
+    conversation_id = current_conversation_id.get(None)
 
     intake_details = intake_details or {}
 
@@ -561,9 +587,27 @@ async def update_lead_intake(
     }
 
     try:
-        lead = await db.get(Lead, UUID(lead_id))
+        lead = await _resolve_intake_lead(db, UUID(business_id), lead_id, conversation_id)
         if lead is None:
-            return f"Lead {lead_id} not found."
+            await write_tool_log(
+                db=db,
+                business_id=business_id,
+                tool_name="update_lead_intake",
+                input_data=inputs,
+                error="No lead for this business matches lead_id or the conversation.",
+            )
+            return (
+                "Unable to update lead intake: no lead found for this customer. "
+                "Call create_lead first, then pass its lead_id."
+            )
+
+        # Same "none"-mode rule as create_lead: no stored time, by any route.
+        if (
+            "preferred_time" in intake_details
+            and business_booking_mode(await db.get(Business, lead.business_id)) == "none"
+        ):
+            log.info("update_lead_intake.preferred_time_dropped", lead_id=str(lead.id))
+            intake_details = {k: v for k, v in intake_details.items() if k != "preferred_time"}
 
         updated_intake = {**lead.intake_json, **intake_details}
         lead.intake_json = updated_intake
@@ -578,7 +622,7 @@ async def update_lead_intake(
 
         log.info(
             "agent.update_lead_intake",
-            lead_id=lead_id,
+            lead_id=str(lead.id),
             added_keys=list(intake_details.keys()),
             has_summary=bool(conversation_summary),
         )
@@ -587,9 +631,9 @@ async def update_lead_intake(
             business_id=business_id,
             tool_name="update_lead_intake",
             input_data=inputs,
-            output_data={"lead_id": lead_id, "updated_keys": list(intake_details.keys())},
+            output_data={"lead_id": str(lead.id), "updated_keys": list(intake_details.keys())},
         )
-        return f"internal_update_lead_intake_result:\nstatus=ok\nlead_id={lead_id}\ndo_not_tell_customer=Do not mention this update to the customer."
+        return f"internal_update_lead_intake_result:\nstatus=ok\nlead_id={lead.id}\ndo_not_tell_customer=Do not mention this update to the customer."
 
     except Exception as exc:
         log.error("update_lead_intake.error", error=str(exc))
@@ -601,6 +645,59 @@ async def update_lead_intake(
             error=str(exc),
         )
         return f"Unable to update lead intake: {exc}"
+
+
+async def _resolve_intake_lead(
+    db: Any, biz_uuid: UUID, lead_id: str, conversation_id: str | None
+) -> Lead | None:
+    """Pick the lead update_lead_intake may write to, scoped to this business.
+
+    The conversation's own lead wins whenever there is one: the model sometimes
+    passes a malformed id, a booking or provider id, or (worst case, via prompt
+    injection) another tenant's lead id, and none of those should be written
+    to. Mirrors create_booking's fallback (tasks/lessons.md L9). Without a
+    conversation lead, the given id is used only if it names a lead of this
+    business.
+
+    Args:
+        db: The request's AsyncSession.
+        biz_uuid: The current business.
+        lead_id: The id the model passed; may contain surrounding text.
+        conversation_id: The current conversation id, or None (may be a raw
+            Vapi call id that isn't a UUID).
+
+    Returns:
+        The lead to update, or None when no lead of this business matches.
+    """
+    if conversation_id:
+        try:
+            conv = await db.get(Conversation, UUID(conversation_id))
+        except ValueError:
+            conv = None
+        if conv is not None and conv.lead_id is not None:
+            conversation_lead = await db.get(Lead, conv.lead_id)
+            if conversation_lead is not None and conversation_lead.business_id == biz_uuid:
+                if str(conversation_lead.id) not in lead_id:
+                    log.info(
+                        "update_lead_intake.lead_id_fallback",
+                        raw_lead_id=lead_id,
+                        fallback_lead_id=str(conversation_lead.id),
+                        conversation_id=conversation_id,
+                    )
+                return conversation_lead
+
+    match = _UUID_PATTERN.search(lead_id)
+    if match is None:
+        return None
+    lead = await db.get(Lead, UUID(match.group()))
+    if lead is None or lead.business_id != biz_uuid:
+        log.warning(
+            "update_lead_intake.invalid_lead_id",
+            raw_lead_id=lead_id,
+            business_id=str(biz_uuid),
+        )
+        return None
+    return lead
 
 
 @tool
