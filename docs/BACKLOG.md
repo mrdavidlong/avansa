@@ -20,7 +20,7 @@ config-driven authoring, RAG, orchestration).
    fallback in `docs/ARCHITECTURE.md` §11.
 2. ~~**Agent golden-conversation set + eval harness (quality).**~~ — **SHIPPED
    2026-09-30** as the tiered harness in `api/evals/` (scripted golden tests in
-   CI, live component + end-to-end evals nightly via `.github/workflows/evals.yml`,
+   CI, live component + end-to-end evals on demand via `.github/workflows/evals.yml`,
    results in LangSmith). Plain-language guide: `docs/EVALS.md`. Findings it
    produced are tracked below under "Found by the eval harness". Original
    scope, kept for reference: No conversation-
@@ -311,7 +311,7 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 - F10 the model still passes a provider id as `lead_id` — mitigated by the
   existing conversation-lead fallback; no change.
 - **F1 OpenAI org limit is 30k TPM for gpt-4o** (affects production latency):
-  raise the usage tier; longer term, trim/cache the ~9k-token prompt.
+  raise the usage tier; longer term, trim/cache the ~9k-token prompt (#36).
 - **Retrieval confidence gate:** chunks are too large for a similarity cutoff to
   separate answerable from unanswerable questions (`docs/EVALS.md` §10). Split
   the KB into smaller chunks, re-run `scripts/calibrate_knowledge_threshold.py`,
@@ -708,10 +708,10 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     login emails).
 35. **Production evals: flag conversations the agent handled badly, say why,
     and route the fix to whoever owns it.** Raised 2026-09-30. Today the evals
-    in `api/evals/` only grade *synthetic* conversations (nightly). On real
+    in `api/evals/` only grade *synthetic* conversations. On real
     traffic we have customer sentiment and live `handoff_to_human`
     escalations, but nothing grades the *agent's* handling of a real
-    conversation. This item is the production counterpart of the nightly
+    conversation. This item is the production counterpart of the synthetic
     evals, and the concrete build for two notes under "Conversation sentiment
     — follow-ups" above ("Post-hoc reviewer pass" and "The agent-tuning
     dimension"). Build them as one reviewer call, not three.
@@ -751,7 +751,7 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
       the agent-tuning note). Calibrate against ~20 hand-labeled real
       conversations (the "Judge calibration" bullet under "Found by the eval
       harness") before showing owners anything.
-    - **Close the loop.** A confirmed flag becomes a new nightly eval scenario
+    - **Close the loop.** A confirmed flag becomes a new eval scenario
       (PII scrubbed), so the prompt fix is proven by the gate and stays fixed.
     - **Cost.** One gpt-4o-mini-class call per finished conversation, roughly
       $0.001–0.005 each (about the same as sentiment). Grading every
@@ -761,6 +761,84 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     - **Size.** ~3–5 days: reviewer + table + sweep (~2), owner-facing list
       (~1), admin role + admin view (~1–2). Ship the reviewer and the admin
       view by query/script first; the owner UI comes after calibration.
+
+36. **Cut LLM cost (production chat and evals).** Raised 2026-09-30. List-price
+    estimates: a web chat costs about $0.05–0.09 per customer message on gpt-4o
+    (~9k-token prompt × 2–4 model calls per message), so roughly $0.25–0.70 per
+    conversation. Phone uses gpt-4o-mini and costs cents. Background sentiment
+    and summary calls cost a fraction of a cent. A full eval run costs about
+    $2–3; the nightly run was $60–90 a month even on nights nothing changed,
+    so it was turned off on 2026-09-30 (evals are on demand only for now). Do these in
+    order, cheapest first; measure before and after each one.
+    - **Measure first.** Nothing records token usage today. Log
+      `usage_metadata` (input, cached input, output tokens) per model call,
+      tagged with business and conversation, so cost per conversation and
+      cache-hit rate are real numbers, not estimates. Same for the eval
+      harness (`api/evals/cost.py` estimates from list prices today).
+    - **Make the prompt cacheable (free win).** OpenAI discounts a repeated
+      prompt prefix of 1024+ tokens automatically, but the chat system prompt
+      *starts* with `Today is <weekday, date> at <h:mm AM/PM>`
+      (`agent_config_service.py`, `concierge.j2` line 1). The time changes
+      every minute, so across turns almost the whole ~9k-token prompt misses
+      the cache. Move the date/time (and other per-conversation lines, such as
+      the confirmed-booking note added in `graph.py`) to the *end* of the
+      prompt, keeping the static business prompt as the prefix. Check the hit
+      rate with the logged cached-token counts.
+    - **Trim the prompt.** The ~9k tokens include tool guidance that is
+      duplicated between the prompt and the tool descriptions (see "Tool
+      selection instructions are duplicated between chat and voice" above).
+      Cutting it lowers cost almost proportionally and also eases F1 (the
+      30k tokens-per-minute gpt-4o limit). Must pass the eval gate.
+    - **Fewer model calls per message.** Look at the traces for turns that
+      take 3–4 calls and see which tool round-trips could be merged or skipped.
+    - **Cheaper model or provider where quality holds (open to Claude).**
+      The owner is open to switching models or providers, as long as quality
+      doesn't drop and cost goes down. Run the full eval suite (component +
+      end-to-end, same reps) for each candidate and compare pass rate, cost
+      per conversation, and latency against gpt-4o. List prices per million
+      tokens, input / output:
+
+      | Model | Input | Output | Discounted repeat of the prompt start |
+      |---|---|---|---|
+      | gpt-4o (today, chat) | $2.50 | $10 | automatic, 50% off |
+      | gpt-4o-mini (today, voice) | $0.15 | $0.60 | automatic, 50% off |
+      | claude-haiku-4-5 | $1 | $5 | opt-in, ~90% off on a hit |
+      | claude-sonnet-4-6 | $3 | $15 | opt-in, ~90% off on a hit |
+
+      Check current prices and newer models (both providers) when starting.
+      Because ~9k tokens of every call is the repeated prompt, the cache
+      discount matters more than the list price: Haiku with caching may end
+      up cheaper than gpt-4o at similar quality. Things to know first:
+      - **Switching is mostly config.** `LLM_PROVIDER=anthropic` already
+        works (`graph.py` builds `ChatAnthropic`), but it switches chat,
+        voice and background jobs together. Mixing (e.g. Claude for chat,
+        gpt-4o-mini for voice) needs a per-surface provider setting.
+      - **Claude caching is opt-in.** The `ChatAnthropic` call sends no
+        `cache_control` today, so Claude would pay full price for the
+        prompt on every call until that is added (after the prompt-order
+        fix above).
+      - **Judge bias.** The eval judge is Claude Sonnet. If the agent
+        becomes Claude, the judge may favor its own family; check against
+        the hand-labeled set or use a judge from another provider for the
+        comparison.
+      - **Voice is separate.** A voice model change means redeploying the
+        Vapi assistants and testing latency on a real call, not just evals.
+      - **Rate limits.** A second provider also removes the F1 bottleneck
+        (30k TPM on gpt-4o) or gives a fallback.
+    - **Long threads.** #5 (sliding window + summary) caps the replayed
+      history on long chats.
+    - **Evals: run only when something changed.** The nightly cron was
+      removed on 2026-09-30; the live evals now run only by hand, and never
+      on a PR or a merge. Add back automatic triggers:
+      a run on push to `main` filtered to the paths that change agent
+      behavior (`api/app/agents/**`, `api/evals/**`, `vapi/**`); a weekly
+      cron to catch model drift on OpenAI's side; and the existing manual
+      trigger (use it on a PR before merging a prompt change). Optionally, a
+      PR label (`run-evals`) that runs them on the PR. Spend then tracks how
+      often the agent changes instead of a fixed $60–90 a month.
+    - **Size.** Measurement ~0.5 day, cache fix ~0.5 day, eval triggers
+      ~0.5 day; trimming ~1 day; model/provider trials ~1–2 days plus
+      ~$3 of eval spend per candidate.
 
 ### Found while building the prospect demos (2026-09-15)
 
