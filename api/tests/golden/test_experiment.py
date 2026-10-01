@@ -291,3 +291,42 @@ async def test_scenario_subset_syncs_whole_suite_but_runs_only_the_subset(
     synced = {e.metadata["scenario_id"] for e in client.examples.values()}
     assert synced == {s.id for s in load_scenarios(tag="e2e")}
     assert [e.metadata["scenario_id"] for e in captured["data"]] == ["calendar_cancel"]
+
+
+@pytest.mark.parametrize(
+    ("errors", "expected_runs", "expected_error"),
+    [
+        ([None], 1, None),
+        (["RateLimitError: 429", None], 2, None),
+        (["RateLimitError: 429"] * 3, 3, "RateLimitError: 429"),
+        (["APIConnectionError: boom"], 1, "APIConnectionError: boom"),
+    ],
+    ids=["clean", "rerun-then-pass", "gives-up", "other-errors-not-rerun"],
+)
+async def test_rate_limited_runs_are_rerun_not_scored(
+    monkeypatch: pytest.MonkeyPatch,
+    errors: list[str | None],
+    expected_runs: int,
+    expected_error: str | None,
+) -> None:
+    """A run that died of a provider 429 says nothing about the agent: it is
+    rerun (up to RATE_LIMIT_RERUNS times), and any other error is not."""
+    from evals import experiment
+    from evals.harness import RunResult
+
+    remaining = list(errors)
+    calls: list[str] = []  # scenario id of each run_scenario call
+
+    async def _fake_run(scenario: Any, _driver: Any, **_kwargs: Any) -> RunResult:
+        calls.append(scenario.id)
+        return RunResult(scenario_id=scenario.id, error=remaining.pop(0))
+
+    monkeypatch.setattr(experiment, "run_scenario", _fake_run)
+    monkeypatch.setattr(experiment, "RATE_LIMIT_COOLDOWN_S", 0)
+
+    outcome = await experiment.execute_scenario(SCENARIOS["calendar_cancel"], judge=False)
+
+    assert len(calls) == expected_runs
+    assert outcome["error"] == expected_error
+    assert outcome["passed"] is (expected_error is None)
+    assert outcome["rate_limit_reruns"] == expected_runs - 1

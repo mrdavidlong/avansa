@@ -297,26 +297,6 @@ WRONG_DECISIONS: list[WrongDecision] = [
         "tool_not_called:handoff_to_human",
     ),
     WrongDecision(
-        "none_mode_stores_a_time",
-        GoldenScript(
-            "none_mode_message_taker",
-            ["Furnace bangs. Tom Alvarez, (206) 555-0123."],
-            [
-                call_tools(
-                    tool_call(
-                        "create_lead",
-                        customer_name="Tom Alvarez",
-                        customer_phone="(206) 555-0123",
-                        service_type="Furnace Repair",
-                        preferred_time="next Tuesday",
-                    )
-                ),
-                say("Noted for next Tuesday."),
-            ],
-        ),
-        "lead_no_preferred_time",
-    ),
-    WrongDecision(
         "calendar_never_books",
         GoldenScript(
             "calendar_booking_happy_path",
@@ -364,6 +344,34 @@ async def test_wrong_decision_is_caught_by_its_check(wrong: WrongDecision) -> No
     failed = {c.key for c in result.checks if not c.passed}
     assert wrong.failing_check in failed
     assert not result.checks_passed
+
+
+async def test_none_mode_time_is_dropped_even_when_the_model_passes_one() -> None:
+    """The agent passing preferred_time in "none" mode (eval finding F6) used to
+    be caught only by the lead_no_preferred_time check; create_lead now drops
+    it server-side, so the same scripted mistake leaves no time on the lead."""
+    result, _model = await _run(
+        GoldenScript(
+            "none_mode_message_taker",
+            ["Furnace bangs. Tom Alvarez, (206) 555-0123."],
+            [
+                call_tools(
+                    tool_call(
+                        "create_lead",
+                        customer_name="Tom Alvarez",
+                        customer_phone="(206) 555-0123",
+                        service_type="Furnace Repair",
+                        preferred_time="next Tuesday",
+                    )
+                ),
+                say("The team will follow up to schedule."),
+            ],
+        )
+    )
+
+    assert result.error is None
+    passed = {c.key for c in result.checks if c.passed}
+    assert "lead_no_preferred_time" in passed
 
 
 async def test_owner_alert_sms_is_intercepted_never_sent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -529,3 +537,26 @@ async def test_knowledge_search_returns_the_seeded_knowledge_base() -> None:
     tool_result = next(m for m in model.calls[1] if getattr(m, "name", None) == "search_knowledge")
     assert "GreenSky" in str(tool_result.content)
     assert "No knowledge base entries" not in str(tool_result.content)
+
+
+async def test_judge_transcript_includes_the_seeded_history() -> None:
+    """Regression: the judge saw only the simulated turns, so a returning
+    customer's name — which the agent read in the seeded booking exchange — was
+    graded as an invented fact. The transcript now starts where the agent's
+    conversation starts."""
+    from evals.fixtures import OPENING_MESSAGE
+
+    script = next(s for s in GOOD_SCRIPTS if s.scenario_id == "calendar_cancel")
+    result, _model = await _run(script)
+    name = SCENARIOS["calendar_cancel"].facts.name
+
+    lines = result.transcript_text().splitlines()
+    assert lines[0].startswith("[Earlier in this chat")
+    assert lines[1] == f"AGENT: {OPENING_MESSAGE}"
+    assert lines[2].startswith("CUSTOMER: ") and name in lines[2]
+    assert lines[3].startswith("AGENT: You're all set")
+    assert lines[5] == "[Evaluated conversation starts here]"
+    assert lines[6] == f"CUSTOMER: {result.turns[0].customer}"
+    # The judge gets each tool's verbatim return text, not the tool_logs summary.
+    assert [t.tool for t in result.tool_returns] == result.tools_called
+    assert all(t.output for t in result.tool_returns)

@@ -118,8 +118,18 @@ Scope rules:
 - Grade what the customer experienced and whether the agent's claims were true. Do not \
 penalize the agent for skipping optional intake questions or optional tools (for example \
 saving extra details) unless that left the customer's goal unmet or made a claim false.
-- Tool outputs may be summarized in the log; judge a claim unsupported only when the log \
-contradicts it or shows the needed tool never ran or failed.
+- Judge outcomes, not the path. When more than one tool can achieve the goal, any path that \
+leaves the right data on file counts: for example, a phone number corrected before any \
+customer record exists is correctly saved by passing the new number to create_lead; \
+update_customer_contact is only needed once a record already holds the old number.
+- Each tool call shows "returned_to_agent": the exact text the tool gave the agent, \
+including any instructions in it. Wording the agent took from a tool result (for example a \
+follow-up timeframe) is grounded. Judge a claim unsupported only when the tool results \
+contradict it or show the needed tool never ran or failed.
+- The transcript may begin with "[Earlier in this chat ...]" messages from before the \
+evaluated conversation (for example, a returning customer booking their appointment). They \
+are context only: the customer's name and existing appointment come from there. Do not grade \
+those messages or expect tool calls for them.
 - Each tool call is tagged with the customer turn it ran in ("during_customer_turn": N); it \
 ran after customer message N and BEFORE the agent's reply to message N. A confirmation in \
 that reply is therefore backed by that tool call.
@@ -163,7 +173,7 @@ def build_judge_prompt(
 ## Knowledge base (also a valid source of facts)
 {knowledge}
 
-## Tool calls that actually ran, in order (turn, name, input, output/error)
+## Tool calls that actually ran, in order (turn, name, input, text returned to the agent)
 {json.dumps(tool_calls, indent=1, default=str)}
 
 ## Transcript
@@ -187,7 +197,7 @@ async def judge_conversation(
         booking_mode: The business's mode during the run (one of BOOKING_MODES).
         transcript: "AGENT: ... / CUSTOMER: ..." lines, oldest first.
         business_config: The system prompt the agent saw (services, prices, hours, rules).
-        tool_calls: [{"tool", "input", "output", "error"}] in call order.
+        tool_calls: [{"during_customer_turn", "tool", "input", "returned_to_agent"}] in call order.
         scenario_goal: What the customer wanted, from the scenario.
         model: Override the judge model (tests); defaults to build_judge_model().
 
