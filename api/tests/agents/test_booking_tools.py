@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
@@ -30,6 +30,7 @@ from app.models import (
     Provider,
     ProviderAvailability,
     ServiceCatalogItem,
+    ToolLog,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -76,6 +77,32 @@ async def test_parse_misheard_today_phrase_uses_today() -> None:
 
 async def test_parse_unclear_date_returns_none() -> None:
     assert _parse_date_preference("sometime maybe") is None
+
+
+@pytest.mark.parametrize(
+    ("preference", "expected_range", "expected_direction"),
+    [
+        # Wednesday 2026-09-30 is "today"; Thursday is 10-01.
+        ("later than Thursday October 1", (date(2026, 10, 2), date(2026, 10, 8)), None),
+        ("after Thursday", (date(2026, 10, 2), date(2026, 10, 8)), None),
+        ("any day after tomorrow", (date(2026, 10, 2), date(2026, 10, 8)), None),
+        # Clock-time anchors keep their old meaning.
+        ("after 3pm", None, "after"),
+        ("later than 2pm on Friday", (date(2026, 10, 2), date(2026, 10, 2)), "after"),
+        ("a little later", None, "after"),
+    ],
+)
+async def test_parse_later_than_a_day_starts_the_next_day(
+    preference: str,
+    expected_range: tuple[date, date] | None,
+    expected_direction: str | None,
+) -> None:
+    """Regression (calendar_reschedule eval): "later than Thursday" parsed as
+    Thursday itself, so a customer moving to a later day was re-offered the
+    same day (even the same slot). A day anchor now means the days after it."""
+    today = date(2026, 9, 30)
+    assert _parse_date_preference(preference, today=today) == expected_range
+    assert _relative_time_direction(preference) == expected_direction
 
 
 async def test_parse_exact_time_preference() -> None:
@@ -2488,6 +2515,10 @@ async def test_create_booking_uses_native_adapter_without_google_integration(
         current_conversation_id.reset(token_conv)
 
     assert "Booking confirmed" in result
+    # Regression (eval finding F3): nothing sends the customer a confirmation,
+    # so the tool must not tell the model one is coming.
+    assert "confirmation will be sent" not in result
+    assert "do not tell them one is coming" in result
     booking = (await db.execute(select(Booking))).scalar_one()
     assert booking.external_system == "native"
 
@@ -3142,3 +3173,211 @@ async def test_get_availability_unresolved_provider_asks_to_clarify(
     for phrase in expected_phrases:
         assert phrase in result
     assert "provider_id=" not in result
+
+
+@pytest.mark.parametrize(
+    ("refusal", "expected_text"),
+    [
+        ("duplicate-booking", "already has an active appointment"),
+        ("malformed-provider-id", "provider_id must be copied"),
+        ("malformed-lead-id-without-conversation", "lead_id must be the UUID"),
+    ],
+)
+async def test_create_booking_refusals_write_a_tool_log(
+    db: AsyncSession, refusal: str, expected_text: str
+) -> None:
+    """Regression (eval finding F9, lessons L9 rule 4): every early return of
+    create_booking leaves a tool_logs row with the refusal as its error."""
+    original_start = _future_local_utc(9, weekday=2)
+    business_id, lead_id, provider_id, _booking_id = await _seed_lead_with_booking(
+        db, original_start, original_start + timedelta(minutes=90)
+    )
+    args = {
+        "lead_id": str(lead_id),
+        "provider_id": str(provider_id),
+        "service_type": "Furnace Repair",
+        "start_time": _future_local_utc(14, weekday=1).isoformat(),
+    }
+    if refusal == "malformed-provider-id":
+        args["provider_id"] = "Mike Patterson"
+    elif refusal == "malformed-lead-id-without-conversation":
+        args["lead_id"] = "Pat"
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await create_booking.ainvoke(args)
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    assert expected_text in result
+    logs = (
+        (await db.execute(select(ToolLog).where(ToolLog.tool_name == "create_booking")))
+        .scalars()
+        .all()
+    )
+    assert len(logs) == 1
+    assert logs[0].error == result
+    assert logs[0].input_json == args
+
+
+async def _add_second_provider(
+    db: AsyncSession, business_id: uuid.UUID, name: str = "Carlos Rivera"
+) -> uuid.UUID:
+    """Add a provider with the same Mon–Fri 8–5 hours as _seed_lead_with_booking's."""
+    provider_id = uuid.uuid4()
+    db.add(Provider(id=provider_id, business_id=business_id, name=name, skills_json=[]))
+    for weekday in range(5):
+        db.add(
+            ProviderAvailability(
+                provider_id=provider_id,
+                weekday=weekday,
+                start_time=time(8, 0),
+                end_time=time(17, 0),
+            )
+        )
+    await db.flush()
+    return provider_id
+
+
+@pytest.mark.parametrize("original_provider_free", [True, False], ids=["keeps", "hands-over"])
+async def test_reschedule_hands_booking_to_the_provider_free_at_the_new_time(
+    db: AsyncSession, original_provider_free: bool
+) -> None:
+    """Regression (eval finding F8): get_availability shows one provider per
+    time, so the slot a customer picks may belong to another provider. The
+    booking keeps its provider when they're free, and otherwise moves to one
+    who is, instead of refusing a slot that was offered."""
+    original_start = _future_local_utc(9, weekday=2)
+    business_id, lead_id, mike_id, booking_id = await _seed_lead_with_booking(
+        db, original_start, original_start + timedelta(minutes=90)
+    )
+    carlos_id = await _add_second_provider(db, business_id)
+    new_start = _future_local_utc(14, weekday=1)
+    if not original_provider_free:
+        # Mike is busy at the new time with another customer's job.
+        db.add(
+            Booking(
+                business_id=business_id,
+                provider_id=mike_id,
+                start_time=new_start,
+                end_time=new_start + timedelta(minutes=90),
+                status="scheduled",
+            )
+        )
+        await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await reschedule_booking.ainvoke(
+            {"lead_id": str(lead_id), "new_start_time": new_start.isoformat()}
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    assert "rescheduled" in result.lower()
+    booking = await db.get(Booking, booking_id)
+    assert booking.start_time.replace(tzinfo=UTC) == new_start
+    if original_provider_free:
+        assert booking.provider_id == mike_id
+        assert "with" not in result
+    else:
+        assert booking.provider_id == carlos_id
+        assert "with Carlos Rivera" in result
+
+
+async def test_google_calendar_reschedule_retitles_event_on_provider_handover(
+    db: AsyncSession,
+) -> None:
+    """The GCal event title names the provider, so a handover patches it too."""
+    from unittest.mock import MagicMock, patch
+
+    from app.adapters.booking.base import ReschedulePayload
+    from app.adapters.booking.google_calendar import GoogleCalendarAdapter
+
+    original_start = _future_local_utc(9, weekday=2)
+    business_id, _lead_id, _mike_id, booking_id = await _seed_lead_with_booking(
+        db, original_start, original_start + timedelta(minutes=90)
+    )
+    carlos_id = await _add_second_provider(db, business_id)
+    booking = await db.get(Booking, booking_id)
+    booking.external_system = "google_calendar"
+    booking.external_booking_id = "gcal-event-abc"
+    integration = Integration(
+        business_id=business_id,
+        provider="google_calendar",
+        access_token="fake-token",
+        refresh_token="fake-refresh",
+    )
+    db.add(integration)
+    await db.flush()
+    new_start = _future_local_utc(14, weekday=1)
+
+    mock_service = MagicMock()
+    patch_call = mock_service.events.return_value.patch
+    with patch("app.adapters.booking.google_calendar._build_service", return_value=mock_service):
+        adapter = GoogleCalendarAdapter(db, business_id, integration)
+        await adapter.reschedule_booking(
+            booking_id,
+            ReschedulePayload(
+                start_time=new_start,
+                end_time=new_start + timedelta(minutes=90),
+                provider_id=carlos_id,
+            ),
+        )
+
+    body = patch_call.call_args.kwargs["body"]
+    assert "Carlos Rivera" in body["summary"]
+    assert body["start"]["dateTime"] == new_start.isoformat()
+
+
+@pytest.mark.parametrize("date_preference", ["later this week", "a later day this week"])
+async def test_get_availability_later_day_starts_after_the_existing_booking(
+    db: AsyncSession, date_preference: str
+) -> None:
+    """Regression (calendar_reschedule eval): a customer moving an appointment
+    to "later this week" was offered the appointment's own day. With an active
+    booking, a later-day request starts the day after it."""
+    import pytz
+
+    local_tz = pytz.timezone("America/Los_Angeles")
+    booking_day = date.today() + timedelta(days=1)
+    booking_start = local_tz.localize(datetime.combine(booking_day, time(10, 0))).astimezone(
+        UTC
+    )
+    business_id, lead_id, provider_id, _booking_id = await _seed_lead_with_booking(
+        db, booking_start, booking_start + timedelta(minutes=90)
+    )
+    for weekday in (5, 6):  # the fixture covers Mon–Fri; open weekends too
+        db.add(
+            ProviderAvailability(
+                provider_id=provider_id, weekday=weekday, start_time=time(8, 0), end_time=time(17, 0)
+            )
+        )
+    conversation = Conversation(
+        business_id=business_id, lead_id=lead_id, channel="chat", status="open"
+    )
+    db.add(conversation)
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation.id))
+    try:
+        result = await get_availability.ainvoke(
+            {"service_type": "Furnace Repair", "date_preference": date_preference}
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    # Slots are listed earliest first, so the old range (starting today) always
+    # led with today or, late in the day, the booking day itself.
+    for too_early in (date.today(), booking_day):
+        assert too_early.strftime("%A %B %-d") not in result, result
+    day_after = booking_day + timedelta(days=1)
+    assert day_after.strftime("%A %B %-d") in result, result

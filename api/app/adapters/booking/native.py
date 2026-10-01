@@ -214,9 +214,12 @@ class NativeCalendarAdapter(BookingAdapter):
         if booking is None or booking.business_id != self.business_id:
             raise LookupError(f"Booking {booking_id} not found")
 
-        if booking.provider_id is not None:
+        # A reschedule may also hand the booking to another provider (see
+        # ReschedulePayload.provider_id); check overlap against whoever gets it.
+        target_provider_id = payload.provider_id or booking.provider_id
+        if target_provider_id is not None:
             await self._raise_if_overlap(
-                booking.provider_id,
+                target_provider_id,
                 payload.start_time,
                 payload.end_time,
                 exclude_booking_id=booking.id,
@@ -224,6 +227,7 @@ class NativeCalendarAdapter(BookingAdapter):
 
         booking.start_time = payload.start_time
         booking.end_time = payload.end_time
+        booking.provider_id = target_provider_id
         try:
             await self.session.flush()
         except IntegrityError as e:

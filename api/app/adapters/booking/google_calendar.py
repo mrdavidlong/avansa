@@ -405,6 +405,11 @@ class GoogleCalendarAdapter(BookingAdapter):
                 "start": {"dateTime": payload.start_time.isoformat(), "timeZone": "UTC"},
                 "end": {"dateTime": payload.end_time.isoformat(), "timeZone": "UTC"},
             }
+            if payload.provider_id is not None:
+                # The event title names the provider, so refresh it on a handover.
+                body = await self._build_event_body_from_db(booking)
+                patch["summary"] = body["summary"]
+                patch["description"] = body["description"]
             service.events().patch(
                 calendarId=self._calendar_id,
                 eventId=booking.external_booking_id,
