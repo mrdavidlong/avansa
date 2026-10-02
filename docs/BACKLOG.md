@@ -1167,6 +1167,31 @@ PRD entry before any build work.
   - **Prompt + redeploy.** It's a prompt and tool-schema change, so it needs
     review and a redeploy of every live Vapi assistant.
 
+- **Customer list the owner can view and edit** (requested 2026-10-01). A
+  `/customers` page listing each business's customers (name, phone, email,
+  address, last contact). Clicking one opens a detail view with their
+  conversations, leads and bookings. The owner can edit name, phone, email
+  and address. The data is already in `customers` (business-scoped). There's
+  no page or API for it yet, and today only the agent's
+  `update_customer_contact` tool changes it.
+  Open questions before scoping:
+  - **"Not a CRM" (PRD §18).** Keep it a contact list that supports the front
+    office: fix a misheard name (pairs with the `name_spelling_unconfirmed`
+    flag from the voice name-confirmation change), see a customer's
+    history. No tags, pipelines or campaigns. Outbound marketing to this list
+    is a separate item (#29) with its own consent rules.
+  - **Editing a phone number.** Phone is how callers and texters get matched
+    to a customer, and SMS opt-outs are keyed on the number. Changing it
+    shouldn't silently move or drop an opt-out. Decide whether a phone edit
+    is allowed, or shown as a warning.
+  - **Duplicates.** The same person can end up as two customers (a call from
+    one number, a chat with no number). A merge action may be needed, but
+    keep it out of the first version.
+  - **Audit trail** (PRD §11). Log who changed what. Owner edits and agent
+    edits should be distinguishable.
+  - **Tenant isolation.** Every query is filtered by `business_id`, with
+    tests that one business can't read or edit another's customers.
+
 ## Original build list (mostly done)
 
 Chat Widget (DONE)
