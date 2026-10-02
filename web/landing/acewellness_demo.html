@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ACE Wellness (DEMO) — Chiropractic &amp; Acupuncture · Kirkland, WA</title>
+  <meta name="robots" content="noindex" />
+  <link rel="icon" href="avansa-icon.svg" type="image/svg+xml" />
+  <style>
+    /* Prospect demo page for ACE Wellness: a simple stand-in built from their
+       public content, with the Avansa chat widget on top. Content mirrors the
+       fact sheet in api/scripts/businesses/ace_wellness.toml. The business runs
+       in calendar mode, so "Book an appointment" opens the chat, and the AI
+       offers and books real slots on the native Avansa calendar. */
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --deep: #17332e;
+      --teal: #2f7d6d;
+      --teal-dk: #22594e;
+      --sage: #eef4f1;
+      --ink: #1f2937;
+      --muted: #5b6472;
+      --line: #dfe8e4;
+    }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+      color: var(--ink);
+      background: #fff;
+      line-height: 1.6;
+    }
+    a { color: inherit; }
+
+    .demo-bar {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px;
+      padding: 8px 16px; background: #111827; color: #f9fafb; font-size: 13px;
+    }
+    .demo-bar strong { color: #fbbf24; }
+    .demo-bar .call { font-weight: 600; text-decoration: none; border-bottom: 1px solid #fbbf24; }
+
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+
+    nav { background: #fff; border-bottom: 1px solid var(--line); }
+    nav .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-block: 16px; }
+    .logo { font-size: 20px; font-weight: 800; color: var(--deep); text-decoration: none; letter-spacing: 0.02em; }
+    .logo span { color: var(--teal); font-weight: 600; }
+    .nav-links { display: flex; flex-wrap: wrap; gap: 20px; font-size: 14px; font-weight: 600; }
+    .nav-links a { text-decoration: none; color: var(--muted); }
+
+    .hero { background: linear-gradient(135deg, var(--deep) 0%, #24564b 100%); color: #fff; }
+    .hero .wrap { padding-block: 76px; }
+    .eyebrow { color: #9fd8c8; font-weight: 700; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; }
+    .hero h1 { font-size: clamp(32px, 5.5vw, 50px); line-height: 1.1; margin: 12px 0 16px; max-width: 760px; }
+    .hero p { font-size: 18px; color: #d3e6e0; max-width: 640px; margin: 0 0 28px; }
+    .stats { display: flex; flex-wrap: wrap; gap: 12px 32px; margin-top: 36px; color: #d3e6e0; font-size: 14px; }
+    .stats strong { display: block; color: #fff; font-size: 24px; line-height: 1.1; }
+    .btn {
+      display: inline-block; padding: 12px 22px; border-radius: 6px; font-weight: 700;
+      text-decoration: none; font-size: 15px; border: 0; cursor: pointer; font-family: inherit;
+    }
+    .btn-light { background: #fff; color: var(--deep); }
+    .btn-ghost { background: transparent; border: 1px solid #8fb9ad; color: #fff; }
+    .btn-teal { background: var(--teal); color: #fff; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
+
+    section { padding-block: 64px; }
+    section.tint { background: var(--sage); }
+    h2 { color: var(--deep); font-size: 28px; margin: 0 0 8px; }
+    .sub { color: var(--muted); margin: 0 0 32px; max-width: 660px; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
+    .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 22px; }
+    .card h3 { margin: 0 0 4px; color: var(--deep); font-size: 17px; }
+    .card p { color: var(--muted); font-size: 15px; margin: 0; }
+    .card ul { color: var(--muted); font-size: 15px; margin: 8px 0 0; padding-left: 18px; }
+    .tag { display: inline-block; font-size: 12px; font-weight: 700; color: var(--teal-dk); background: #dcefe9; border-radius: 999px; padding: 2px 10px; margin-bottom: 8px; }
+
+    .book-callout {
+      margin-top: 28px; padding: 20px 22px; border-radius: 10px;
+      background: var(--deep); color: #fff;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+    }
+    .book-callout p { margin: 0; color: #d3e6e0; }
+    .book-callout strong { color: #fff; }
+
+    .contact-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 32px; }
+    .hours { list-style: none; padding: 0; margin: 0; }
+    .hours li { display: flex; justify-content: space-between; max-width: 260px; border-bottom: 1px dashed var(--line); padding: 4px 0; }
+
+    footer { background: var(--deep); color: #a9c4bc; font-size: 13px; text-align: center; padding: 28px 20px; }
+  </style>
+</head>
+<body>
+  <div class="demo-bar">
+    <span><strong>DEMO</strong> · Avansa AI receptionist for ACE Wellness</span>
+    <span>Call the AI: <a class="call" href="tel:+14252916034">(425) 291-6034</a></span>
+    <span>or chat in the bottom-right corner</span>
+  </div>
+
+  <nav>
+    <div class="wrap">
+      <a class="logo" href="#">ACE <span>Wellness</span></a>
+      <div class="nav-links">
+        <a href="#services">Services</a>
+        <a href="#doctors">Our doctors</a>
+        <a href="#first-visit">First visit</a>
+        <a href="#visit">Visit</a>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="wrap">
+      <div class="eyebrow">Kirkland · Totem Lake · off I-405</div>
+      <h1>Chiropractic and acupuncture, under one roof.</h1>
+      <p>Eastern and Western medicine for back and neck pain, sports and work injuries, car accidents, headaches, stress, and fertility. Each treatment is tailored to you.</p>
+      <div class="btn-row">
+        <button class="btn btn-light" type="button" onclick="window.__avansaChat && window.__avansaChat.open()">Book an appointment</button>
+        <a class="btn btn-ghost" href="tel:+14252916034">Call us</a>
+      </div>
+      <div class="stats">
+        <div><strong>5-star</strong>Yelp, Google &amp; Facebook</div>
+        <div><strong>X-ray</strong>on site</div>
+        <div><strong>Most</strong>insurance accepted</div>
+      </div>
+    </div>
+  </header>
+
+  <section id="services">
+    <div class="wrap">
+      <h2>How we help</h2>
+      <p class="sub">Chiropractic, acupuncture, massage, cupping, and X-rays, for infants through seniors. Cost depends on your condition and the care you need; most insurance plans cover chiropractic care.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>Chiropractic care</h3>
+          <p>Gentle adjustments that restore spinal alignment and nerve function. Posture analysis, scoliosis management, and acute or chronic pain.</p>
+        </div>
+        <div class="card">
+          <span class="tag">Auto &amp; injury</span>
+          <h3>Car accidents &amp; injuries</h3>
+          <p>Whiplash and soft-tissue injuries often show up days or weeks later. Come in even if you feel fine, and bring notes about the accident.</p>
+        </div>
+        <div class="card">
+          <h3>Acupuncture &amp; cupping</h3>
+          <p>Fine, sterile, single-use needles to rebalance Qi. Cupping, Gwa Sha, Tui Na, and moxibustion for tension, pain, and stress.</p>
+        </div>
+        <div class="card">
+          <h3>Fertility &amp; pregnancy</h3>
+          <p>Acupuncture for natural conception, as support during IVF or IUI, and through pregnancy.</p>
+        </div>
+        <div class="card">
+          <h3>Therapeutic massage</h3>
+          <p>Relieves muscle tension, aids healing, and works alongside your chiropractic care. Ask us and the team will call to schedule.</p>
+        </div>
+      </div>
+      <div class="book-callout">
+        <p><strong>Ready to come in?</strong> Our receptionist can find an opening and book it on the spot, day or night.</p>
+        <div class="btn-row">
+          <button class="btn btn-teal" type="button" onclick="window.__avansaChat && window.__avansaChat.open()">Book in chat</button>
+          <a class="btn btn-ghost" href="tel:+14252916034">(425) 291-6034</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="doctors" class="tint">
+    <div class="wrap">
+      <h2>Our doctors</h2>
+      <p class="sub">Male and female doctors, private treatment rooms, and a multi-disciplinary team that works together on your care.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>Dr. Esther Poon, D.C., L.Ac.</h3>
+          <p>Doctor of Chiropractic and Master of Science in Oriental Medicine and Acupuncture. Acupuncture, cupping, herbal support, fertility care, and chiropractic.</p>
+        </div>
+        <div class="card">
+          <h3>Dr. Jules Lin, D.C.</h3>
+          <p>Doctor of Chiropractic with special training in sports injury rehabilitation and the Gonstead, Activator, and Thompson techniques.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="first-visit">
+    <div class="wrap">
+      <h2>Your first visit</h2>
+      <p class="sub">The questions we hear most — or just ask our receptionist.</p>
+      <div class="grid">
+        <div class="card"><h3>Chiropractic</h3><p>A detailed health history and exam first, sometimes with X-rays, so we treat the cause and not just the symptom.</p></div>
+        <div class="card"><h3>Acupuncture</h3><p>A full health history, then treatment. A visit lasts 30 to 90 minutes. Most people find it relaxing.</p></div>
+        <div class="card"><h3>What to wear</h3><p>Loose, comfortable clothing. Eat earlier in the day, but skip a big meal right before acupuncture.</p></div>
+        <div class="card"><h3>Insurance</h3><p>Most insurance is accepted, including auto-accident claims. Call us to check your plan.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="visit" class="tint">
+    <div class="wrap contact-grid">
+      <div>
+        <h2>Visit us</h2>
+        <p>11404 NE 124th Street<br />Kirkland, WA 98034</p>
+        <p>(425) 821-7300 · Free parking</p>
+        <p>Serving Kirkland, Totem Lake, Bellevue, Juanita, Bothell, Woodinville, Kingsgate, and Redmond.</p>
+      </div>
+      <div>
+        <h2>Hours</h2>
+        <ul class="hours">
+          <li><span>Monday</span><span>9:00am – 6:30pm</span></li>
+          <li><span>Tuesday</span><span>Closed</span></li>
+          <li><span>Wednesday</span><span>9:00am – 6:30pm</span></li>
+          <li><span>Thursday</span><span>9:00am – 6:30pm</span></li>
+          <li><span>Friday</span><span>9:00am – 5:00pm</span></li>
+          <li><span>Sat – Sun</span><span>Closed</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    © 2026 ACE Wellness · Kirkland, WA · AI receptionist powered by <a href="/">Avansa</a>
+  </footer>
+
+  <!-- data-business-id matches api/scripts/businesses/ace_wellness.toml. -->
+  <script src="/widget.js" data-business-id="22222222-2222-2222-2222-222222222231"></script>
+</body>
+</html>

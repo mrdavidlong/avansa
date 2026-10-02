@@ -1,0 +1,105 @@
+# ACE Wellness (Kirkland, WA) — prospect demo (facts from their public website, October 2026).
+# Onboard: uv run python scripts/onboard_business.py --spec scripts/businesses/ace_wellness.toml
+#
+# booking_mode is left out on purpose: specs default to the native Avansa
+# calendar, so the agent offers and books real slots with Dr. Esther Poon.
+# Provider, service, and owner ids are derived from business_id (see the script).
+
+business_id = "22222222-2222-2222-2222-222222222231"
+name = "ACE Wellness"
+vertical = "chiropractic"
+business_phone = "+14258217300"
+address = "11404 NE 124th Street, Kirkland, WA 98034"
+service_area_radius_miles = 15
+description = "Multi-disciplinary chiropractic, acupuncture and massage clinic in Kirkland (Totem Lake), off I-405. Every appointment in the catalog is booked with Dr. Esther Poon, a chiropractor and acupuncturist. Dr. Jules Lin is a chiropractor too (no acupuncture) and is not booked online: if a caller asks for Dr. Lin, take a request as a lead and say the team will call to schedule. Massage is with the clinic's massage therapist and is not booked online: take a massage request (name, phone, preferred days and times, areas of pain) as a lead and say the team will call to schedule. Prices are not published: cost depends on the condition and care needed, and most insurance is accepted (including auto-accident claims); the clinic can confirm coverage for a specific plan."
+
+[hours]
+monday = { open = "09:00", close = "18:30" }
+wednesday = { open = "09:00", close = "18:30" }
+thursday = { open = "09:00", close = "18:30" }
+friday = { open = "09:00", close = "17:00" }
+
+[[providers]]
+name = "Dr. Esther Poon"
+skills = ["chiropractic", "acupuncture", "cupping", "fertility_acupuncture"]
+
+# No prices are published ("cost will vary depending on the severity of the
+# condition"), so no service carries one. Durations are estimates: the site
+# only says an acupuncture visit runs 30 to 90 minutes.
+# Providers aren't matched to services by skill yet (docs/BACKLOG.md): any
+# provider can be offered for any service. So Dr. Esther Poon, who does both
+# chiropractic and acupuncture, is the only calendar provider, and Dr. Jules
+# Lin (chiropractic only) and massage are taken as requests the team schedules.
+[[services]]
+name = "New Patient Chiropractic Exam & Adjustment"
+duration_min = 60
+intake_questions = ["main_concern", "how_long_have_you_had_it", "health_insurance"]
+resources = ["chiropractor"]
+
+[[services]]
+name = "Chiropractic Adjustment (returning patient)"
+duration_min = 30
+intake_questions = ["main_concern", "health_insurance"]
+resources = ["chiropractor"]
+
+[[services]]
+name = "Auto Accident or Injury Evaluation"
+duration_min = 60
+intake_questions = ["accident_or_injury_date", "symptoms", "auto_or_health_insurance_claim"]
+resources = ["chiropractor"]
+
+[[services]]
+name = "Acupuncture, New Patient"
+duration_min = 90
+intake_questions = ["main_concern", "health_insurance"]
+resources = ["acupuncturist"]
+
+[[services]]
+name = "Acupuncture or Cupping, Returning Patient"
+duration_min = 60
+intake_questions = ["main_concern", "health_insurance"]
+resources = ["acupuncturist"]
+
+[[services]]
+name = "Fertility or Pregnancy Acupuncture Consultation"
+duration_min = 90
+intake_questions = ["goal_natural_ivf_or_iui_or_pregnancy", "weeks_pregnant_or_cycle_stage", "health_insurance"]
+resources = ["acupuncturist"]
+
+[fact_sheet]
+name = "About ACE Wellness — Doctors, Hours, Services & Insurance"
+text = '''
+ACE Wellness is a multi-disciplinary chiropractic, acupuncture, massage and cupping clinic in Kirkland, WA, combining Eastern and Western medicine. It is conveniently located off I-405 and serves Kirkland, Totem Lake, Bellevue, Juanita, Bothell, Woodinville, Kingsgate, and Redmond. Rated 5 stars on Yelp, Facebook and Google.
+Address: 11404 NE 124th Street, Kirkland, WA 98034. Phone: (425) 821-7300. Free parking.
+Hours: Monday 9am to 6:30pm; closed Tuesday; Wednesday and Thursday 9am to 6:30pm; Friday 9am to 5pm; closed Saturday and Sunday.
+
+Doctors:
+- Dr. Jules Lin, Doctor of Chiropractic (Southern California University of Health Sciences, Los Angeles College of Chiropractic, Dean's List; B.Sc. Toxicology Pre-Med, University of Toronto). Special training in sports injury rehabilitation and the Gonstead, Activator, and Thompson techniques. Member of the Washington State and California Chiropractic Associations. Does chiropractic care only, not acupuncture. Appointments with Dr. Lin are arranged by the team: leave your name, number and preferred times and they call back to book.
+- Dr. Esther Poon, D.C., L.Ac.: Doctor of Chiropractic (Southern California University of Health Sciences) and Master of Science in Oriental Medicine and Acupuncture (South Baylo University), both earned in 2001. Does acupuncture, cupping, Gwa Sha, Tui Na, moxibustion, Chinese herbal supplements, fertility and pregnancy acupuncture, and chiropractic care.
+- Massage is with the clinic's massage therapist, who can coordinate with Dr. Lin. Massage visits are scheduled by the team: leave your name, number and preferred times and they call back to book.
+Male and female doctors; private treatment rooms; X-ray equipment on site.
+
+Services: chiropractic adjustments, acupuncture, massage therapy, cupping, and X-rays. Care for auto accidents, work injuries, sports injuries, pregnancy care, infant through senior care, family health care, acute and chronic pain, posture analysis, and scoliosis management. Common reasons to visit: neck, shoulder, wrist and lower back pain, pinched nerves, herniated discs, headaches, fatigue, insomnia, menstrual pain, infertility, stress, anxiety, depression, and irritable bowel syndrome.
+
+First visits: a chiropractic first visit starts with a detailed case history and an exam, and may include X-rays. An acupuncture first visit includes a full health history and may include checking pulses and tongue; a visit with Dr. Poon lasts 30 to 90 minutes, with needles typically in for 20 to 40 minutes. Only disposable, sterile needles are used. Before acupuncture: wear loose, comfortable clothing, eat a meal earlier in the day but not a large meal right before, and avoid hard workouts or alcohol for up to 6 hours afterward.
+
+Auto accidents: see a chiropractor even if pain hasn't started yet; injuries like whiplash can appear days, weeks or months later. Bring notes on the accident (where the car was hit, how you were seated, symptoms). The chiropractor may take X-rays to check for fractures. Patients say the staff help them deal with insurance companies.
+
+Fertility and pregnancy: Dr. Poon offers acupuncture for natural conception and as support during IVF or IUI, and acupuncture during pregnancy.
+
+Cost and insurance: prices are not published. Cost depends on the condition and the type of care needed. Most insurance is accepted, and most insurance plans cover chiropractic care; call the clinic to confirm coverage for a specific plan. Appointments are prompt, and short- or long-term care is available.
+'''
+
+[website]
+# Every page on their own domain. Facebook and Yelp links are other domains
+# and are left out.
+pages = [
+    "https://ace-wellness.com/",
+    "https://ace-wellness.com/services-offered/",
+    "https://ace-wellness.com/what-is-chiropractic/",
+    "https://ace-wellness.com/what-is-acupuncture/",
+    "https://ace-wellness.com/pregnancy-fertility/",
+    "https://ace-wellness.com/auto-accident-treatment/",
+    "https://ace-wellness.com/testimonials/",
+    "https://ace-wellness.com/our-doctors/",
+]
