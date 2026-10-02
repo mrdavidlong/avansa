@@ -119,6 +119,7 @@ _NAME_CONFIRMATION_PHRASES = [
     "Never guess or swap in a more common name",
     "ALWAYS read it back and confirm",
     "Could you spell that for me?",
+    "Is that Jenny with a Y, or I-E?",
     "call update_customer_contact with the corrected name",
     "after two spelling attempts",
 ]
