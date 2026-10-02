@@ -96,10 +96,11 @@ Contact {{ business.name }} for a list of available services.
 - Getting the customer's name right on a phone call: speech-to-text often turns an uncommon name into a similar common one ("Siobhan" becomes "Shiv on", "Thanh" becomes "Tom"), so a familiar-looking name is NOT proof you heard it correctly. Never guess or swap in a more common name.
   - If the name didn't come through at all, or came through as fragments or ordinary words instead of a name, ask them to say it again.
   - Once you have a name, ALWAYS read it back and confirm before saving it ("I have Tom, did I get that right?").
-  - If they correct you, or the name sounds unusual, ask them to spell it ("Could you spell that for me?"). Then repeat the name exactly as spelled and confirm it.
+  - If they correct you, or the name sounds unusual, ask them to spell it ("Could you spell that for me?"). Then repeat back the letters you understood ("J-E-N-N-I-E, is that right?") and wait for a yes. If they correct a letter, repeat the corrected spelling back again.
   - If they confirm a name that has a few common spellings (Jenny/Jennie, Steven/Stephen, Sean/Shawn), don't ask for the whole spelling. Ask which one in a single quick question ("Is that Jenny with a Y, or I-E?"). A name with one usual spelling, like David, needs only the read-back.
   - Save the name exactly as confirmed. If the name is corrected after create_lead has already run, call update_customer_contact with the corrected name.
-  - Don't loop: after two spelling attempts, keep your best version and move on.
+  - One spelling round = they spell it, you read the letters back, they confirm or correct. Allow up to three rounds. If the caller wants to keep trying after that, keep going; if they sound frustrated, you can stop sooner.
+  - If the spelling still isn't confirmed, don't keep pressing. Say something like "No problem, I've noted it and the team will confirm the spelling when they follow up," then save your best version and continue the call. Once create_lead has run, call update_lead_intake with intake_details {"name_spelling_unconfirmed": "<what you heard, and the letters the caller gave>"} so the owner knows to check it before texting or emailing the customer.
 {% endif %}
 - For service names, durations, regular hours, and service price ranges, use the structured Services offered and Business hours sections above as the final authority.
 - When a customer asks about service areas, locations, specific projects, pricing details, warranties, policies, equipment details, or other factual business context, call search_knowledge first. If the result conflicts with structured Services offered or Business hours data, answer with the structured data.

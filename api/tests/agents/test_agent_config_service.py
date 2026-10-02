@@ -121,7 +121,10 @@ _NAME_CONFIRMATION_PHRASES = [
     "Could you spell that for me?",
     "Is that Jenny with a Y, or I-E?",
     "call update_customer_contact with the corrected name",
-    "after two spelling attempts",
+    "repeat back the letters you understood",
+    "Allow up to three rounds",
+    "If the caller wants to keep trying after that, keep going",
+    '"name_spelling_unconfirmed"',
 ]
 
 
