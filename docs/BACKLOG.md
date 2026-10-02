@@ -860,6 +860,15 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 
 Not fixed yet — each is either a product decision or larger than a demo-day fix.
 
+- **`test_this_week_scan_reports_a_true_count_not_a_hedge` fails late in the
+  day** (CI on PR #43, Friday 2026-10-02 15:36 PT). The test uses the real
+  clock. "this week" reports the first day with openings, and the test expects
+  that day to have more slots than the display limit ("Showing … open times
+  on"). Late in the afternoon only one or two slots are left today, so the
+  tool correctly says "That is every open time on Friday October 2" and the
+  assertion fails. Fix the test, not the tool: pin "now" to a weekday morning
+  in the business's timezone (both `booking_tools` and the native adapter read
+  `datetime.now`), or seed a time window that can't run out today.
 - **Calendar mode offers any provider for any service** (found 2026-10-02
   onboarding ACE Wellness). `get_availability` in both native adapters
   (`app/agents/adapters/native.py` and `app/adapters/booking/native.py`, which
