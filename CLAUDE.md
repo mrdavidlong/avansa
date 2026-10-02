@@ -59,7 +59,10 @@ Building toward an a16z application on May 17.
        book is `send_booking_link`, which surfaces the owner's own scheduling URL
        (`settings_json.booking_link_url`; Calendly, their site, etc.). The tool
        is **channel-aware** (keyed off `current_source`): on a **phone call** it
-       texts the link (and the agent confirms the caller's number first); in
+       texts the link, in a fixed order: name (asked on its own, never in the
+       same turn as the caller-ID check), number, `create_lead`, spoken SMS
+       consent, then send. Placeholder names like "unknown" are stored as no
+       name (`lead_tools.clean_customer_name`). In
        **web chat** there's nothing to text, so it returns the link for the agent
        to paste straight into the conversation (no phone number, no SMS — tool
        log `status="shared_in_chat"`). Texts go through `app.services.sms.send_sms`
