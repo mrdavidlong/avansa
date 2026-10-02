@@ -132,6 +132,24 @@ operational how-to:
 (open-source, self-hostable) is the strongest fallback; **Arize Phoenix** (OSS,
 local-first) is good for RAG/eval; **Helicone** is the lowest-effort proxy option.
 
+### Manual test calls: use fake 555-01xx phone numbers
+
+When you test the AI by phone or chat and it asks for your number, **give a
+number in the 555-0100 to 555-0199 range**, e.g. 425-555-0101, 206-555-0150.
+In US/Canada numbering those are reserved for fiction and never belong to a
+real person, so:
+- they pass the AI's phone-number check (`app/agents/tools/phone.py`),
+- no real stranger can ever get a text or callback from a test (booking links
+  today, and reminders or text-backs later),
+- it's easy to keep test personas apart: bump the last two digits for each one
+  (Susan 0101, Tom 0102, …).
+
+Avoid made-up numbers outside that range, and other people's real numbers:
+prod Twilio is live and texts real phones. Reusing a number by mistake is
+harmless. The same number with a different name becomes a separate customer
+(matching needs phone *and* a compatible name), and the same name links to
+the existing customer, like a real returning caller.
+
 ### Testing & evaluation — by layer
 
 The full explanation — tests vs evals, the golden set, the judge, how to run

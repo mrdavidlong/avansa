@@ -163,7 +163,7 @@ completely separate.
 |---|---|
 | `businesses` | The account/tenant — one row per business. The root every other row hangs off of; holds settings (hours, booking mode, etc.). |
 | `users` | People who log in to operate the business (owner / staff). **Not** the callers. |
-| `customers` | The business's end customers (callers and chatters). De-duplicated by phone number. |
+| `customers` | The business's end customers (callers and chatters). A returning customer is matched on phone number (E.164) **plus a compatible name**; the same number with a clearly different name is a separate customer (shared household phone). |
 | `conversations` | One chat or phone thread between a customer and the AI. |
 | `messages` | The individual turns inside a conversation (each customer / AI / owner utterance). |
 | `leads` | A captured service request — the intake record ("customer X wants service Y"). |
