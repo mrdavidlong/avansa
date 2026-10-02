@@ -1500,6 +1500,37 @@ PRD entry before any build work.
   a lead to it today. Match on caller ID, or on a verified number, before
   changing an existing customer's details.
 
+- **Customers with more than one phone number** (raised 2026-10-01). Today
+  a customer has one `phone`, and customers are matched per business by
+  exact phone (`_find_or_create_customer`). A second number (work cell,
+  spouse's phone, landline) creates a **separate customer record**, so
+  history is split and a callback from the other number isn't recognized.
+  Prod on 2026-10-01: 47 customers, 6 name groups appearing under more
+  than one number (some may be different people with the same first name).
+  Options:
+  | Option | Pros | Cons |
+  |---|---|---|
+  | **A. Keep separate records** (today) | Nothing to build | Split history; a callback on the second number isn't recognized |
+  | B. `primary_phone` + `secondary_phone` columns | Small migration | Caps at two, every lookup has to check both, and a third number means redoing it. Paints us into a corner |
+  | **C. `customer_phones` table** (one row per number: `customer_id`, `phone`, `label`, `is_primary`, `verified_at`; unique per business + phone) | Any number of numbers, every lookup works the same, room for "verified" | A migration, and lookups go through the table |
+  **Recommendation: stay on A for now. Build C (not B) when there's a real
+  need, together with a "merge customers" action** on the customer list
+  (#30). The owner merging two records is the natural moment a second
+  number appears, so no new UI is needed until then. B costs almost as
+  much as C and has to be redone later.
+  **Rules when C is built:**
+  - **Adding a number to an existing customer needs proof:** an owner
+    action in the dashboard, or a verified one-time code (see the callback
+    reschedule item above). Otherwise a caller could attach *their* number
+    to someone else's record, then pass the caller-ID lookup and see or move
+    that person's appointments. `update_customer_contact` today changes a
+    number on the caller's word alone, so it needs the same rule.
+  - **Opt-outs stay per number** (`SmsOptOut`), not per customer. STOP on
+    one number doesn't silence the others; that's how carriers work too.
+  - **Texting:** send to the primary number unless the customer picked
+    another one in this conversation.
+  - **Caller-ID lookup** matches any of the customer's verified numbers.
+
 ## Original build list (mostly done)
 
 Chat Widget (DONE)
