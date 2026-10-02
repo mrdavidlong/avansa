@@ -9,6 +9,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import app.agents.adapters.native as native_adapter_module
 from app.agents.adapters import AvailabilityRequest, BookingPayload, NativeCalendarAdapter
 from app.models import (
     Booking,
@@ -215,7 +216,9 @@ async def test_get_availability_respects_appointment_gap(
 
 
 @pytest.mark.asyncio
-async def test_get_availability_pads_the_lead_time_from_now(db: AsyncSession) -> None:
+async def test_get_availability_pads_the_lead_time_from_now(
+    db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Regression for BACKLOG.md #9: a slot starting a few minutes from now used
     to be offered as long as it was technically in the future — no padding from
     "now" itself, only between existing bookings. Seed a business open all day
@@ -254,6 +257,21 @@ async def test_get_availability_pads_the_lead_time_from_now(db: AsyncSession) ->
     tz = pytz.timezone("America/Los_Angeles")
     today = datetime.now(tz).date()
     tomorrow = today + timedelta(days=1)
+
+    # Freeze "now" at mid-morning on today's real date. With the real clock the
+    # final assertion depended on when CI ran: after ~19:30 local, now + gap
+    # lands too late for a 60-min slot to fit before 23:59, so the first slot
+    # is midnight — over an hour past the boundary. 10:07 also keeps the
+    # boundary (13:07) off the 30-min grid, so the earliest slot (13:30) must
+    # be strictly after it and within 30 minutes.
+    frozen_now = tz.localize(datetime.combine(today, time(10, 7))).astimezone(timezone.utc)
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[override]
+            return frozen_now if tz is None else frozen_now.astimezone(tz)
+
+    monkeypatch.setattr(native_adapter_module, "datetime", FrozenDatetime)
     for weekday in {today.weekday(), tomorrow.weekday()}:
         db.add(
             ProviderAvailability(
@@ -275,7 +293,7 @@ async def test_get_availability_pads_the_lead_time_from_now(db: AsyncSession) ->
         )
     )
 
-    earliest_bookable = datetime.now(timezone.utc) + timedelta(minutes=gap_min)
+    earliest_bookable = frozen_now + timedelta(minutes=gap_min)
     assert slots, "expected at least one slot in the next day"
     for slot in slots:
         assert slot.start > earliest_bookable, (
