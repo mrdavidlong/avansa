@@ -883,12 +883,16 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   hatch mentioned originally, which sidesteps the ambiguity entirely by having the
   agent read the resolved date back to the customer ("just to confirm, that's
   Tuesday the 3rd?") rather than silently picking one meaning.
-- **Long scripts against the prod DB lose their connection.** Indexing prospect
-  knowledge from a laptop hit intermittent `asyncpg ConnectionDoesNotExistError` /
-  `SSLV3_ALERT_BAD_RECORD_MAC` through the Supabase pooler and needed re-runs.
-  `index_pending_sources` in `api/scripts/seed_prospects.py` holds one session for
-  every source; open a fresh session per source and retry a failed source once so a
-  dropped connection costs one page, not the run.
+- **Long scripts against the prod DB lose their connection — mitigated
+  2026-10-02.** Indexing prospect knowledge from a laptop hits intermittent
+  `asyncpg ConnectionDoesNotExistError` / `SSLV3_ALERT_*` errors through the
+  Supabase pooler. `index_pending_sources` in `api/scripts/onboard_business.py`
+  now uses a fresh session per source, waits 5s, retries a failed source once,
+  exits 1 naming any source that failed twice, and picks `failed` sources up
+  again on the next run. It recurred while onboarding the Clubhouse Golf demo
+  (2026-10-02): the FAQ page failed twice back to back (before the pause was
+  added) and the re-run finished it. Root cause (pooler/SSL from a laptop) is
+  not fixed; if it keeps happening, run long ingests from Railway instead.
 - **No automated check that live Vapi assistants match the rendered prompt —
   SHIPPED 2026-09-27.** Vapi assistants are rendered and pushed from a local
   machine, so a template change only reaches a phone line when that business
@@ -1023,14 +1027,111 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   Needs Human on a Lead/Booking/Inbox row and confirm it persists and stays
   consistent across pages) would guard both — needs sign-off to add the
   dependency.
-- **Prospect demo page copy is duplicated from the seed.** The golf, dental, and tax
-  demo pages in `web/landing/` restate hours, prices, and bios from the fact sheets
-  in `api/scripts/seed_prospects.py`. If a prospect's details change, update both.
+- **Prospect demo page copy is duplicated from the seed.** The golf, dental, tax, and
+  Clubhouse Golf demo pages in `web/landing/` restate hours, prices, and bios from the
+  fact sheets in `api/scripts/businesses/*.toml`. If a prospect's details change,
+  update both.
 
 ## Feature requests (not yet scoped)
 
 Ideas from the founder that aren't in PRD V1 scope. Each needs sign-off and a
 PRD entry before any build work.
+
+- **Onboarding API + one-page onboarding form** (requested 2026-10-02). Today a
+  business is onboarded by hand: write a TOML spec, then run
+  `api/scripts/onboard_business.py` (docs/OPERATIONS.md §8). Turn that into a
+  self-serve flow.
+  - **The form (one page).** Owner name, owner mobile, owner email, business name,
+    and website URL. That's all that's required up front.
+  - **What happens on submit.** The API crawls the site (reuse `discover_pages`,
+    same-domain only, as `--discover` does) and indexes the pages into the
+    knowledge base. An LLM then extracts a *draft* for the owner to review:
+    - hours, address, and public phone
+    - a service list with a proposed duration per service
+    - prices **only when the site states them**, otherwise left empty (never guessed)
+    - a suggested booking mode, with the reason shown, for example:
+      - the site links to Calendly, Trackman, Acuity, Square or Vagaro → `booking_link` with that URL
+      - the site lists staff who take appointments → `calendar`
+      - otherwise → `preferred_time`
+  - **Review step.** The owner confirms or edits the draft on one screen before
+    anything goes live. Owner-approval mode stays on per PRD §11, and the AI
+    never answers from an unreviewed draft.
+  - **API shape.**
+    - `POST /onboarding/draft` takes the form fields and returns the draft.
+    - `POST /onboarding` takes the reviewed draft and creates the business,
+      owner and agents.
+    - The request body for `POST /onboarding` should be the `BusinessSpec`
+      model now in `onboard_business.py`. Move it to `app/schemas/` and move
+      `seed_business_records` to `app/services/onboarding.py` so the CLI and
+      the API share one code path, with the CLI as a thin client.
+  - **Open questions.**
+    - Signup and auth: is this behind Supabase sign-up, or staff-only first?
+    - Should the phone line be provisioned automatically? A number costs
+      money, so maybe only after the review step.
+    - How should JavaScript-only sites (like Trackman) be handled, given the
+      crawler sees no content there?
+  - Depends on the owner-contact item below for where the name and phone go.
+- **Keep service prices in sync with the business's website** (requested
+  2026-10-02).
+  - **How it works today.** A structured price on a service
+    (`price_range_min/max`) is shown in the prompt as authoritative. With no
+    price, the agent is told to `search_knowledge`, which answers from the
+    indexed website pages. So yes, there is a website fallback, but both paths
+    can go stale:
+    1. A structured price is a copy; if the site raises it, the agent keeps
+       quoting the old one, and the prompt says structured data wins over the
+       knowledge base.
+    2. Knowledge pages are a snapshot taken at ingest. There's no scheduled
+       re-crawl, only the manual one in the dashboard or `--refresh-knowledge`.
+    3. Fact sheets that restate prices (the PNW Golf and Clubhouse specs do)
+       are a third copy.
+  - **Example.** Clubhouse Golf's "from $55/hr for a limited time" will go stale
+    by design.
+  - **Ideas to brainstorm:**
+    - **(a) Scheduled re-crawl with change detection.** Re-fetch indexed URL
+      sources weekly, hash the content, and re-index only changed pages.
+    - **(b) Price drift alerts.** After a re-crawl, extract prices from the
+      changed pages and compare them with the catalog. Notify the owner
+      ("website says $60, Avansa says $55. Update?") rather than auto-applying,
+      per PRD §11.
+    - **(c) Per-service price source.** A `price_source: catalog | website`
+      field. With `website`, the prompt omits the number and tells the agent
+      to quote the latest crawled page with an "as of <date>" caveat.
+    - **(d) Agent wording.** When a price came from the knowledge base, add
+      "prices can change; the booking page shows the current rate". For
+      booking-link businesses, point to the live rate on the booking page.
+    - **(e) Authoring rule.** Never restate prices in fact sheets; keep one
+      copy.
+  - (a) + (b) is probably the right core; (c) is the escape hatch for
+    businesses that change prices often.
+- **Owner contact details in the data model** (requested 2026-10-02). There's
+  nowhere to record who the owner is. `users` has only `email` (the login),
+  `role` and `auth_provider_id`. The owner's mobile for SMS alerts lives
+  separately in `settings_json.notification_phone`, and the customer-facing
+  contact email isn't stored at all. For example, the AI can't give out
+  Clubhouse's info@ address except from the knowledge base.
+  - **Proposal:**
+    - `users.full_name` (one field, not first and last). Names don't split
+      cleanly across cultures (mononyms, family-name-first, multi-part
+      surnames), and every planned use is display or greeting. If the app
+      ever needs "Hi Dave", add an optional `preferred_name` rather than
+      parsing.
+    - `users.phone` (E.164). This is the person's own number. Default
+      `notification_phone` to it, but keep them separate, since alerts may go
+      to a front-desk phone.
+    - Owner email stays the existing login `users.email`.
+    - Add `businesses.contact_email` (customer-facing, e.g. info@) and show it
+      in the prompt's Contact section next to `business_phone`.
+  - **Surfaces:**
+    - Alembic migration (nullable columns; review-hold)
+    - `UserOut`/`BusinessOut` schemas
+    - Settings → Profile (name, phone) and Settings → Business (contact email)
+    - team invites (name on invite)
+    - the onboarding spec (`owner_name`, `owner_phone`, `contact_email`)
+    - the onboarding form above
+    - owner SMS alerts (use the name in greetings)
+  - **Privacy.** Owner phone and name are internal only. Only `contact_email`
+    and `business_phone` are ever given to customers.
 
 - **AI scribe on the booking detail page** (requested 2026-10-01). A button on
   `/bookings/{id}` that records the appointment (in person or the Meet call),

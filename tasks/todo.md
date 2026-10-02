@@ -149,3 +149,18 @@ structurally impossible to repeat" follow-up.
       - Confirmed working via deploy logs: `Starting Container` → alembic
         migration lines → `Stopping Container` → the real app container
         builds fresh and starts.
+
+---
+
+# Todo — reusable onboarding script + Clubhouse Golf demo (2026-10-02)
+
+Branch `feat/onboard-business-script`. Run straight through; PR stops for review.
+
+- [x] `api/scripts/onboard_business.py` (TOML spec → business) + `--discover`
+- [x] Move PNW Golf / Sunrise / Sam into `api/scripts/businesses/*.toml`; drop seed_prospects.py
+- [x] Clubhouse spec (booking_link mode, Trackman link), tests green
+- [x] Seed dev + sanity-check the chat agent
+- [x] Demo page `web/landing/clubhousegolf_demo.html` + home-page link
+- [x] Docs: onboarding command + args (OPERATIONS.md), backlog items (form, API+page, pricing sync)
+- [x] Prod: seed, provision 425 number, verify assistant
+- [ ] PR (review-hold)

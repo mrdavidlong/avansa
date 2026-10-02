@@ -42,7 +42,7 @@ make dev            # API with autoreload
 make test           # pytest
 make migrate        # alembic upgrade head
 make seed           # insert the sample business
-uv run python scripts/seed_prospects.py   # prospect demos (golf, dental, tax); prod-safe, see its docstring
+uv run python scripts/onboard_business.py --all   # every business spec in scripts/businesses/ (prod-safe; see §8)
 psql avansa         # open the dev DB directly (for the SQL in §3/§4)
 ```
 
@@ -265,3 +265,91 @@ Known things that aren't built yet, so nobody mistakes them for working:
   generates or sends them.
 - **Google Calendar subscription auto-renew** — renewal piggy-backs on incoming
   pings; a proactive job is needed so inbound sync can't silently lapse.
+
+---
+
+## 8. Onboarding a business
+
+[`api/scripts/onboard_business.py`](../api/scripts/onboard_business.py) stands up
+a business from **one TOML spec file** in
+[`api/scripts/businesses/`](../api/scripts/businesses/). The spec holds what an
+owner would otherwise type into Settings: hours, booking mode (and booking
+link), service catalog with durations and prices, bookable providers, a curated
+fact sheet, and the exact website pages to index into the knowledge base. Two
+specs to copy from:
+
+- `clubhouse_golf.toml`: `booking_link` mode, no providers (bays booked on Trackman).
+- `pnw_golf.toml`: `calendar` mode with two bookable instructors.
+
+The script is **prod-safe**: it touches only the businesses in the specs you
+pass, and it's idempotent. A re-run converges the rows and skips pages already
+indexed.
+
+### Steps
+
+All commands run from `api/`.
+
+1. **Find the business's own pages.** This touches no database. Links to other
+   domains (Instagram, booking vendors, etc.) are dropped:
+   ```bash
+   uv run python scripts/onboard_business.py --discover https://theclubhousegolfstudiowa.com/
+   ```
+   It prints a ready-to-paste `[website]` block and a fresh `business_id`.
+   Drop pages that aren't worth indexing (legal boilerplate, blog spam).
+2. **Write `scripts/businesses/<slug>.toml`.** Copy the closest example spec. Rules:
+   - Pick a `booking_mode`: `none`, `preferred_time`, `booking_link` (needs
+     `booking_link_url`) or `calendar` (needs at least one `[[providers]]`).
+   - Only list things a customer can actually *book* as `[[services]]`. Put
+     "coming soon" programs, memberships and policies in the fact sheet. The
+     agent treats the catalog as authoritative and will happily "sign people
+     up" for anything listed there.
+   - Prices: set `price_min` alone for "from $X", or leave both empty when the
+     business doesn't publish one. Without a price, the agent answers price
+     questions from the knowledge base (see the BACKLOG item on keeping prices
+     in sync with the website).
+   - Service, provider and owner ids may be omitted. They're derived from
+     `business_id`, so they stay stable across runs and environments.
+3. **Validate and run in dev**, then try it in chat (`/api/v1/chat/message`
+   with the `business_id`):
+   ```bash
+   uv run pytest tests/test_onboard_business.py   # loads + validates every spec
+   uv run python scripts/onboard_business.py --spec scripts/businesses/<slug>.toml
+   ```
+4. **Run against prod**, then give the business a phone line:
+   ```bash
+   set -a; . ./.env.prod; set +a
+   uv run python scripts/onboard_business.py --spec scripts/businesses/<slug>.toml
+   uv run python scripts/provision_phones.py --business-id <business_id> --area-code 425
+   uv run python scripts/check_vapi_drift.py        # expect drifted=0
+   ```
+   If a page fails to index (the Supabase pooler drops long connections),
+   the script retries it once. If it still fails, the script exits 1 and
+   names the page; re-run the same command to finish it.
+5. **Optional demo page:** copy `web/landing/clubhousegolf_demo.html`, set
+   `data-business-id`, and add a card to the `#demo-sites` section of
+   `web/landing/index.html`.
+
+### Arguments
+
+| Argument | Meaning |
+|---|---|
+| `--spec PATH` | Spec to onboard. Repeat to onboard several. |
+| `--all` | Onboard every `*.toml` in `scripts/businesses/`. |
+| `--discover URL` | Print the site's same-domain pages for a new spec (no DB writes). |
+| `--refresh-knowledge` | Delete and re-fetch the website pages of the businesses being onboarded (use after the business updates its site). |
+
+Exactly one of `--spec`, `--all` or `--discover` is required.
+
+### What re-running does (and doesn't) change
+
+- **Converged from the spec:** name, phone, timezone, hours, booking mode,
+  address, services (by id), providers and their availability, and the fact
+  sheet. A changed fact sheet replaces the old one.
+- **Never removed:** Vapi assistant and phone keys, a `booking_link_url` the
+  owner saved in Settings, and services that exist in the DB but not in the
+  spec. These are reported as `⚠ services in the DB but not in the spec`.
+  Delete them by hand if they're really gone, after checking that no bookings
+  point at them.
+- **After changing a business that already has a phone line,** redeploy its
+  assistant so the voice prompt picks up the change:
+  `uv run python scripts/deploy_vapi_assistant.py --business-id <id>`.
