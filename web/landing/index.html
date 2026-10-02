@@ -127,6 +127,25 @@
     .btn-secondary:hover { border-color: var(--brand); color: var(--brand); }
     .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none !important; box-shadow: none !important; }
 
+    /* ── DEMO VIDEOS ──────────────────────────────── */
+    /* One player with a tab per industry, so a second video adds breadth
+       without a second wall of video. Loom's embed is 4:3. */
+    .video-section { background: linear-gradient(180deg, #f8fbff 0%, #ffffff 100%); }
+    .video-tabs { display: flex; justify-content: center; gap: 8px; margin: -24px 0 24px; flex-wrap: wrap; }
+    .video-tab {
+      font: inherit; font-size: 15px; font-weight: 600; padding: 10px 18px; border-radius: 999px;
+      border: 1px solid var(--line); background: #fff; color: var(--text-soft); cursor: pointer; transition: all .15s;
+    }
+    .video-tab:hover { border-color: var(--brand); color: var(--brand); }
+    .video-tab[aria-selected="true"] { background: var(--brand); border-color: var(--brand); color: #fff; }
+    .video-frame {
+      position: relative; max-width: 760px; margin: 0 auto; aspect-ratio: 4 / 3;
+      border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line);
+      box-shadow: var(--shadow-lg); background: #0b1a36;
+    }
+    .video-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+    .video-caption { text-align: center; color: var(--muted); font-size: 14px; margin-top: 16px; }
+
     /* ── HERO PRODUCT PREVIEW (unchanged from v1) ───── */
     .hero-preview {
       max-width: 1000px; margin: 0 auto; border-radius: 16px; box-shadow: var(--shadow-lg);
@@ -395,6 +414,7 @@
       </a>
       <div class="nav-links">
         <a href="#problem">Problem</a>
+        <a href="#watch">Watch demo</a>
         <a href="#demo">Live demo</a>
         <a href="#demo-sites">Demo sites</a>
         <a href="#how">How it works</a>
@@ -423,6 +443,7 @@
           Try a live demo
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
         </a>
+        <a href="#watch" class="btn btn-secondary">Watch the 4-min demo</a>
         <a href="/demo" class="btn btn-secondary">See chat widget demo</a>
       </div>
 
@@ -490,6 +511,31 @@
           </main>
         </div>
       </div>
+    </div>
+  </section>
+
+  <!-- DEMO VIDEOS: a recorded walkthrough for visitors who'd rather watch than talk -->
+  <section class="section video-section" id="watch">
+    <div class="section-inner">
+      <div class="section-tag">Watch it work</div>
+      <h2 class="section-title">See a real call become a booking.</h2>
+      <p class="section-sub">
+        A 4-minute walkthrough: a customer calls, the AI answers, takes the details, and books the appointment, then the owner sees everything in the dashboard.
+      </p>
+      <div class="video-tabs" role="tablist" aria-label="Demo videos by industry">
+        <button class="video-tab" role="tab" aria-selected="true" aria-controls="demo-video"
+                data-src="https://www.loom.com/embed/ad12ea6f2481490d9a6554dfce37405c?hideEmbedTopBar=true&amp;hide_owner=true&amp;hide_share=true"
+                data-caption="Heating &amp; cooling company · 3:50">🔧 Home services (HVAC)</button>
+        <button class="video-tab" role="tab" aria-selected="false" aria-controls="demo-video"
+                data-src="https://www.loom.com/embed/06fe48a0ddc44f0faac8b56d00520823?hideEmbedTopBar=true&amp;hide_owner=true&amp;hide_share=true"
+                data-caption="Optometry practice · 3:40">👓 Optometry</button>
+      </div>
+      <div class="video-frame">
+        <iframe id="demo-video" title="Avansa demo video"
+                src="https://www.loom.com/embed/ad12ea6f2481490d9a6554dfce37405c?hideEmbedTopBar=true&amp;hide_owner=true&amp;hide_share=true"
+                loading="lazy" allow="fullscreen" allowfullscreen></iframe>
+      </div>
+      <p class="video-caption" id="demo-video-caption">Heating &amp; cooling company · 3:50</p>
     </div>
   </section>
 
@@ -1044,6 +1090,22 @@
   </script>
 
   <!-- Point the Sign in link at the local dashboard when serving from localhost. -->
+  <script>
+    // Demo video tabs: swap the single Loom player between industries.
+    (function () {
+      var frame = document.getElementById('demo-video');
+      var caption = document.getElementById('demo-video-caption');
+      var tabs = document.querySelectorAll('.video-tab');
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          if (tab.getAttribute('aria-selected') === 'true') return;
+          tabs.forEach(function (t) { t.setAttribute('aria-selected', String(t === tab)); });
+          frame.src = tab.dataset.src;
+          caption.textContent = tab.dataset.caption;
+        });
+      });
+    })();
+  </script>
   <script>
     (function () {
       var host = location.hostname;
