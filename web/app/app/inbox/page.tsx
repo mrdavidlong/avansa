@@ -7,6 +7,11 @@ import { EscalationToggle } from "@/components/escalation-toggle";
 import { requireAuth } from "@/lib/require-auth";
 import { SENTIMENT_ORDER, sentimentPresentation } from "@/lib/sentiment";
 
+// How long after a phone call closes the Inbox shows "Processing…" for a
+// missing score/transcript. End-of-call processing normally lands in well
+// under a minute; 5 minutes leaves room for slow webhooks and LLM latency.
+const END_OF_CALL_PROCESSING_WINDOW_MS = 5 * 60 * 1000;
+
 const channelLabels: Record<string, string> = {
   chat: "Chat",
   phone: "Phone",
@@ -144,9 +149,19 @@ function SentimentCell({
  * conversation channel that's always scored automatically. Chat's lazy,
  * score-on-open model has no equivalent transient window: a "—" there really
  * does mean "nobody has opened it yet."
+ *
+ * Bounded by END_OF_CALL_PROCESSING_WINDOW_MS after the conversation's last
+ * update (the end-of-call webhook closes it, which bumps updated_at). Past that,
+ * a missing score means the eager scoring never ran (a call from before it
+ * shipped) or failed — neither is "in flight", and the webhook doesn't retry,
+ * so the row falls back to the "open to score" dash instead of claiming
+ * "Processing…" forever.
  */
 function isEndOfCallProcessingPending(conversation: Partial<Conversation>) {
-  return conversation.channel === "phone" && conversation.status === "closed";
+  if (conversation.channel !== "phone" || conversation.status !== "closed") return false;
+  if (!conversation.updated_at) return false;
+  const closedAgoMs = Date.now() - new Date(conversation.updated_at).getTime();
+  return closedAgoMs < END_OF_CALL_PROCESSING_WINDOW_MS;
 }
 
 function conversationTitle(conversation: Partial<Conversation>) {

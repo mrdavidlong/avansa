@@ -121,6 +121,21 @@ and #21 by number, so the existing numbering can't shift.)
   FastAPI `BackgroundTask` after each chat turn; copy `_run_ingest` in
   `api/app/api/v1/knowledge.py:273`, which opens its own `AsyncSessionLocal`
   because the request session is already closed by then.
+- **~~Inbox "Processing…" has no time bound~~ — FIXED 2026-10-01.**
+  `isEndOfCallProcessingPending` (`web/app/app/inbox/page.tsx`) was just
+  `channel === "phone" && status === "closed"`, so any closed phone call with
+  no sentiment read as "Processing…" forever: every call from before eager
+  end-of-call scoring shipped (2026-09-27, `544f411`) that nobody had opened,
+  and any call whose end-of-call scoring failed (the webhook logs
+  `vapi.end_of_call.sentiment_error` / `score_conversation_sentiment.llm_error`
+  and doesn't retry). Found on PNW Golf (lead `f01f3ec4…`, a 2026-09-15 call).
+  Fix: the label now only shows within `END_OF_CALL_PROCESSING_WINDOW_MS`
+  (5 min) of the conversation's `updated_at`, then falls back to "—". Prod was
+  backfilled the same day with `scripts/backfill_sentiment.py` (all businesses:
+  118 scored, 0 failed). The only ones left unscored are hang-ups with no
+  customer turn, which by design never get a score. Still open: a
+  failed end-of-call score isn't retried. It now shows "—" and gets scored
+  when the owner opens it, but nothing re-scores it in the background.
 - **Overview KPI tile** — avg sentiment / negative-conversation count this week.
   Needs the column promotion first.
 - **Stamp scores with a prompt version, and re-score when it changes — SHIPPED
