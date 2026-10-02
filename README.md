@@ -248,6 +248,22 @@ deploy gate. Needs repo secrets `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and
 Neither `ci.yml` job runs `ruff`, `mypy`, or `pnpm lint` (pre-existing lint/type debt
 tracked in `docs/BACKLOG.md`).
 
+**How a change reaches `main`:**
+
+1. Work on a branch and open a PR against `main`. `ci.yml` runs on the PR,
+   and Vercel posts preview deploys for the dashboard and landing page.
+2. **Wait for every check to go green before merging.** This repo is a
+   private repo on GitHub's free plan, so branch protection and rulesets aren't
+   available (the API returns 403). Nothing stops a merge while CI is red or
+   still running, so whoever merges is the gate.
+3. Merging is a push to `main`. `ci.yml` runs again on the merge commit, and
+   that run is the one Railway waits on (below). If main goes red, fix it with
+   a follow-up PR rather than reverting by hand. Nothing on Railway deploys
+   until main is green again.
+
+Merging to `main` **is** deploying to prod: Vercel ships immediately and
+Railway ships once CI is green.
+
 **What actually gates a deploy:**
 
 - **API (Railway)** — "Wait for CI" is on, so Railway holds a push's deploy
