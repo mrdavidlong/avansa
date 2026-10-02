@@ -1131,6 +1131,42 @@ PRD entry before any build work.
     already, so a native view matters most for `calendar` mode without
     Google.
 
+- **Transfer the call to a person when the caller asks for one**
+  (requested 2026-10-01). The owner sets a transfer number in Settings. When
+  a caller asks for a human, the AI transfers the live call to that number
+  instead of only promising a callback. Today `handoff_to_human` just logs
+  the escalation and says the team will follow up (ARCHITECTURE.md lists
+  "live call transfer" as V1.5, not built). It's the phone half of the
+  "Human takeover" item above.
+  Open questions before scoping:
+  - **Mechanism.** Vapi has a built-in `transferCall` tool that takes a list
+    of allowed destinations. Add it to the assistant only when the business
+    has a transfer number set, the same way booking tools depend on
+    booking_mode, and refuse it server-side otherwise.
+  - **Forwarding loops.** Most businesses forward unanswered calls *to*
+    Avansa (PRD §8.8). If the transfer number is the business's main line,
+    the call rings, isn't answered, and comes straight back to the AI. The
+    transfer number has to be a direct line (an owner or staff cell), and
+    Settings should warn if it matches the business's public number.
+  - **When nobody answers.** Owners may be on a job. Decide what happens if
+    the transfer isn't picked up, ideally a return to the AI, which takes a
+    message and still files the escalation, rather than a dead line or
+    voicemail. Check what Vapi supports here.
+  - **Business hours.** Offer the transfer only during hours, or let the
+    owner choose. After hours, keep today's callback flow.
+  - **Warm vs. cold transfer.** Cold just connects the call. Warm has the AI
+    brief the owner first ("Jenny calling about a broken AC, already
+    booked for Tuesday"). Start cold, and log the warm version as a
+    follow-up.
+  - **Record keeping.** Keep the transcript up to the transfer, mark the
+    conversation as transferred (an escalation trigger such as
+    `transferred`), and send the owner the usual escalation alert as a
+    fallback.
+  - **Cost.** Minutes on a transferred call are still billed by Vapi and the
+    carrier.
+  - **Prompt + redeploy.** It's a prompt and tool-schema change, so it needs
+    review and a redeploy of every live Vapi assistant.
+
 ## Original build list (mostly done)
 
 Chat Widget (DONE)
