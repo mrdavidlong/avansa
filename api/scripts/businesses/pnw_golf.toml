@@ -1,0 +1,116 @@
+# Pacific Northwest Golf Centers — prospect demo (facts from their public website, September 2026).
+# Onboard: uv run python scripts/onboard_business.py --spec scripts/businesses/pnw_golf.toml
+
+business_id = "22222222-2222-2222-2222-222222222227"
+owner_user_id = "11111111-1111-1111-1111-111111111117"
+name = "Pacific Northwest Golf Centers"
+vertical = "golf_instruction"
+business_phone = "+14259682477"
+address = "8635 154th Avenue NE, Suite 130, Redmond, WA 98052"
+service_area_radius_miles = 20
+# Native Avansa calendar — no Google Calendar integration for demos.
+booking_mode = "calendar"
+
+[hours]
+monday = { open = "08:00", close = "18:00" }
+tuesday = { open = "08:00", close = "20:00" }
+wednesday = { open = "08:00", close = "20:00" }
+thursday = { open = "08:00", close = "20:00" }
+friday = { open = "08:00", close = "20:00" }
+saturday = { open = "08:00", close = "17:00" }
+sunday = { open = "09:00", close = "17:00" }
+
+[[providers]]
+id = "33333333-3333-3333-3333-333333333371"
+name = "Jeffrey Clay"
+skills = ["golf_lessons", "junior_lessons", "club_fitting"]
+
+[[providers]]
+id = "33333333-3333-3333-3333-333333333372"
+name = "Tanner Clarke"
+skills = ["golf_lessons", "junior_lessons", "club_fitting", "club_building"]
+
+[[services]]
+id = "44444444-4444-4444-4444-444444444471"
+name = "Intro Golf Lesson (45 min)"
+duration_min = 45
+price_min = 125.00
+price_max = 125.00
+intake_questions = ["skill_level", "golf_goals", "how_often_you_play"]
+resources = ["instructor"]
+
+[[services]]
+id = "44444444-4444-4444-4444-444444444472"
+name = "Individual Golf Lesson (45 min)"
+duration_min = 45
+price_min = 200.00
+price_max = 200.00
+intake_questions = ["skill_level", "golf_goals", "area_to_work_on"]
+resources = ["instructor"]
+
+[[services]]
+id = "44444444-4444-4444-4444-444444444473"
+name = "Junior Golf Lesson (30 min)"
+duration_min = 30
+price_min = 120.00
+price_max = 120.00
+intake_questions = ["junior_age", "skill_level", "golf_goals"]
+resources = ["instructor"]
+
+[[services]]
+id = "44444444-4444-4444-4444-444444444474"
+name = "Club Fitting (1 hour, one part of the bag)"
+duration_min = 60
+price_min = 100.00
+price_max = 100.00
+intake_questions = ["clubs_to_fit", "current_clubs", "handicap"]
+resources = ["club_fitter"]
+
+[[services]]
+id = "44444444-4444-4444-4444-444444444475"
+name = "Full Bag Club Fitting (2 hours, no putter)"
+duration_min = 120
+price_min = 200.00
+price_max = 200.00
+intake_questions = ["current_clubs", "handicap", "preferred_brands"]
+resources = ["club_fitter"]
+
+[[services]]
+id = "44444444-4444-4444-4444-444444444476"
+name = "Full Bag Club Fitting with Putter (2.5 hours)"
+duration_min = 150
+price_min = 250.00
+price_max = 250.00
+intake_questions = ["current_clubs", "handicap", "preferred_brands"]
+resources = ["club_fitter"]
+
+[fact_sheet]
+name = "About Pacific Northwest Golf Centers \u2014 Instructors, Hours & Booking"
+text = '''
+Pacific Northwest Golf Centers (PNW Golf Centers) is an indoor golf instruction, practice, and club fitting center serving Redmond, Bellevue, and the greater Seattle area. Proud members of the PGA of America. It is the only public facility in the Pacific Northwest where anyone can practice on PGA Tour-level TrackMan 4 simulators.
+Address: 8635 154th Avenue NE, Suite 130, Redmond, WA 98052. Phone: 425-968-2477.
+Hours: Monday 8am-6pm, Tuesday-Friday 8am-8pm, Saturday 8am-5pm, Sunday 9am-5pm.
+
+Instructors you can book through this line:
+- Jeffrey (Jeff) Clay — Owner, Class A PGA Instructor, Master Club Fitter. 20+ years teaching; former Head Professional at TPC Snoqualmie Ridge.
+- Tanner Clarke — PGA Director of Instruction, Master Club Fitter & Builder. Has taught over 20,000 lessons, works with golfers of all ages including junior tournament players.
+Other team members (Peter Birkner, Kyle Guthrie, Evan Rodeberg, Joanne Foreman, and physical therapist Matt Sato) can be requested — take a message and the team will follow up.
+
+Lesson rates with Jeff or Tanner: Intro lesson (45 min) $125; individual lesson (45 min) $200; 3-lesson package $540; 5-lesson package $800; 10-lesson package $1,400; junior lesson (30 min) $120. Every lesson uses TrackMan 4 and video, and swing data is saved to the student's free TrackMan account.
+Club fitting: $100 for 1 hour (one part of the bag), $200 for 2 hours (whole bag, no putter), $250 for 2.5 hours (whole bag with putter). Part or all of the fitting fee is credited toward clubs bought through PNW Golf Centers (50% under $750, 100% over $750).
+Practice: $25 for 30 minutes, $40 for 1 hour, $350 for a 10-hour package. Monthly memberships run $375-$600 with a 3-month minimum.'''
+
+[website]
+pages = [
+    "https://pnwgolfcenters.com/",
+    "https://pnwgolfcenters.com/our-team-culture/",
+    "https://pnwgolfcenters.com/rates/",
+    "https://pnwgolfcenters.com/golf-lessons/",
+    "https://pnwgolfcenters.com/club-fitting/",
+    "https://pnwgolfcenters.com/club-building-repair/",
+    "https://pnwgolfcenters.com/golf-simulator-installation/",
+    "https://pnwgolfcenters.com/technology/",
+    "https://pnwgolfcenters.com/corporate-events/",
+    "https://pnwgolfcenters.com/gift-cards/",
+    "https://pnwgolfcenters.com/contact/",
+]

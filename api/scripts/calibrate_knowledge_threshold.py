@@ -10,7 +10,7 @@ to ``MIN_KNOWLEDGE_SIMILARITY`` in app/agents/tools/search_knowledge.py and in
 docs/EVALS.md.
 
 Needs Postgres with pgvector and embedded chunks (the dev DB after
-``make seed`` + ``scripts/seed_prospects.py``) and OPENAI_API_KEY. Read-only.
+``make seed`` + ``scripts/onboard_business.py --all``) and OPENAI_API_KEY. Read-only.
 
 Usage (from api/)::
 

@@ -1,0 +1,96 @@
+# Sam Income Tax — prospect demo (facts from their public website, September 2026).
+# Onboard: uv run python scripts/onboard_business.py --spec scripts/businesses/sam_income_tax.toml
+
+business_id = "22222222-2222-2222-2222-222222222229"
+owner_user_id = "11111111-1111-1111-1111-111111111119"
+name = "Sam Income Tax"
+vertical = "tax_accounting"
+business_phone = "+12063222226"
+address = "4005 Factoria Square Mall SE, Bellevue, WA 98006"
+service_area_radius_miles = 25
+# Native Avansa calendar — no Google Calendar integration for demos.
+booking_mode = "calendar"
+
+[hours]
+monday = { open = "10:00", close = "18:00" }
+tuesday = { open = "10:00", close = "18:00" }
+wednesday = { open = "10:00", close = "18:00" }
+thursday = { open = "10:00", close = "18:00" }
+friday = { open = "10:00", close = "18:00" }
+saturday = { open = "10:00", close = "18:00" }
+sunday = { open = "10:00", close = "16:00" }
+
+[[providers]]
+id = "33333333-3333-3333-3333-333333333391"
+name = "Man Sam"
+skills = ["individual_tax", "business_tax", "tax_planning", "bookkeeping", "payroll"]
+
+[[services]]
+id = "44444444-4444-4444-4444-444444444491"
+name = "Free Consultation (new clients)"
+duration_min = 30
+price_min = 0.00
+price_max = 0.00
+intake_questions = ["what_you_need_help_with", "individual_or_business"]
+resources = ["tax_preparer"]
+
+[[services]]
+id = "44444444-4444-4444-4444-444444444492"
+name = "Individual Tax Return Preparation"
+duration_min = 60
+intake_questions = ["filing_status", "income_types", "prior_year_return_available", "tax_years"]
+resources = ["tax_preparer"]
+
+[[services]]
+id = "44444444-4444-4444-4444-444444444493"
+name = "Business Tax Return Preparation"
+duration_min = 90
+intake_questions = ["business_entity_type", "tax_years", "bookkeeping_software"]
+resources = ["tax_preparer"]
+
+[[services]]
+id = "44444444-4444-4444-4444-444444444494"
+name = "Tax Planning Consultation"
+duration_min = 60
+intake_questions = ["individual_or_business", "planning_goals"]
+resources = ["tax_preparer"]
+
+[[services]]
+id = "44444444-4444-4444-4444-444444444495"
+name = "Bookkeeping & Payroll Consultation"
+duration_min = 45
+intake_questions = ["business_entity_type", "number_of_employees", "bookkeeping_software"]
+resources = ["tax_preparer"]
+
+[fact_sheet]
+name = "About Sam Income Tax \u2014 Services, Hours & How to Work With Us"
+text = '''
+Sam Income Tax is a tax preparation and accounting firm in Bellevue, WA serving individuals, self-employed people, and small and medium-size businesses. Man Sam is the firm's tax professional and handles appointments. The firm is accepting new clients and offers a free consultation.
+Office: 4005 Factoria Square Mall SE, Bellevue, WA 98006 (inside Factoria Mall).
+Phone: (206) 322-2226 or (206) 778-3361. Email: pro@samincometax.com.
+Hours (year-round): Monday-Saturday 10am-6pm, Sunday 10am-4pm. Appointments preferred; extended-hour appointments available on request during tax season. Closed on all holidays.
+
+Ways to work with the firm: (1) mail in or drop off documents at the office, (2) email documents to pro@samincometax.com, (3) upload documents through the secure client portal (registration approval is faster if you let the office know), (4) virtual appointments over Zoom or Microsoft Teams (appointment only), or (5) visit the office (appointment preferred). A tax organizer can be started online before the appointment.
+
+Services for individuals: individual tax return preparation with e-file and direct deposit, extensions, estimated tax calculations for the self-employed, tax planning and tax-saving strategies, and help resolving mistakes or problems with the IRS.
+Services for businesses: federal and state business tax returns, sales tax and payroll tax compliance, entity selection (S-Corp, C-Corp, LLC), profit and loss statements, bookkeeping (accounts payable/receivable, bank reconciliations, general ledger, clean-up, 1099s/1096), payroll processing, and QuickBooks help.
+Pricing: not published online; fees depend on the complexity of the return or engagement and are discussed at the free consultation.'''
+
+[website]
+pages = [
+    "http://www.samincometax.com/index.php",
+    "http://www.samincometax.com/firmprofile.php",
+    "http://www.samincometax.com/contact.php",
+    "http://www.samincometax.com/indservices.php",
+    "http://www.samincometax.com/taxprep1.php",
+    "http://www.samincometax.com/taxprep-business.php",
+    "http://www.samincometax.com/taxplanning.php",
+    "http://www.samincometax.com/taxstrategies-individuals.php",
+    "http://www.samincometax.com/taxstrategies-businessowners.php",
+    "http://www.samincometax.com/BookkeepingServices.php",
+    "http://www.samincometax.com/payrollservice.php",
+    "http://www.samincometax.com/smallbiz.php",
+    "http://www.samincometax.com/taxrefunds.php",
+]
+extra_strip_selectors = ["#sidebar", "#sticky", ".modal"]
+name_pages_by_heading = true

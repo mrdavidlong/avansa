@@ -1,0 +1,81 @@
+# The Clubhouse Golf Studio — prospect demo (facts from their public website, October 2026).
+# Onboard: uv run python scripts/onboard_business.py --spec scripts/businesses/clubhouse_golf.toml
+#
+# Bays are booked on Trackman, so the agent runs in booking_link mode: it never
+# books itself, it shares the Trackman link (texted on a call, pasted in chat).
+# Provider, service, and owner ids are derived from business_id (see the script).
+
+business_id = "22222222-2222-2222-2222-222222222230"
+name = "The Clubhouse Golf Studio"
+vertical = "golf_entertainment"
+business_phone = "+14256962130"
+address = "17980 Redmond Way, Suite 100, Redmond, WA 98052"
+service_area_radius_miles = 20
+description = "Locally owned indoor golf studio on Redmond Way with five Trackman simulator bays and 500+ real courses. Only simulator bay time is booked online through the Trackman booking link. Group events and private buyouts are quoted and arranged by the team (take the request: date, headcount, occasion). Leagues and tournaments are coming soon, with no dates posted yet."
+booking_mode = "booking_link"
+booking_link_url = "https://booking.trackmangolf.com/venues/the-clubhouse-golf-studio/booking"
+
+[hours]
+monday = { open = "08:00", close = "22:00" }
+tuesday = { open = "08:00", close = "22:00" }
+wednesday = { open = "08:00", close = "22:00" }
+thursday = { open = "08:00", close = "22:00" }
+friday = { open = "08:00", close = "22:00" }
+saturday = { open = "08:00", close = "22:00" }
+sunday = { open = "08:00", close = "22:00" }
+
+# The only published price is "starting at $55/hr for a limited time"; exact
+# rates are shown on the Trackman booking page. Group and buyout pricing is
+# quoted on request, so that service carries no price. Leagues and tournaments
+# are "coming soon" on the site, so they live in the fact sheet, not the catalog.
+[[services]]
+name = "Simulator Bay Rental (1 hour)"
+duration_min = 60
+price_min = 55
+intake_questions = ["party_size", "first_time_on_a_simulator", "need_rental_clubs"]
+resources = ["simulator_bay"]
+
+[[services]]
+name = "Simulator Bay Rental (2 hours, full round)"
+duration_min = 120
+price_min = 110
+intake_questions = ["party_size", "first_time_on_a_simulator", "need_rental_clubs"]
+resources = ["simulator_bay"]
+
+[[services]]
+name = "Group Event or Private Buyout (quoted by the team)"
+duration_min = 120
+intake_questions = ["event_type", "event_date", "headcount", "food_and_drinks"]
+resources = ["simulator_bay"]
+
+[fact_sheet]
+name = "About The Clubhouse Golf Studio — Bays, Hours, Booking & Groups"
+text = '''
+The Clubhouse Golf Studio is a locally owned (not a franchise) indoor golf studio on Redmond Way in Redmond, WA, a short hop from Sammamish and Issaquah. It has five Trackman simulator bays and more than 500 real courses. Now open.
+Address: 17980 Redmond Way, Suite 100, Redmond, WA 98052. Phone: (425) 696-2130. Email: info@TheClubhouseGolfStudioWA.com. Instagram: @TheClubhouseGolfStudio.
+Hours: every day, Monday to Sunday, 8am to 10pm.
+
+Booking a bay: bays are booked online through Trackman, which keeps every bay on one live schedule, so an open slot on the booking page is genuinely open. Bays are booked by the half hour with a one hour minimum. One hour suits one or two people; two hours suits a full round or a group taking turns. A Trackman account is needed to book (it also keeps scores, club lengths, and stats in the app). Payment and confirmation happen on the booking page, and the confirmation email comes from the booking system. To change or cancel, use the confirmation email; if plans change close to the start time, contact the studio and they will do what they can.
+Rates: bay time starts at $55 per hour for a limited time. Exact current bay and membership rates are shown on the Trackman booking page before you confirm. Founding memberships are available through the Trackman memberships page. Large-group and private-event pricing is quoted on request.
+
+In the bays: up to 4 people per bay, everyone playing the same round and taking turns. Groups larger than 4 should contact the studio to spread across bays or book the whole studio. Clubs are available for rent (right- and left-handed sets), or bring your own. Wear flat shoes, trainers, clean athletic shoes, or soft-spike golf shoes; no metal spikes, no dress code. Arrive about 10 minutes early. First timers are welcome; tell staff at check-in and they will walk you through the screen. You can play full rounds on famous courses, closest to the pin, long drive, putting challenges, kids games, party games, or practice on the range. Trackman swing data follows your account to any Trackman facility.
+
+Groups and private events: birthdays, corporate and team nights, bachelor and bachelorette parties, client days, fundraisers, and date nights. A private buyout closes the studio to the public and gives the group all five bays. To plan an event, share the date, rough headcount, and what the night is for; the studio comes back with a plan and rates. Food and drinks: ask when booking; the studio confirms what is set up for that date.
+Leagues: weekly league nights with standings, for all skill levels; solo players are placed on a team. Leagues are coming soon; no season is posted yet. Share your preferred night and the studio will follow up.
+Tournaments: one-night events (closest to the pin, long drive, rounds on iconic courses, team scrambles). Coming soon; no dates posted yet. Private tournaments and company outings can be hosted on request.
+Jobs: the studio is hiring for front of house, golf services, and events (evenings and weekends). Apply through the employment page on the website or email info@TheClubhouseGolfStudioWA.com.
+'''
+
+[website]
+# Every page on their own domain. Instagram and the Trackman booking pages are
+# other domains and are left out.
+pages = [
+    "https://theclubhousegolfstudiowa.com/",
+    "https://theclubhousegolfstudiowa.com/play-now/",
+    "https://theclubhousegolfstudiowa.com/faqs/",
+    "https://theclubhousegolfstudiowa.com/social/",
+    "https://theclubhousegolfstudiowa.com/leagues/",
+    "https://theclubhousegolfstudiowa.com/tournaments/",
+    "https://theclubhousegolfstudiowa.com/contact/",
+    "https://theclubhousegolfstudiowa.com/employment/",
+]
