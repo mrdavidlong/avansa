@@ -1451,6 +1451,16 @@ PRD entry before any build work.
   The fallback in the last row is what banks do ("we'll call you back at the
   number on file"), and the tool already exists.
 
+  > ⚠️ **DEFERRED, do not build without explicit founder confirmation**
+  > (decided 2026-10-01). There are no live customers, so nobody is at risk
+  > of being impersonated yet. Meanwhile the founder tests by giving fake
+  > numbers and other people's real numbers. A verification feature would
+  > text codes to those strangers and break the test flow. If this is
+  > requested later, stop and confirm first. Build the SMS test-mode guard
+  > (below) before it either way. The caller-ID lookup and the
+  > "team calls back the number on file" fallback don't send texts and are
+  > fine to build.
+
   **Verifying a different number: one-time code (industry standard,
   recommended).** The AI texts a code to the number the caller gave, and the
   caller reads it back on the same call. This needs only outbound SMS, which
@@ -1530,6 +1540,25 @@ PRD entry before any build work.
   - **Texting:** send to the primary number unless the customer picked
     another one in this conversation.
   - **Caller-ID lookup** matches any of the customer's verified numbers.
+
+- **Test-mode guard for texts to customers** (raised 2026-10-01).
+  **Prerequisite for any new customer-facing SMS:** missed-call text-back,
+  appointment reminders (#28), campaigns, verification codes. While testing,
+  the founder gives fake numbers and other people's real numbers, and prod
+  Twilio is live (a real booking-link text went out 2026-06-24). Add a
+  per-business `sms_test_mode` (on for demo and test businesses, and the
+  default until a business goes live):
+  - Texts go only to an allowlist of the owner's or tester's numbers. Every
+    other text is **logged as `status="suppressed_test_mode"` and not sent**,
+    so tests still show what would have been sent.
+  - Enforce it in `send_sms` itself, the one choke point, the same way
+    opt-outs are enforced, so no caller can skip it.
+  - Show a clear "Test mode, texts to customers are not sent" banner in
+    Settings, and require a deliberate switch to turn it off when going
+    live.
+  Today, nothing customer-facing texts except `send_booking_link`, and no
+  business is in `booking_link` mode, so the risk only arrives with the
+  next SMS feature.
 
 ## Original build list (mostly done)
 
