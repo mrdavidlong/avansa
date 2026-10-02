@@ -327,7 +327,8 @@ All commands run from `api/`.
    names the page; re-run the same command to finish it.
 5. **Optional demo page:** copy `web/landing/clubhousegolf_demo.html`, set
    `data-business-id`, and add a card to `web/landing/demo-sites.html` (the
-   home page's "Demo sites" section links there).
+   full list). Add it to the home page's `#demo-sites` section too only if it's
+   a new industry; the home page shows one demo per industry.
 
 ### Arguments
 
