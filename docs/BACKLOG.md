@@ -1353,6 +1353,76 @@ PRD entry before any build work.
   scheduler (#28) → registered 10DLC marketing campaign, likely
   per-business numbers → campaign UI.
 
+- **Missed-call text-back, including calls dropped mid-conversation**
+  (requested 2026-10-01). After a call that didn't finish, automatically
+  text the caller so the job isn't lost. The classic flow (owner misses the
+  call, Avansa texts) is designed in PRD §8.2. A first implementation was
+  built and **parked** on 2026-06-21 (`docs/PARKED_SMS_FOLLOWUPS.md`) because
+  its SMS code conflicted with the SMS layer shipped later. Start from that
+  doc's "How to resurrect" steps rather than from scratch.
+  Now that the AI answers forwarded calls, "missed" mostly means a call that
+  reached the AI but **ended before the customer got what they needed**. The
+  Vapi end-of-call report already has `endedReason` and the transcript, which
+  is enough to tell these cases apart.
+
+  **When to text back:**
+  | Situation | Text? | Why |
+  |---|---|---|
+  | Call dropped mid-intake (customer spoke, no lead/booking finished, ended by hang-up, silence, or error) | **Yes**, with context | Highest value: they were already interested. "Looks like we got cut off. You were asking about AC repair…" |
+  | Caller hung up early, before saying anything | **Yes**, generic | Often people who hang up when they hear an AI. Many of them prefer texting anyway. The 7 hang-up calls found in prod on 2026-10-01 are this case |
+  | System failure (Vapi pipeline error, failed transfer) | **Yes**, and alert the owner | Our fault, not theirs |
+  | Owner's own line missed the call, no AI involved (forwarding not set up, line busy) | **Yes** | The original PRD §8.2 case. Needs a Twilio missed-call webhook on the business's number |
+  | Call finished normally (lead/booking created, caller said goodbye) | No | They already have a confirmation; a text would be noise |
+  | Escalated to a human (callback promised) | No | The team is calling them; a text would duplicate it |
+  | Opted out, landline, blocked/unknown caller ID, international, the business's own or staff numbers | No | Can't receive it, or shouldn't get it. `send_sms` already enforces opt-outs |
+  | Same number already texted in the last 24h, or they called back and completed | No | One text-back per number per day |
+  | Likely spam/robocall (carrier spam flag, repeated sub-2-second calls) | No | Texting robocallers wastes money and hurts the number's reputation |
+
+  **Timing:** send within 1–2 minutes (the industry norm is "within 60
+  seconds"), but wait about 60–90 seconds first and cancel if the same number
+  calls back in that window. Many dropped callers simply redial. Since they
+  just called, texting right away is fine even after hours; it's a reply to
+  their call, not a cold message.
+
+  **What the text says** (short, one SMS segment where possible, names the
+  business, includes "Reply STOP to opt out"). The rest depends on
+  `booking_mode`:
+  - `booking_link`: **include the owner's booking link.** "Hi, it's Mike's
+    HVAC. Looks like our call got cut off. Book anytime here: <link>, or
+    reply to this text."
+  - `calendar` (native or Google): there's no public booking page, so invite
+    a reply: "Reply here and we'll get you scheduled." Optionally link the
+    business's website chat.
+  - `preferred_time` / `none`: "Reply with what you need and the team will
+    follow up."
+  - Mid-call drops reuse what was said: "You were asking about a furnace
+    tune-up."
+  Keep it free of offers or discounts. That keeps it a conversational
+  message, not marketing (see the campaigns item above), but still confirm
+  the wording fits the registered A2P 10DLC campaign's sample messages.
+
+  **When the customer replies:** the reply has to go somewhere useful. Today
+  `POST /sms/inbound` only handles STOP/START/HELP. The parked work routes
+  replies into a `Conversation` so the AI continues over SMS, with the call
+  transcript in context (same customer and lead), and the owner sees it in
+  the Inbox. Until that exists, a text-back that says "reply here" is a dead
+  end. **First version:** send only in `booking_link` mode (the link alone
+  is useful), and add the reply-driven version once inbound SMS conversations
+  work.
+
+  **Owner controls:** an on/off toggle per business, an editable message, and
+  the waiting delay. Show text-backs in the conversation timeline and the
+  Follow-ups page.
+
+  **Measure:** text-backs sent, reply rate, and leads/bookings created after a
+  text-back (lead `source="missed_call"`). That feeds the "Revenue Recovered"
+  KPI the PRD already defines.
+
+  **Dependencies:** a scheduler for the delayed send (shared with #28; the
+  parked patch has a dispatcher loop), reconciling the parked SMS code with
+  the shipped `send_sms`, inbound SMS conversations, and confirming the A2P
+  campaign covers this message type.
+
 ## Original build list (mostly done)
 
 Chat Widget (DONE)
