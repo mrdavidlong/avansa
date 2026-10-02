@@ -115,6 +115,23 @@ async def test_render_system_prompt_tells_agent_to_collect_contact_before_handof
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("for_vapi", "expected"), [(True, True), (False, False)])
+async def test_render_system_prompt_offers_caller_id_number_on_voice_only(
+    db: AsyncSession, seeded: Business, for_vapi: bool, expected: bool
+) -> None:
+    """On a phone call the agent should offer the caller-ID number instead of
+    asking for one from scratch. The number reaches the prompt through Vapi's
+    per-call {{customer.number}} variable, so the template must emit that
+    placeholder literally (escaped from Jinja) for Vapi to fill in. Web chat
+    has no caller ID, so the rule stays out of the chat prompt.
+    """
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=for_vapi)
+    assert ("{{customer.number}}" in prompt) is expected
+    assert ("I see you're calling from" in prompt) is expected
+    assert ("ask for their number normally" in prompt) is expected
+
+
+@pytest.mark.asyncio
 async def test_render_system_prompt_warm_tone(db: AsyncSession, seeded: Business) -> None:
     prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
     # warm tone block is present
@@ -224,6 +241,9 @@ async def test_render_vapi_assistant_valid_shape(db: AsyncSession, seeded: Busin
     system_msg = vapi_json["model"]["messages"][0]
     assert system_msg["role"] == "system"
     assert len(system_msg["content"]) > 100
+    # Vapi fills this per call with the caller-ID number; it must reach Vapi as
+    # a literal placeholder, not be consumed by our own Jinja rendering.
+    assert "{{customer.number}}" in system_msg["content"]
     # Business name in metadata.
     assert vapi_json["metadata"]["business_id"] == str(BUSINESS_ID)
 
