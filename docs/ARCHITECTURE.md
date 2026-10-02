@@ -62,7 +62,7 @@ the linked PRD/BACKLOG sections.
 | Tool-log viewer (UI/API) | ⏳ V1.5 | Audit rows exist; readable via SQL only. Small build — see §11 + BACKLOG |
 | 7-day transcript auto-delete | ⏳ V1.5 | Stated privacy policy; **no purge job exists** — transcripts are currently kept indefinitely (audio is never stored). See OPERATIONS.md |
 | Housecall Pro integration | ⏳ V1.5 | The booking-adapter interface is ready for it |
-| Human takeover / live call transfer | ⏳ V1.5 | Owner steps into a live conversation. The handoff *message* works, but the escalation is recorded only in `tool_logs` — it marks nothing on the conversation or lead and surfaces nowhere in the dashboard (see BACKLOG item 16); a real call transfer isn't built either |
+| Human takeover / live call transfer | ⏳ V1.5 | Owner steps into a live conversation. The handoff works as a callback request: the conversation is flagged "Needs human" in the Inbox and the owner gets a text (see [Conversation escalation](#conversation-escalation-v1)). A live call transfer, or an owner joining the conversation, isn't built |
 | Specialized agents (qualification/booking/followup) | ⏳ V1.5+ | Split the one concierge into focused sub-agents. Rows exist; only concierge runs. **Tradeoff:** more agent hops = more latency, so only worth doing if it doesn't slow replies to the customer (great multi-agent showcase *if* kept off the critical path — see [ARCHITECTURE_DETAILS.md](ARCHITECTURE_DETAILS.md#agent-to-agent)) |
 | Boulevard / Mindbody adapters | 🔭 V2 | Other verticals' scheduling systems |
 | Legal conflict-checks | 🔭 V2 | For law firms: before taking a matter, verify the firm doesn't already represent the opposing party (a legal-ethics requirement). Needs conflict fields + checks |
@@ -397,7 +397,7 @@ mode; every call is recorded in `tool_logs`.
 | [`create_booking`](../api/app/agents/tools/booking_tools.py#L1010) | **Calendar mode.** Books a real appointment on an accepted slot |
 | [`reschedule_booking`](../api/app/agents/tools/booking_tools.py#L1329) | **Calendar mode.** Moves an existing booking to a new time (never use `create_booking` for this — it duplicates and leaves the original on the calendar) |
 | [`cancel_booking`](../api/app/agents/tools/booking_tools.py#L1508) | **Calendar mode.** Cancels the customer's existing booking |
-| [`handoff_to_human`](../api/app/agents/tools/messaging.py#L27) | Escalates to a person: logs the escalation and returns a message for the agent to deliver. In V1 this does **not** transfer the call — the agent just says a human will follow up. Note the escalation lands in `tool_logs` only, so it's invisible in the dashboard (BACKLOG item 16) |
+| [`handoff_to_human`](../api/app/agents/tools/messaging.py#L32) | Escalates to a person: marks the conversation "Needs human" (`escalation_status`), texts the owner, and returns a message for the agent to deliver. Repeat handoffs in the same conversation don't re-text the owner, except once when a callback number first arrives. In V1 this does **not** transfer the call — the agent just says a human will follow up |
 
 Deep dive (the tool-selection mechanism, the ContextVar trick that lets
 module-level tools reach the DB, the full memory model, and the phone vs. chat
