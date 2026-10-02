@@ -609,7 +609,8 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     reuse, but real additional scope. Recommend shipping the one-way
     reminder first and measuring whether no-shows actually drop before
     building two-way handling.
-29. **Outbound marketing SMS/email to a customer list.** Raised by a prospect
+29. **Outbound marketing SMS/email to a customer list.** *(Expanded 2026-10-01
+    in "Customer campaigns" under Feature requests.)* Raised by a prospect
     (2026-09-28) who wants to blast their existing customer list with
     promos/announcements. **Flagging before this gets prioritized: this is a
     different compliance category from everything built so far, not just a
@@ -1167,7 +1168,9 @@ PRD entry before any build work.
   - **Prompt + redeploy.** It's a prompt and tool-schema change, so it needs
     review and a redeploy of every live Vapi assistant.
 
-- **Customer list the owner can view and edit** (requested 2026-10-01). A
+- **Customer list the owner can view and edit** (requested 2026-10-01).
+  **Same ask as #30 (Customers tab), treat as one item.** This entry adds
+  editing, a derived lifecycle status, and the open questions below. A
   `/customers` page listing each business's customers (name, phone, email,
   address, last contact). Clicking one opens a detail view with their
   conversations, leads and bookings. The owner can edit name, phone, email
@@ -1191,6 +1194,12 @@ PRD entry before any build work.
     edits should be distinguishable.
   - **Tenant isolation.** Every query is filtered by `business_id`, with
     tests that one business can't read or edit another's customers.
+  - **Lifecycle status (prospect vs. customer).** Derive it from data
+    rather than having the owner set it by hand: *Prospect* = has a lead
+    but no completed booking; *Customer* = at least one completed booking;
+    *Lapsed* = customer whose last booking is older than N months (per
+    business). Deriving it avoids a manual pipeline and stays within "not a
+    CRM". It's also what the campaign item below segments on.
 
 - **Leads vs. Inbox: reduce the overlap, but keep leads** (raised
   2026-10-01). The two tables look alike (customer, service, Needs Human), so
@@ -1246,6 +1255,103 @@ PRD entry before any build work.
     as chat, and maybe tighter ones.
   - **Model.** Add `email` to the conversation `channel` values. Everything
     stays tenant-scoped.
+
+- **Customer campaigns: reminders and reactivation ("database
+  reactivation" / win-back)** (requested 2026-10-01; prospects keep asking).
+  The owner picks customers from the customer list and sends them a
+  reminder or campaign by SMS and/or email. When a customer replies, the
+  AI receptionist answers and can book them. That's the part generic
+  marketing tools don't do, and why this fits Avansa. Expands #29 and builds
+  on #28 (reminders), #30 (customer list) and #27 (email sending).
+  **Scope flag:** PRD §18 says "not a marketing automation platform."
+  Position this narrowly as *bringing past customers back to book*, not
+  general marketing (no drag-and-drop journeys, no newsletters, no lead
+  scoring).
+  **Not legal advice: have counsel review the consent design before launch.**
+
+  *Industry terms:* "database reactivation" (DBR, standard in GoHighLevel
+  and agency tooling), "win-back campaign" (lapsed customers), "service
+  reminders" (HVAC tune-ups, filter changes), "recall" (dental cleanings).
+
+  **Message types, which decide the consent needed:**
+  | Type | Example | Consent bar (SMS) |
+  |---|---|---|
+  | Transactional | Appointment reminder, booking confirmation (#28) | Comes from the customer's own request; existing 10DLC campaign |
+  | Service reminder | "Your annual furnace tune-up is due" | Gray zone. **Treat as marketing** to be safe |
+  | Marketing / reactivation | "It's been a year, 15% off a tune-up" | **Prior express written consent** (TCPA), separate 10DLC marketing campaign |
+  Email marketing needs no prior consent in the US (CAN-SPAM), but every
+  email must have a working unsubscribe link and the business's physical
+  address, and opt-outs must be honored promptly. That makes email the
+  lower-risk channel to start with, especially for imported lists.
+
+  **Opt-in, from the customer's point of view:**
+  - Ask where they already talk to us, with clear wording that names the
+    business: a separate, unchecked box in chat or booking ("Send me
+    reminders and offers from Mike's HVAC by text. Msg & data rates may
+    apply. Reply STOP to opt out."). Agreeing must never be a condition of
+    booking.
+  - On phone calls, a spoken "yes" isn't *written* consent. Follow up with
+    a double opt-in text ("Reply YES to get reminders and offers from Mike's
+    HVAC") and count only the YES.
+  - Record each consent: customer, business, channel, timestamp, the exact
+    wording shown, and where it came from (chat, booking, SMS reply,
+    import). Without that record, consent can't be proven if challenged.
+  - **Imported lists** (the owner's old spreadsheet): require the owner to
+    attest how consent was obtained. With no recorded SMS consent, those
+    contacts are email-only. Don't text them marketing just because the
+    owner uploaded them.
+  - Consent is per business, never shared across Avansa businesses.
+
+  **Opt-out, from the customer's point of view:**
+  - Every SMS names the business and says "Reply STOP to opt out." Every
+    email has a one-click unsubscribe link.
+  - Honor STOP and its variants (UNSUBSCRIBE, CANCEL, END, QUIT) **plus any
+    reasonable way of saying no**. Since April 2025 the TCPA counts "please
+    stop texting me", an email or a voicemail as a revocation, honored within
+    10 business days (aim for immediately). The AI already reads every reply,
+    so it can detect these and record the opt-out. That's a real advantage
+    over keyword-only tools.
+  - Keep marketing and transactional preferences separate where possible:
+    opting out of offers shouldn't stop appointment reminders. But a carrier
+    STOP blocks *everything* from that number, so on the shared number
+    (`SmsOptOut`) one STOP blocks all messages. That's another reason
+    marketing likely needs per-business numbers.
+  - Send a single confirmation ("You're unsubscribed from Mike's HVAC
+    offers"), then nothing more.
+
+  **How the owner selects recipients:**
+  - Start from built-in segments derived from data (see the lifecycle status
+    on the customer-list item): Prospects, Customers, Lapsed (no booking in
+    N months), plus filters for service type, last service date, provider,
+    and consent per channel.
+  - **Select all** within a filtered segment, or **pick individually** with
+    checkboxes. Before sending, show "120 selected: 95 will receive it, 25
+    excluded (18 no SMS consent, 4 opted out, 3 no phone)". Ineligible
+    contacts are always excluded, and the owner can't override that.
+  - Preview the message, send a test to their own phone or email, then send
+    now or schedule. **Owner approval required** for every campaign
+    (PRD §11). The AI can draft the text, but a person sends it.
+
+  **Sending practices (industry norms):**
+  - Quiet hours in the *recipient's* time zone. Federal is 8am–9pm; some
+    states are stricter (e.g. FL, OK, MD). Default to 9am–8pm to be safe.
+  - Frequency cap per customer (e.g. at most 2–4 marketing messages a
+    month). Win-back sequences are short, 2–3 touches.
+  - **Exit on reply or booking:** anyone who books or replies leaves the
+    sequence right away. Texting "we miss you" to someone who booked
+    yesterday destroys trust.
+  - Personalize with first name, last service and season. Templates come
+    from each business's config, not per-vertical code.
+  - Throttle large sends, watch opt-out and complaint rates, and pause a
+    campaign automatically if they spike, before carriers flag the
+    number.
+  - Report sent, delivered, replied, booked, opted out, and revenue from
+    bookings that came from the campaign.
+
+  **Dependencies, in order:** customer list with lifecycle status (#30 /
+  above) → consent ledger and opt-out detection → email sending (#27) →
+  scheduler (#28) → registered 10DLC marketing campaign, likely
+  per-business numbers → campaign UI.
 
 ## Original build list (mostly done)
 
