@@ -261,6 +261,13 @@ tracked in `docs/BACKLOG.md`).
    a follow-up PR rather than reverting by hand. Nothing on Railway deploys
    until main is green again.
 
+**Vercel previews skip `docs/*` and `test/*` branches** (`git.deploymentEnabled`
+in both `web/app/vercel.json` and `web/landing/vercel.json`). Those branches
+can't change either site, and the free plan allows 100 deployments per rolling
+24 hours, of which each PR used 4 (two previews, two on merge). So name
+docs-only branches `docs/…` and test-only branches `test/…`, and batch small
+docs edits into one PR. `main` always deploys.
+
 Merging to `main` **is** deploying to prod: Vercel ships immediately and
 Railway ships once CI is green.
 
