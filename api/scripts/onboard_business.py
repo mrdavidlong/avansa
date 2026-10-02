@@ -86,6 +86,10 @@ SPECS_DIR = Path(__file__).resolve().parent / "businesses"
 # names a different owner.
 DEFAULT_OWNER_EMAIL = "david@avansa.ai"
 
+# Booking mode for a spec that leaves `booking_mode` out: the native Avansa
+# calendar, so a demo books real slots without a Google Calendar connection.
+DEFAULT_BOOKING_MODE = "calendar"
+
 WEEKDAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 # Page chrome stripped before converting a page to text. Menus, headers and
@@ -204,7 +208,10 @@ class BusinessSpec(_SpecModel):
     address: str = Field(min_length=1)
     service_area_radius_miles: int = Field(default=15, gt=0)
     description: str = ""  # optional "About this business" paragraph for the prompt
-    booking_mode: str  # one of app.models.BOOKING_MODES; see CLAUDE.md "booking mode"
+    # One of app.models.BOOKING_MODES; see CLAUDE.md "booking mode". Onboarded
+    # demos default to the native calendar (needs providers), unlike a business
+    # created in the app, which starts in "none".
+    booking_mode: str = DEFAULT_BOOKING_MODE
     booking_link_url: str | None = None  # required in booking_link mode, unused otherwise
     hours: dict[str, OpeningHours]  # weekday name ("monday") → opening window; omit = closed
     providers: list[ProviderSpec] = []

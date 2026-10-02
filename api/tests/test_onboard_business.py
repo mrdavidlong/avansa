@@ -80,6 +80,19 @@ def test_minimal_spec_is_valid() -> None:
     assert spec.website.pages == []
 
 
+def test_booking_mode_defaults_to_native_calendar() -> None:
+    raw = _minimal_spec(booking_link_url=None, providers=[{"name": "Dr. Test"}])
+    del raw["booking_mode"]
+    assert BusinessSpec.model_validate(raw).booking_mode == "calendar"
+
+
+def test_default_calendar_mode_still_needs_a_provider() -> None:
+    raw = _minimal_spec(booking_link_url=None)
+    del raw["booking_mode"]
+    with pytest.raises(ValidationError, match="needs at least one provider"):
+        BusinessSpec.model_validate(raw)
+
+
 @pytest.mark.parametrize(
     ("overrides", "error"),
     [
