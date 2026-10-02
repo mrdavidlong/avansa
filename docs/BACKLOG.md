@@ -1574,21 +1574,52 @@ PRD entry before any build work.
   format. That's a new dependency, so it needs sign-off. Texting non-US numbers
   also needs that country's sender registration.
 
-- **Landing-page voice demos run on stale, hand-written prompts** (found
-  2026-10-01). The "Talk to Avansa" buttons on avansa.ai use three Vapi
+- **Landing-page voice demos are role-play, not the product** (found
+  2026-10-01). The three "Talk to Avansa" buttons on avansa.ai
+  (`web/landing/index.html`, `VAPI_ASSISTANTS`) start browser calls to Vapi
   assistants created by `scripts/create_demo_assistants.py` from static
-  `vapi/{hvac-mikes,medspa-glow,law-smith-partners}.json`. Those prompts are
-  hand-written, **not** rendered from `concierge.j2`, so no prompt fix ever
-  reaches them: not the name-confirmation rule (2026-10-01), nor anything
-  earlier. `deploy_vapi_assistant.py` and `check_vapi_drift.py` only cover
-  businesses with `settings_json.vapi_assistant_id`, so the drift check
-  reports "clean" while these lag. They're often a prospect's first contact
-  with the product. Fix: back each demo with a real seeded business (Mike's
-  HVAC already exists; add or seed med spa and legal ones) and point the
-  landing buttons at those businesses' assistants, so `make deploy-vapi`
-  and the drift check cover them. Then retire the static JSON files. These
-  are browser (web) calls, so there's no caller ID; the prompt's no-caller-ID
-  branch handles that.
+  `vapi/{hvac-mikes,medspa-glow,law-smith-partners}.json`, last changed
+  2026-06-03. Compared with the real business assistants:
+  | | Landing demo assistants | Real assistants (e.g. Mike's HVAC) |
+  |---|---|---|
+  | Prompt | Hand-written, about 4–5.5k chars, frozen since June | Rendered from `concierge.j2`, current with every fix |
+  | Tools | **None, no server URL** | 9 tools via our webhook |
+  | Availability / booking | Talks about booking, then reveals at the end "this was a live demo… in production I'd be booking this into Mike's calendar" | Real slots, real booking, lead saved |
+  | Shows up in dashboard | No | Yes |
+  | Max call length | 3 min | 10 min |
+  | Covered by `make deploy-vapi` / drift check | **No** (only businesses with `settings_json.vapi_assistant_id`) | Yes |
+  | Model | gpt-4o-mini (OpenAI) | gpt-4o-mini (OpenAI), same |
+  The page copy says the demo "runs through an intake, and offers to book,
+  exactly like it would for your customers". It doesn't: no real
+  availability, no lead, and none of the fixes since June (name
+  confirmation, caller-ID number, provider booking, hours, etc.).
+
+  **Also wrong today, quick fix:** the demo footnote says voice audio is
+  processed by "our model provider (Anthropic)". Prod voice runs on OpenAI
+  (`LLM_PROVIDER=openai`, Vapi model `gpt-4o-mini`), for both the demos and
+  the real assistants. It's a privacy disclosure, so correct it (name the
+  provider that's actually configured, or say "our AI model providers").
+  `privacy.html` is already accurate ("OpenAI and/or Anthropic, depending on
+  configuration").
+
+  **Recommended fix:** point each button at a **real seeded business's
+  assistant** and retire the static JSON.
+  - Glow Med Spa and Smith & Partners already exist in prod with assistants
+    (chat-only, `preferred_time` mode, so no calendar slots to pollute).
+    Point *medspa* and *law* at them directly.
+  - For *hvac*, use a dedicated "landing" HVAC business in `calendar` mode,
+    so visitors see real slots offered and booked, without filling Mike's
+    HVAC, the founder's own demo tenant. Add a periodic cleanup of its
+    bookings and leads, e.g. delete anything older than a day.
+  - Keep the "this was a live demo of Avansa…" closing pitch with each demo
+    business's own custom agent instructions (owner instructions already
+    reach the prompt), not a code branch.
+  - Then `make deploy-vapi` and the drift check cover the demos
+    automatically, so every prompt fix reaches them.
+  - Mind abuse: anonymous visitors now trigger real tool calls and DB writes.
+    The 3-minute cap stays, and consider a per-IP call limit. Browser calls
+    have no caller ID; the prompt's no-caller-ID branch already handles
+    that.
 
 ## Original build list (mostly done)
 
