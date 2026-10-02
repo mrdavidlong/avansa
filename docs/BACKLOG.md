@@ -1109,6 +1109,28 @@ PRD entry before any build work.
   - **Same consent and retention questions as the AI scribe item above**;
     decide them once for both.
 
+- **Calendar view for native bookings** (requested 2026-10-01). Today
+  `/bookings` is only a table (`bookings-table.tsx`), so a business on the
+  native calendar has no way to see its schedule as a calendar. Add a
+  day/week view (and maybe month) next to the table, with each provider in
+  their own column or color. Clicking a booking opens the existing
+  `/bookings/{id}` page.
+  Open questions before scoping:
+  - **Scope.** Start read-only. Drag to reschedule and click an empty slot to
+    book are much bigger: they need the same gap and conflict checks the agent
+    uses. PRD §18 / "don't rebuild GoHighLevel" says keep it a view of
+    Avansa's bookings, not a full calendar app.
+  - **What it shows.** Bookings, each provider's working hours
+    (`provider_availability`), and the appointment gap. Also owner time-off
+    blocks once those exist. Native mode has no way to block time today,
+    and that is the native equivalent of item #12.
+  - **Library.** The dashboard has no calendar component, so this means a
+    new dependency (e.g. FullCalendar or react-big-calendar) or building our
+    own with Tailwind. A new dependency needs sign-off.
+  - **Google-synced businesses.** For them the calendar view lives in Google
+    already, so a native view matters most for `calendar` mode without
+    Google.
+
 ## Original build list (mostly done)
 
 Chat Widget (DONE)
