@@ -114,6 +114,36 @@ async def test_render_system_prompt_tells_agent_to_collect_contact_before_handof
     assert "customer_name" in prompt and "customer_phone" in prompt
 
 
+# Phrases that together make up the voice-only name-confirmation rule.
+_NAME_CONFIRMATION_PHRASES = [
+    "Never guess or swap in a more common name",
+    "ALWAYS read it back and confirm",
+    "Could you spell that for me?",
+    "Is that Jenny with a Y, or I-E?",
+    "call update_customer_contact with the corrected name",
+    "repeat back the letters you understood",
+    "Allow up to three rounds",
+    "If the caller wants to keep trying after that, keep going",
+    '"name_spelling_unconfirmed"',
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("for_vapi", "expected"), [(True, True), (False, False)])
+async def test_render_system_prompt_name_confirmation_is_voice_only(
+    db: AsyncSession, seeded: Business, for_vapi: bool, expected: bool
+) -> None:
+    """Speech-to-text turns uncommon names into similar common ones, and the
+    model never sees transcription confidence, so the voice prompt must make
+    the agent read the name back and ask for spelling when unsure, never
+    silently swapping in a popular name. Web chat customers type their
+    names, so the rule is left out of the chat prompt.
+    """
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=for_vapi)
+    for phrase in _NAME_CONFIRMATION_PHRASES:
+        assert (phrase in prompt) is expected, phrase
+
+
 @pytest.mark.asyncio
 async def test_render_system_prompt_warm_tone(db: AsyncSession, seeded: Business) -> None:
     prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
