@@ -103,7 +103,7 @@ async def test_updates_phone_on_file(db: AsyncSession) -> None:
 
     assert "status=ok" in result
     customer = await db.get(Customer, customer_id)
-    assert customer.phone == "4258308220"
+    assert customer.phone == "+14258308220"  # stored normalized
 
     # Tool log captures what changed.
     logs = (

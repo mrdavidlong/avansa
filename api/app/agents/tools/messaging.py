@@ -17,6 +17,7 @@ from app.agents.context import (
     serialize_session,
 )
 from app.agents.tools.lead_tools import _find_or_create_customer
+from app.agents.tools.phone import resolve_customer_phone
 from app.agents.tools.tool_logger import write_tool_log
 from app.core.config import settings
 from app.models import Business, Conversation, Customer, Message, business_booking_link_url
@@ -93,6 +94,13 @@ async def handoff_to_human(
             "agent.handoff_to_human.non_uuid_conversation_id",
             conversation_id=conversation_id_raw,
         )
+    # Validate before anything reads it. An unusable value ("this number" with no
+    # caller ID, a 9-digit mis-hearing) is treated as no number at all: the
+    # escalation still goes through, and the "no callback number" path below
+    # asks the customer for one. The raw value stays in the tool log.
+    raw_customer_phone = customer_phone
+    customer_phone = resolve_customer_phone(customer_phone) or ""
+
     # Whether anyone could actually call this customer back — either a number
     # just came in on this call, or one is already on file from earlier in
     # the conversation (e.g. create_lead already ran). Checked before the
@@ -130,9 +138,9 @@ async def handoff_to_human(
             "reason": reason,
             "trigger": trigger,
             "customer_name": customer_name,
-            "customer_phone": customer_phone,
+            "customer_phone": raw_customer_phone,
         },
-        output_data={"status": status},
+        output_data={"status": status, "resolved_phone": customer_phone or None},
     )
 
     if conv is not None and already_escalated:
@@ -319,7 +327,16 @@ async def send_booking_link(customer_phone: str = "") -> str:
     # changed, the agent calls update_customer_contact, which persists it; the
     # next send_booking_link with no arg then reads the corrected number from the
     # customer record.
-    to_number = (customer_phone or "").strip() or (customer.phone if customer else "") or ""
+    if (customer_phone or "").strip():
+        to_number = resolve_customer_phone(customer_phone)
+        if to_number is None:
+            return (
+                "That isn't a valid phone number, so no text was sent. Ask the "
+                "customer for the mobile number to text (or offer the number "
+                "they're calling from), then call this again."
+            )
+    else:
+        to_number = (customer.phone if customer else "") or ""
     if not to_number:
         return (
             "I don't have a mobile number to text yet. Ask the customer for the "

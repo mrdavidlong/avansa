@@ -33,6 +33,12 @@ db_session: ContextVar[AsyncSession] = ContextVar("agent_db_session")
 current_business_id: ContextVar[str] = ContextVar("agent_business_id")
 current_conversation_id: ContextVar[str] = ContextVar("agent_conversation_id")
 current_source: ContextVar[str] = ContextVar("agent_source", default="web_chat")
+# The caller-ID number from the Vapi webhook (call.customer.number) on a phone
+# call; None in web chat or when the caller's ID is blocked. Server-provided,
+# never model-provided — see app.agents.tools.phone.resolve_customer_phone.
+current_caller_number: ContextVar[str | None] = ContextVar(
+    "agent_caller_number", default=None
+)
 
 # Guards the shared AsyncSession while a tool body runs. One lock per agent
 # invocation — see serialize_session below.

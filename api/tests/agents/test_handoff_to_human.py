@@ -85,7 +85,7 @@ async def test_handoff_writes_a_tool_log(db: AsyncSession) -> None:
         "customer_name": "",
         "customer_phone": "",
     }
-    assert rows[0].output_json == {"status": "escalated"}
+    assert rows[0].output_json == {"status": "escalated", "resolved_phone": None}
 
 
 async def test_handoff_survives_a_non_uuid_conversation_id(db: AsyncSession) -> None:
@@ -171,7 +171,7 @@ async def test_handoff_with_contact_info_links_a_customer_not_a_lead(
         "Wants to speak to someone.",
         "customer_requested",
         customer_name="Jamie Rivera",
-        customer_phone="555-0199",
+        customer_phone="206-555-0199",
     )
 
     await db.refresh(conv)
@@ -179,7 +179,7 @@ async def test_handoff_with_contact_info_links_a_customer_not_a_lead(
     customer = await db.get(Customer, conv.customer_id)
     assert customer is not None
     assert customer.name == "Jamie Rivera"
-    assert customer.phone == "555-0199"
+    assert customer.phone == "+12065550199"  # stored normalized
 
     lead_count = await db.execute(select(Lead).where(Lead.business_id == conv.business_id))
     assert lead_count.scalars().all() == []
@@ -199,7 +199,7 @@ async def test_handoff_with_phone_only_links_a_nameless_customer(db: AsyncSessio
     assert conv.customer_id is not None
     customer = await db.get(Customer, conv.customer_id)
     assert customer is not None
-    assert customer.phone == "2064579845"
+    assert customer.phone == "+12064579845"  # stored normalized
     assert customer.name is None
 
 
@@ -209,12 +209,12 @@ async def test_handoff_with_phone_only_keeps_a_returning_customers_name(
     """A phone-only handoff that matches an existing customer (deduped by
     phone) links to them without blanking the name already on file."""
     conv = await _seed_conversation(db)
-    existing = Customer(business_id=conv.business_id, name="Jamie Rivera", phone="555-0199")
+    existing = Customer(business_id=conv.business_id, name="Jamie Rivera", phone="206-555-0199")
     db.add(existing)
     await db.flush()
 
     await _invoke_handoff(
-        db, conv, "Wants to speak to someone.", "customer_requested", customer_phone="555-0199"
+        db, conv, "Wants to speak to someone.", "customer_requested", customer_phone="206-555-0199"
     )
 
     await db.refresh(conv)
@@ -256,7 +256,7 @@ async def test_handoff_with_contact_info_promises_a_followup(db: AsyncSession) -
         "Wants to speak to someone.",
         "customer_requested",
         customer_name="Jamie Rivera",
-        customer_phone="555-0199",
+        customer_phone="206-555-0199",
     )
 
     assert "follows up with you shortly" in result
@@ -270,7 +270,7 @@ async def test_handoff_with_already_linked_customer_promises_a_followup(
     handoff call correctly passes none — the model was told not to re-collect
     it. Must not be mistaken for "no callback number on file"."""
     conv = await _seed_conversation(db)
-    existing = Customer(business_id=conv.business_id, name="Jamie Rivera", phone="555-0100")
+    existing = Customer(business_id=conv.business_id, name="Jamie Rivera", phone="206-555-0100")
     db.add(existing)
     await db.flush()
     conv.customer_id = existing.id
@@ -315,7 +315,7 @@ async def test_handoff_with_name_and_phone_does_not_set_captured_name(
         "Wants to speak to someone.",
         "customer_requested",
         customer_name="Jamie Rivera",
-        customer_phone="555-0199",
+        customer_phone="206-555-0199",
     )
 
     await db.refresh(conv)
@@ -329,7 +329,7 @@ async def test_handoff_name_only_does_not_override_a_linked_customer(
     """A conversation already linked to a Customer keeps that identity; a
     stray name on a later handoff must not be recorded over it."""
     conv = await _seed_conversation(db)
-    existing = Customer(business_id=conv.business_id, name="Original Name", phone="555-0100")
+    existing = Customer(business_id=conv.business_id, name="Original Name", phone="206-555-0100")
     db.add(existing)
     await db.flush()
     conv.customer_id = existing.id
@@ -360,7 +360,7 @@ async def test_customer_name_prefers_linked_customer_over_captured_name(
     # customer_name reads the relationship from __dict__ (it's lazy="raise"),
     # so set it the same way an eager load would.
     conv.__dict__["customer"] = (
-        Customer(name=linked_name, phone="555-0100") if linked_name is not None else None
+        Customer(name=linked_name, phone="206-555-0100") if linked_name is not None else None
     )
     assert conv.customer_name == expected
 
@@ -371,7 +371,7 @@ async def test_handoff_ignores_contact_info_when_already_linked(db: AsyncSession
     duplicate Customer row.
     """
     conv = await _seed_conversation(db)
-    existing = Customer(business_id=conv.business_id, name="Original Name", phone="555-0100")
+    existing = Customer(business_id=conv.business_id, name="Original Name", phone="206-555-0100")
     db.add(existing)
     await db.flush()
     conv.customer_id = existing.id
@@ -383,14 +383,14 @@ async def test_handoff_ignores_contact_info_when_already_linked(db: AsyncSession
         "Wants to speak to someone.",
         "customer_requested",
         customer_name="Someone Else",
-        customer_phone="555-0200",
+        customer_phone="206-555-0200",
     )
 
     await db.refresh(conv)
     assert conv.customer_id == existing.id
     await db.refresh(existing)
     assert existing.name == "Original Name"
-    assert existing.phone == "555-0100"
+    assert existing.phone == "206-555-0100"
 
     customers = await db.execute(select(Customer).where(Customer.business_id == conv.business_id))
     assert len(customers.scalars().all()) == 1
@@ -449,7 +449,7 @@ async def test_number_given_after_escalating_alerts_the_owner_once_more(
 
     await _invoke_handoff(db, conv, "Wants a person.", "customer_requested")
     with_number = await _invoke_handoff(
-        db, conv, "Wants a person.", "customer_requested", customer_phone="555-0100"
+        db, conv, "Wants a person.", "customer_requested", customer_phone="206-555-0100"
     )
     repeat = await _invoke_handoff(db, conv, "Customer said thanks.", "customer_requested")
 

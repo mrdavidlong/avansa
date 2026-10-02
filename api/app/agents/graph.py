@@ -23,6 +23,7 @@ from sqlalchemy.orm import selectinload
 from app.agents.config import AgentConfigService
 from app.agents.context import (
     current_business_id,
+    current_caller_number,
     current_conversation_id,
     current_source,
     db_session,
@@ -510,11 +511,16 @@ async def run_vapi_tool_call(
     tool_inputs: dict,
     db: AsyncSession,
     source: str = "vapi_inbound",
+    caller_number: str | None = None,
 ) -> str:
     """Execute a single tool call dispatched by Vapi during a live call.
 
     Vapi manages its own LLM conversation; it calls our server only when a tool
     needs to run. We execute the tool and return the result string.
+
+    ``caller_number`` is the caller-ID number from the webhook payload
+    (``call.customer.number``), or None when caller ID is blocked. Tools use it
+    when the caller says "this number" instead of reading one out.
     """
     from app.agents.tools import (
         cancel_booking,
@@ -573,6 +579,7 @@ async def run_vapi_tool_call(
     token_biz = current_business_id.set(business_id)
     token_conv = current_conversation_id.set(conversation_id)
     token_src = current_source.set(source)
+    token_caller = current_caller_number.set(caller_number)
 
     try:
         run_config: RunnableConfig = {
@@ -589,3 +596,4 @@ async def run_vapi_tool_call(
         current_business_id.reset(token_biz)
         current_conversation_id.reset(token_conv)
         current_source.reset(token_src)
+        current_caller_number.reset(token_caller)

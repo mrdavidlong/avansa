@@ -18,6 +18,12 @@ from app.agents.context import (
     db_session,
     serialize_session,
 )
+from app.agents.tools.phone import (
+    INVALID_PHONE_MESSAGE,
+    normalize_phone,
+    phone_match_variants,
+    resolve_customer_phone,
+)
 from app.agents.tools.tool_logger import write_tool_log
 from app.models import (
     Business,
@@ -48,12 +54,20 @@ async def _find_or_create_customer(
     by create_lead, update_lead_change_request, and handoff_to_human, so a
     returning customer keeps one record no matter which tool first captured
     them. Backfills the name onto an existing record if it changed.
+
+    `phone` must already be normalized by ``resolve_customer_phone`` (E.164).
+    The lookup also matches the older stored forms of the same number (see
+    ``phone_match_variants``); if more than one record matches, the oldest wins
+    so the customer's existing history stays attached.
     """
     existing = await db.execute(
-        select(Customer).where(
+        select(Customer)
+        .where(
             Customer.business_id == business_id,
-            Customer.phone == phone,
+            Customer.phone.in_(phone_match_variants(phone)),
         )
+        .order_by(Customer.created_at)
+        .limit(1)
     )
     customer = existing.scalar_one_or_none()
 
@@ -250,7 +264,17 @@ async def create_lead(
         # for both a brand-new customer and a returning one matched by phone —
         # otherwise the Leads UI's Address field ("lead.customer.address")
         # would stay blank even though the agent collected one.
-        customer = await _find_or_create_customer(db, biz_uuid, customer_name, customer_phone)
+        resolved_phone = resolve_customer_phone(customer_phone)
+        if resolved_phone is None:
+            await write_tool_log(
+                db=db,
+                business_id=business_id,
+                tool_name="create_lead",
+                input_data=inputs,
+                error="invalid_phone",
+            )
+            return INVALID_PHONE_MESSAGE
+        customer = await _find_or_create_customer(db, biz_uuid, customer_name, resolved_phone)
         _backfill_customer_address(customer, address)
 
         # Resolve service_type to a ServiceCatalogItem if possible.
@@ -475,7 +499,17 @@ async def update_lead_change_request(
                 "call this tool again with those fields populated."
             )
 
-        customer = await _find_or_create_customer(db, biz_uuid, customer_name, customer_phone)
+        resolved_phone = resolve_customer_phone(customer_phone)
+        if resolved_phone is None:
+            await write_tool_log(
+                db=db,
+                business_id=business_id,
+                tool_name="update_lead_change_request",
+                input_data=inputs,
+                error="invalid_phone",
+            )
+            return INVALID_PHONE_MESSAGE
+        customer = await _find_or_create_customer(db, biz_uuid, customer_name, resolved_phone)
 
         svc_result = await db.execute(
             select(ServiceCatalogItem).where(
@@ -742,10 +776,24 @@ async def update_customer_contact(
         )
 
     changed: list[str] = []
-    new_phone = phone.strip()
-    if new_phone and new_phone != (customer.phone or ""):
-        customer.phone = new_phone
-        changed.append("phone")
+    if phone.strip():
+        new_phone = resolve_customer_phone(phone)
+        if new_phone is None:
+            # Nothing is saved, including any name/email in the same call, so
+            # the model re-sends the whole update with a real number.
+            await write_tool_log(
+                db=db,
+                business_id=business_id,
+                tool_name="update_customer_contact",
+                input_data=inputs,
+                error="invalid_phone",
+            )
+            return INVALID_PHONE_MESSAGE
+        # Compare normalized forms: a number saved before validation existed
+        # ("(425) 555-0100") is the same number as "+14255550100".
+        if new_phone != normalize_phone(customer.phone):
+            customer.phone = new_phone
+            changed.append("phone")
     new_name = name.strip()
     if new_name and new_name != (customer.name or ""):
         customer.name = new_name
