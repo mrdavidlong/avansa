@@ -232,6 +232,39 @@ async def test_default_intake_asks_name_and_number_separately(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("booking_mode", "asks_urgency"),
+    [("none", True), ("preferred_time", True), ("calendar", True), ("booking_link", False)],
+)
+@pytest.mark.parametrize("for_vapi", [True, False])
+async def test_booking_link_intake_skips_urgency_question(
+    db: AsyncSession, seeded: Business, booking_mode: str, asks_urgency: bool, for_vapi: bool
+) -> None:
+    """Regression (2026-10-02): in booking_link mode the agent asked "How soon
+    do you need the bay?", the customer answered with a time, and the agent
+    could only send the link anyway. The customer picks their time on the
+    link, so booking_link drops the urgency step (and renumbers the rest);
+    every other mode keeps it."""
+    seeded.settings_json = {
+        **seeded.settings_json,
+        "booking_mode": booking_mode,
+        "booking_link_url": "https://cal.com/glow",
+    }
+    await db.flush()
+
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=for_vapi)
+
+    assert ("2. How urgent is the service request?" in prompt) is asks_urgency
+    name_step = 3 if asks_urgency else 2
+    assert f"{name_step}. What is your name? (required" in prompt
+    assert f"{name_step + 1}. Best callback number (required" in prompt
+    assert f"{name_step + 2}. Other information" in prompt
+    assert ("Never ask how soon or when the customer needs the service" in prompt) is (
+        not asks_urgency
+    )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("for_vapi", "expected"), [(True, True), (False, False)])
 async def test_caller_id_rule_never_shares_a_turn_with_the_name_question(
     db: AsyncSession, seeded: Business, for_vapi: bool, expected: bool
