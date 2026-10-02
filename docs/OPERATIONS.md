@@ -326,8 +326,8 @@ All commands run from `api/`.
    the script retries it once. If it still fails, the script exits 1 and
    names the page; re-run the same command to finish it.
 5. **Optional demo page:** copy `web/landing/clubhousegolf_demo.html`, set
-   `data-business-id`, and add a card to the `#demo-sites` section of
-   `web/landing/index.html`.
+   `data-business-id`, and add a card to `web/landing/demo-sites.html` (the
+   home page's "Demo sites" section links there).
 
 ### Arguments
 
