@@ -162,6 +162,25 @@ async def test_render_system_prompt_offers_caller_id_number_on_voice_only(
 
 
 @pytest.mark.asyncio
+async def test_caller_id_rule_has_no_example_phone_number(
+    db: AsyncSession, seeded: Business
+) -> None:
+    """Regression (2026-10-02): the rule's example sentence used a concrete
+    number ("I see you're calling from 206-123-4578"), and on a live call the
+    model read that example out instead of the caller's real number. The
+    rule must point at the {{customer.number}} placeholder only, with no
+    phone-number-like digits a model could copy.
+    """
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=True)
+    start = prompt.index("The caller's phone number from caller ID is:")
+    # The rule's own sub-bullets are indented; the next top-level bullet ends it.
+    end = prompt.find("\n- ", start)
+    rule = prompt[start : end if end != -1 else len(prompt)]
+    assert "{{customer.number}}" in rule
+    assert not re.search(r"\d{3}\D{0,2}\d{3}\D?\d{4}", rule), rule
+
+
+@pytest.mark.asyncio
 async def test_render_system_prompt_warm_tone(db: AsyncSession, seeded: Business) -> None:
     prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
     # warm tone block is present
