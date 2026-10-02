@@ -1192,6 +1192,61 @@ PRD entry before any build work.
   - **Tenant isolation.** Every query is filtered by `business_id`, with
     tests that one business can't read or edit another's customers.
 
+- **Leads vs. Inbox: reduce the overlap, but keep leads** (raised
+  2026-10-01). The two tables look alike (customer, service, Needs Human), so
+  the Leads page can feel redundant. The idea was to drop it and filter the
+  Inbox by a status instead.
+  Recommendation: **keep leads as their own thing and cut the overlap
+  instead.** A lead and a conversation aren't the same:
+  - A *lead* is one service request (stage `new` → `booked`, with intake,
+    summary and preferred time). It can span several conversations (a call,
+    then a chat, then an SMS).
+  - Many *conversations* have no lead at all (FAQ questions, hang-ups, spam).
+  - Filtering the Inbox by lead status would show one request as three rows
+    and leave lead-less conversations with no status.
+  - The owner's daily question ("which requests still need action?") is
+    about leads.
+  What to do:
+  - Add a **Lead stage** column and filter to the Inbox (the requested
+    filter, cheap).
+  - Show the lead's conversations on the lead page.
+  - Once the customer list (above) exists, revisit whether the three lists
+    should become one customer-centric view.
+- **Rename "Inbox" to "Conversations"** (raised 2026-10-01). Recommended. The
+  page is a log of every conversation, and "Inbox" suggests unread/to-do
+  semantics it doesn't have. "Conversations" also matches the API
+  (`/conversations`). This means the nav label, page title, and probably the
+  route (`/inbox` → `/conversations`, with a redirect so old links keep
+  working). Revisit if Human takeover (above) turns the page into a real
+  work queue with unread and assigned states. At that point "Inbox" would
+  fit again.
+- **Email as a channel the AI reads and replies to** (requested 2026-10-01).
+  Customers email the business, and the AI answers them like it does chat
+  and SMS: intake, create_lead, booking, handoff. PRD §9 lists the email
+  channel as explicitly *not* in V1 ("chat + phone + SMS is enough"), so
+  this needs a scope decision first.
+  Open questions before scoping:
+  - **How mail gets in.** Option A: a forwarding address per business with
+    an inbound-parse provider (Postmark, SendGrid, Resend inbound). Option B:
+    connect the owner's own mailbox (Gmail/Outlook API). B sees everything,
+    including personal mail, which is a much bigger privacy and permission
+    footprint. A is the safer start.
+  - **Sending.** Same email-provider dependency as #27 (Resend) and the AI
+    scribe item. Also needs SPF/DKIM on the business's domain, or replies
+    come from an Avansa address. That affects deliverability and trust.
+  - **Approval mode** (PRD §11). Email isn't real-time, so it's a natural
+    fit for "AI drafts, owner approves" during the first weeks of a pilot,
+    before replies go out on their own.
+  - **Filtering.** Newsletters, receipts, spam and vendor mail mustn't get AI
+    replies. Decide what gets answered at all.
+  - **Threading and attachments.** Map an email thread to a conversation, and
+    decide what to do with photos (e.g. a picture of the broken unit).
+  - **Prompt injection.** Email bodies are untrusted input that can carry
+    instructions. Tools that act (booking, sending) need the same guardrails
+    as chat, and maybe tighter ones.
+  - **Model.** Add `email` to the conversation `channel` values. Everything
+    stays tenant-scoped.
+
 ## Original build list (mostly done)
 
 Chat Widget (DONE)
