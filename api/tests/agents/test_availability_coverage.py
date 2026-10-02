@@ -168,10 +168,17 @@ async def test_this_week_scan_reports_a_true_count_not_a_hedge(db: AsyncSession)
     """Regression for BACKLOG.md #14: the default "this week" multi-day scan used
     to be capped at MAX_AVAILABILITY_SLOTS (6), so it could only ever see the
     first few hours of the first open day and fell back to a vague "more times
-    may be open" hedge instead of a real count. Open all weekdays so "this
-    week" (today..today+5) always lands on an open day regardless of what day
-    the suite runs on, and assert the uncapped scan reports the true total.
+    may be open" hedge instead of a real count. Open every weekday except
+    today so "this week" (today..today+5) always lands on a full open day,
+    whatever day or time the suite runs, and assert the uncapped scan reports
+    the true total.
+
+    Today stays closed because the scan starts at the first open day. Late in
+    the afternoon, today's remaining slots all fit in the short list, and the
+    tool rightly reports "That is every open time", with no count to assert
+    (failed on a Friday at 3:40 PM Pacific, 2026-10-02).
     """
+    business_today = datetime.now(pytz.timezone("America/Los_Angeles")).date()
     business_id, provider_id, conversation_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     db.add(
         Business(
@@ -189,6 +196,8 @@ async def test_this_week_scan_reports_a_true_count_not_a_hedge(db: AsyncSession)
     )
     db.add(Provider(id=provider_id, business_id=business_id, name="Mike Patterson", skills_json=[]))
     for weekday in range(7):
+        if weekday == business_today.weekday():
+            continue
         db.add(
             ProviderAvailability(
                 provider_id=provider_id,
