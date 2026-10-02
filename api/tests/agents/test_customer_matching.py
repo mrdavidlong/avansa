@@ -15,7 +15,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import graph as graph_mod
-from app.agents.tools.lead_tools import _find_or_create_customer, _names_compatible
+from app.agents.tools.lead_tools import (
+    _find_or_create_customer,
+    _names_compatible,
+    clean_customer_name,
+)
 from app.models import Business, Conversation, Customer
 
 PHONE = "+14251112233"
@@ -158,3 +162,46 @@ async def test_same_phone_at_another_business_is_a_separate_customer(db: AsyncSe
 
     assert second.id != first.id
     assert second.business_id == second_business
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("Pat", "Pat"),
+        ("  Tom Baker  ", "Tom Baker"),
+        ("Noneil", "Noneil"),  # contains "none" but is a real name
+        ("unknown", None),
+        ("Unknown.", None),
+        (" N/A ", None),
+        ("Caller", None),
+        ("", None),
+        ("   ", None),
+        (None, None),
+    ],
+)
+def test_clean_customer_name(given: str | None, expected: str | None) -> None:
+    assert clean_customer_name(given) == expected
+
+
+@pytest.mark.asyncio
+async def test_placeholder_name_is_not_saved_for_a_new_caller(db: AsyncSession) -> None:
+    """Regression (2026-10-02): the agent never got the caller's name and
+    passed "unknown", which was saved as the name and texted as "Hi unknown"."""
+    business_id = await _business(db)
+
+    customer = await _find_or_create_customer(db, business_id, "unknown", PHONE)
+
+    assert customer.name is None
+
+
+@pytest.mark.asyncio
+async def test_placeholder_name_matches_the_caller_already_on_file(db: AsyncSession) -> None:
+    """ "unknown" is no name, so it reuses Pat's record (not a second customer)
+    and leaves Pat's name alone."""
+    business_id = await _business(db)
+    pat = await _find_or_create_customer(db, business_id, "Pat", PHONE)
+
+    found = await _find_or_create_customer(db, business_id, "unknown", PHONE)
+
+    assert found.id == pat.id
+    assert [c.name for c in await _customers(db, business_id)] == ["Pat"]

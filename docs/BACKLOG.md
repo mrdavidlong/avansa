@@ -304,6 +304,15 @@ it (correct regardless of clock behavior); or set `created_at` explicitly in
 Python at insert time. The sequence column is the durable answer — a timestamp
 is the wrong key for "what order did these turns happen in."
 
+**Related, phone calls (found 2026-10-02):** a call's transcript turns are saved
+only when the end-of-call report arrives
+([`vapi.py` end-of-call-report](../api/app/api/v1/vapi.py)), so every turn is
+stamped with the call's end time. Anything written live during the call, like
+the booking-link SMS `Message`, is stamped earlier and sorts above the AI's
+greeting in the inbox (Clubhouse Golf, conversation `a5ddf572`). Vapi's
+transcript messages carry their own timing (`time` / `secondsFromStart`); stamp
+or sequence turns from that instead of insert time.
+
 ### Found by the eval harness (2026-09-30)
 
 Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
@@ -334,7 +343,13 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 - **Judge calibration:** hand-label ~20 transcripts and measure agreement with
   the judge before trusting its scores for decisions.
 - **Voice-path evals** from Vapi transcripts; **production outcome metrics**
-  (booking completion, handoff rate) from `tool_logs`.
+  (booking completion, handoff rate) from `tool_logs`. Scenarios have no
+  channel today, so voice-only prompt rules (caller-ID confirmation, texting the
+  booking link) are covered by prompt-render tests only. Example of what that
+  missed (2026-10-02): on a call, the agent asked for the name and confirmed the
+  caller-ID number in the same turn, the caller answered only the number, and the
+  booking link was texted as "Hi unknown". The prompt is fixed; a voice scenario
+  should guard it.
 - **Production evals** (grade real conversations, attribute the cause to
   Avansa's prompt or the business's): #35.
 

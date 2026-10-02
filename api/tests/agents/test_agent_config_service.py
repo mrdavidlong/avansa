@@ -217,6 +217,63 @@ async def test_caller_id_rule_has_no_example_phone_number(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("for_vapi", [True, False])
+async def test_default_intake_asks_name_and_number_separately(
+    db: AsyncSession, seeded: Business, for_vapi: bool
+) -> None:
+    """Regression (2026-10-02): step 3 asked "name and best callback number"
+    in one question; on a call the agent added the caller-ID check in the
+    same turn, the caller said "Yes" to the number, and the name was never
+    collected. Name and number are now separate intake steps."""
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=for_vapi)
+    assert "What is your name and best callback number" not in prompt
+    assert "3. What is your name? (required" in prompt
+    assert "4. Best callback number (required — ask only after you have their name)" in prompt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("for_vapi", "expected"), [(True, True), (False, False)])
+async def test_caller_id_rule_never_shares_a_turn_with_the_name_question(
+    db: AsyncSession, seeded: Business, for_vapi: bool, expected: bool
+) -> None:
+    """Same 2026-10-02 call: the name question and the caller-ID question
+    went out together, so only the second was answered. Voice only, since
+    web chat has no caller ID."""
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=for_vapi)
+    assert (
+        "Never offer the caller-ID number in the same turn as asking for their name" in prompt
+    ) is expected
+
+
+@pytest.mark.asyncio
+async def test_booking_link_voice_asks_name_before_texting_link(
+    db: AsyncSession, seeded: Business
+) -> None:
+    """Regression (2026-10-02): the voice booking-link rule said "First collect
+    their callback number", so the agent texted the link without ever getting
+    a name. The name now comes first, then the number, then create_lead, then
+    consent, so the text and the lead carry the customer's name."""
+    seeded.settings_json = {
+        **seeded.settings_json,
+        "booking_mode": "booking_link",
+        "booking_link_url": "https://cal.com/glow",
+    }
+    await db.flush()
+
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=True)
+
+    rule_start = prompt.index("your primary action is to TEXT THEM THE BOOKING LINK")
+    rule = prompt[rule_start : prompt.index("\n", rule_start)]
+    name_at = rule.index("First get their name")
+    assert name_at < rule.index("collect their callback number")
+    assert rule.index("collect their callback number") < rule.index("call create_lead")
+    assert rule.index("call create_lead") < rule.index("ask permission")
+    # A caller who won't give a name still gets the link.
+    assert "If they'd rather not give a name, don't press" in rule
+    assert "only after you've asked for their name" in prompt
+
+
+@pytest.mark.asyncio
 async def test_render_system_prompt_warm_tone(db: AsyncSession, seeded: Business) -> None:
     prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
     # warm tone block is present
