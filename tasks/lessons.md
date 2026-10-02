@@ -1162,3 +1162,34 @@ run concurrently (asyncio tasks, threads).
 2. Process-wide patches are applied once (ref-counted: first in applies, last
    out removes); per-run state rides on a `ContextVar`. Add a test with two
    overlapping tasks asserting the patch holds until the last one exits.
+
+## L24 — Never put a concrete example value where the model should use a real one
+
+**Trigger:** writing or editing any text a model reads (system prompt,
+tool docstring or schema description, tool result) that shows the model
+what to say or pass, where the real value comes from elsewhere: a caller's
+number, a lead ID, a URL, a date, a name.
+
+**Mistakes (twice):**
+1. A tool description showed an example lead UUID, and the model passed
+   that UUID to tools as if it were real (guarded since by
+   `test_render_vapi_assistant_does_not_include_copyable_lead_id_example`).
+2. 2026-10-02: the caller-ID rule said *Offer this number: "I see you're
+   calling from 206-123-4578…"*. Vapi substituted the real caller ID into
+   the prompt correctly, and the voice model (gpt-4o-mini) still read out
+   the example number to the founder on a live call. The PR's tests only
+   checked that the rule text was present, so they passed.
+
+**Rule:**
+1. Show the *shape* with a placeholder, never a plausible value:
+   "I see you're calling from <the caller-ID number>", not a real-looking
+   number. Pair it with an explicit line: "Use the actual value shown
+   above; never an example or made-up one."
+2. `test_prompt_has_no_copyable_example_values` scans the whole rendered
+   prompt (every booking mode, voice and chat) for phone numbers and UUIDs.
+   If it fails, fix the template; don't loosen the patterns. Extend the
+   patterns when a new kind of copyable value appears (URLs, emails).
+3. A "the prompt contains X" test proves the text exists, not what the
+   model does with it (same idea as L23). For a prompt change that tells
+   the model to *say* something specific, do one live check before
+   calling it done: a test call, or a scripted eval scenario.

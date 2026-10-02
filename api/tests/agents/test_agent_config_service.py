@@ -161,6 +161,42 @@ async def test_render_system_prompt_offers_caller_id_number_on_voice_only(
     assert ("ask for their number normally" in prompt) is expected
 
 
+# Concrete values a model could copy verbatim instead of using the real one:
+# phone numbers and UUIDs. Both have bitten us: an example lead UUID in a tool
+# description, and an example caller number in the voice prompt (2026-10-02).
+_COPYABLE_VALUE_PATTERNS = {
+    "phone number": re.compile(r"\d{3}\D{0,2}\d{3}\D?\d{4}"),
+    "uuid": re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("booking_mode", ["none", "preferred_time", "booking_link", "calendar"])
+@pytest.mark.parametrize("for_vapi", [True, False])
+async def test_prompt_has_no_copyable_example_values(
+    db: AsyncSession, seeded: Business, booking_mode: str, for_vapi: bool
+) -> None:
+    """Guard for the whole prompt, not one rule: with no business phone on file,
+    nothing in the rendered prompt may look like a phone number or a UUID.
+    Any such value would be template example text, which a model can read out
+    or pass to a tool as if it were real. Use a placeholder like
+    <the caller-ID number> instead. See tasks/lessons.md L24.
+    """
+    seeded.business_phone = None
+    seeded.settings_json = {
+        **seeded.settings_json,
+        "booking_mode": booking_mode,
+        "booking_link_url": "https://cal.com/example",
+    }
+    await db.flush()
+
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=for_vapi)
+
+    for kind, pattern in _COPYABLE_VALUE_PATTERNS.items():
+        match = pattern.search(prompt)
+        assert match is None, f"{kind} {match.group(0)!r} in prompt: {prompt[max(0, match.start() - 120) : match.end() + 40]!r}"
+
+
 @pytest.mark.asyncio
 async def test_caller_id_rule_has_no_example_phone_number(
     db: AsyncSession, seeded: Business
