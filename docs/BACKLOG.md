@@ -1602,24 +1602,45 @@ PRD entry before any build work.
   `privacy.html` is already accurate ("OpenAI and/or Anthropic, depending on
   configuration").
 
-  **Recommended fix:** point each button at a **real seeded business's
-  assistant** and retire the static JSON.
-  - Glow Med Spa and Smith & Partners already exist in prod with assistants
-    (chat-only, `preferred_time` mode, so no calendar slots to pollute).
-    Point *medspa* and *law* at them directly.
-  - For *hvac*, use a dedicated "landing" HVAC business in `calendar` mode,
-    so visitors see real slots offered and booked, without filling Mike's
-    HVAC, the founder's own demo tenant. Add a periodic cleanup of its
-    bookings and leads, e.g. delete anything older than a day.
-  - Keep the "this was a live demo of Avansa…" closing pitch with each demo
-    business's own custom agent instructions (owner instructions already
-    reach the prompt), not a code branch.
+  **Decided plan (founder, 2026-10-01):**
+  - **Keep all three buttons.** Back each with a real business's assistant
+    (rendered from `concierge.j2`, real tools) and retire the static JSON.
+  - **HVAC:** a *new* business with its **own fictional name** (e.g.
+    "Eastside Comfort Heating & Air"), not a second "Mike's HVAC". That
+    avoids two same-named businesses in the dashboard, and Mike's HVAC (the
+    founder's phone line and pitch dashboard) stays untouched. Update the
+    demo card label to match.
+  - **Med spa / legal:** Glow Med Spa and Smith & Partners already exist in
+    prod, have no phone numbers, and aren't used in pitches. Use them
+    directly.
+  - **Flag them** with `settings_json.landing_demo = true`. Anything that
+    cleans up visitor data must refuse unflagged businesses.
+  - **End-of-call pitch** ("this was a live demo of Avansa…") goes in each
+    demo business's owner instructions, not code.
   - Then `make deploy-vapi` and the drift check cover the demos
-    automatically, so every prompt fix reaches them.
-  - Mind abuse: anonymous visitors now trigger real tool calls and DB writes.
-    The 3-minute cap stays, and consider a per-IP call limit. Browser calls
-    have no caller ID; the prompt's no-caller-ID branch already handles
-    that.
+    automatically.
+
+  **Keeping the demo calendar open (deliberately minimal):**
+  1. **Generous capacity, no code.** 2–3 providers, open 7 days, 8am–8pm.
+     Past bookings never block future slots, so at landing-page traffic the
+     calendar effectively never fills.
+  2. **Manual cleanup script, only if it ever fills.** For flagged businesses
+     only, it cancels (sets status, doesn't delete) visitor bookings created
+     more than a day ago. Dry run by default, `--apply` to act.
+  3. **Automate only if manual runs get annoying:** a nightly scheduled
+     GitHub Action calling a small secured "reset landing demos" endpoint,
+     so prod DB credentials never go into GitHub.
+
+  **Also for these demos:**
+  - "Try saying…" hint under each button (e.g. "My AC stopped working. Can
+    someone come tomorrow?"), so visitors know what to ask.
+  - A 30–60s **recorded sample call** ("▶ Listen to a sample call") for
+    visitors who won't use their mic. Record a real call with the real
+    assistant rather than generating both voices.
+  - Mind abuse: anonymous visitors now trigger real tool calls and DB
+    writes. Keep the 3-minute cap, and consider a per-IP call limit.
+    Browser calls have no caller ID; the prompt's no-caller-ID branch
+    handles that.
 
 ## Original build list (mostly done)
 
