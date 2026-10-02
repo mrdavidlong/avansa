@@ -875,8 +875,10 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 
 Not fixed yet — each is either a product decision or larger than a demo-day fix.
 
-- **`test_this_week_scan_reports_a_true_count_not_a_hedge` fails late in the
-  day** (CI on PR #43, Friday 2026-10-02 15:36 PT). The test uses the real
+- ~~**`test_this_week_scan_reports_a_true_count_not_a_hedge` fails late in the
+  day**~~ — **FIXED 2026-10-02 (PR #45):** the test keeps the business-local
+  today closed, so "this week" always starts at a full day. Original note
+  (CI on PR #43, Friday 2026-10-02 15:36 PT): the test uses the real
   clock. "this week" reports the first day with openings, and the test expects
   that day to have more slots than the display limit ("Showing … open times
   on"). Late in the afternoon only one or two slots are left today, so the
