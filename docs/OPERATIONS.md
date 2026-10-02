@@ -303,10 +303,10 @@ All commands run from `api/`.
      to override.
    - In `calendar` mode any provider can be offered for any service (skills
      aren't matched yet; see BACKLOG). Naming a practitioner in the service
-     name does *not* steer the agent. So list as `[[providers]]` only people
-     who can do every service in the catalog. Leave the others out, and have
-     the `description` tell the agent to take their requests as leads (see
-     `ace_wellness.toml`).
+     name does *not* steer the agent. If a provider can't do every service,
+     either accept that they may occasionally be offered for one they don't
+     do (`ace_wellness.toml` does this), or leave them out and have the
+     `description` tell the agent to take their requests as leads.
    - Only list things a customer can actually *book* as `[[services]]`. Put
      "coming soon" programs, memberships and policies in the fact sheet. The
      agent treats the catalog as authoritative and will happily "sign people

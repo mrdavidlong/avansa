@@ -2,7 +2,7 @@
 # Onboard: uv run python scripts/onboard_business.py --spec scripts/businesses/ace_wellness.toml
 #
 # booking_mode is left out on purpose: specs default to the native Avansa
-# calendar, so the agent offers and books real slots with Dr. Esther Poon.
+# calendar, so the agent offers and books real slots with the two doctors.
 # Provider, service, and owner ids are derived from business_id (see the script).
 
 business_id = "22222222-2222-2222-2222-222222222231"
@@ -11,13 +11,17 @@ vertical = "chiropractic"
 business_phone = "+14258217300"
 address = "11404 NE 124th Street, Kirkland, WA 98034"
 service_area_radius_miles = 15
-description = "Multi-disciplinary chiropractic, acupuncture and massage clinic in Kirkland (Totem Lake), off I-405. Every appointment in the catalog is booked with Dr. Esther Poon, a chiropractor and acupuncturist. Dr. Jules Lin is a chiropractor too (no acupuncture) and is not booked online: if a caller asks for Dr. Lin, take a request as a lead and say the team will call to schedule. Massage is with the clinic's massage therapist and is not booked online: take a massage request (name, phone, preferred days and times, areas of pain) as a lead and say the team will call to schedule. Prices are not published: cost depends on the condition and care needed, and most insurance is accepted (including auto-accident claims); the clinic can confirm coverage for a specific plan."
+description = "Multi-disciplinary chiropractic, acupuncture and massage clinic in Kirkland (Totem Lake), off I-405. Dr. Jules Lin and Dr. Esther Poon are both chiropractors; only Dr. Esther Poon does acupuncture, cupping, and fertility or pregnancy acupuncture. Massage is with the clinic's massage therapist and is not booked online: take a massage request (name, phone, preferred days and times, areas of pain) as a lead and say the team will call to schedule. Prices are not published: cost depends on the condition and care needed, and most insurance is accepted (including auto-accident claims); the clinic can confirm coverage for a specific plan."
 
 [hours]
 monday = { open = "09:00", close = "18:30" }
 wednesday = { open = "09:00", close = "18:30" }
 thursday = { open = "09:00", close = "18:30" }
 friday = { open = "09:00", close = "17:00" }
+
+[[providers]]
+name = "Dr. Jules Lin"
+skills = ["chiropractic", "sports_injury", "auto_accident"]
 
 [[providers]]
 name = "Dr. Esther Poon"
@@ -27,9 +31,9 @@ skills = ["chiropractic", "acupuncture", "cupping", "fertility_acupuncture"]
 # condition"), so no service carries one. Durations are estimates: the site
 # only says an acupuncture visit runs 30 to 90 minutes.
 # Providers aren't matched to services by skill yet (docs/BACKLOG.md): any
-# provider can be offered for any service. So Dr. Esther Poon, who does both
-# chiropractic and acupuncture, is the only calendar provider, and Dr. Jules
-# Lin (chiropractic only) and massage are taken as requests the team schedules.
+# provider can be offered for any service, so an acupuncture visit can land on
+# Dr. Lin (chiropractic only) when Dr. Poon is busy. Accepted for the demo until
+# skill matching ships. Massage has no bookable therapist and is taken as a request.
 [[services]]
 name = "New Patient Chiropractic Exam & Adjustment"
 duration_min = 60
@@ -74,7 +78,7 @@ Address: 11404 NE 124th Street, Kirkland, WA 98034. Phone: (425) 821-7300. Free 
 Hours: Monday 9am to 6:30pm; closed Tuesday; Wednesday and Thursday 9am to 6:30pm; Friday 9am to 5pm; closed Saturday and Sunday.
 
 Doctors:
-- Dr. Jules Lin, Doctor of Chiropractic (Southern California University of Health Sciences, Los Angeles College of Chiropractic, Dean's List; B.Sc. Toxicology Pre-Med, University of Toronto). Special training in sports injury rehabilitation and the Gonstead, Activator, and Thompson techniques. Member of the Washington State and California Chiropractic Associations. Does chiropractic care only, not acupuncture. Appointments with Dr. Lin are arranged by the team: leave your name, number and preferred times and they call back to book.
+- Dr. Jules Lin, Doctor of Chiropractic (Southern California University of Health Sciences, Los Angeles College of Chiropractic, Dean's List; B.Sc. Toxicology Pre-Med, University of Toronto). Special training in sports injury rehabilitation and the Gonstead, Activator, and Thompson techniques. Member of the Washington State and California Chiropractic Associations. Does chiropractic care only, not acupuncture.
 - Dr. Esther Poon, D.C., L.Ac.: Doctor of Chiropractic (Southern California University of Health Sciences) and Master of Science in Oriental Medicine and Acupuncture (South Baylo University), both earned in 2001. Does acupuncture, cupping, Gwa Sha, Tui Na, moxibustion, Chinese herbal supplements, fertility and pregnancy acupuncture, and chiropractic care.
 - Massage is with the clinic's massage therapist, who can coordinate with Dr. Lin. Massage visits are scheduled by the team: leave your name, number and preferred times and they call back to book.
 Male and female doctors; private treatment rooms; X-ray equipment on site.

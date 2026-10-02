@@ -878,9 +878,10 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   at each time. Seen in dev: a massage was offered with Dr. Esther Poon. An
   acupuncture visit would be offered with Dr. Jules Lin (a chiropractor only)
   whenever Dr. Poon is booked at that time. Naming the practitioner in the
-  service name doesn't help: the agent sent `provider_name: null`. Workaround
-  today: make only all-round practitioners bookable and take the rest as leads
-  (`ace_wellness.toml`, docs/OPERATIONS.md §8).
+  service name doesn't help: the agent sent `provider_name: null`. ACE Wellness
+  ships with both doctors bookable and accepts this until the fix (founder call,
+  2026-10-02); the other option is to make only all-round practitioners
+  bookable (docs/OPERATIONS.md §8).
   - **Fix:** filter providers whose skills cover the service's required roles.
     First align the vocabularies. Specs and seeds use roles in `resources`
     ("chiropractor", "dentist") but service tags in `skills`
