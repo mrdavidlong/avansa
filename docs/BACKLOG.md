@@ -860,6 +860,27 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 
 Not fixed yet — each is either a product decision or larger than a demo-day fix.
 
+- **Calendar mode offers any provider for any service** (found 2026-10-02
+  onboarding ACE Wellness). `get_availability` in both native adapters
+  (`app/agents/adapters/native.py` and `app/adapters/booking/native.py`, which
+  duplicate the provider query) loads *every* provider of the business. It
+  ignores `services.resources_required_json` and `providers.skills_json`.
+  `_dedupe_slots_by_time` then keeps whichever provider Postgres returns first
+  at each time. Seen in dev: a massage was offered with Dr. Esther Poon. An
+  acupuncture visit would be offered with Dr. Jules Lin (a chiropractor only)
+  whenever Dr. Poon is booked at that time. Naming the practitioner in the
+  service name doesn't help: the agent sent `provider_name: null`. Workaround
+  today: make only all-round practitioners bookable and take the rest as leads
+  (`ace_wellness.toml`, docs/OPERATIONS.md §8).
+  - **Fix:** filter providers whose skills cover the service's required roles.
+    First align the vocabularies. Specs and seeds use roles in `resources`
+    ("chiropractor", "dentist") but service tags in `skills`
+    ("club_fitting"), so today nothing would match. Also needs a skills editor
+    in Settings → Providers, and tests for: a matching provider, no matching
+    provider (no slots plus a clear tool message), and an explicit
+    `provider_name` that lacks the skill.
+  - Review-hold: this is a booking-rule change.
+
 - **A requested provider is dropped on some follow-ups.** `get_availability` now
   takes `provider_name`, but two paths re-query without it: the deterministic
   near-time refinement in `run_chat_turn` (`api/app/agents/graph.py`, the

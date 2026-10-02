@@ -297,8 +297,16 @@ All commands run from `api/`.
    It prints a ready-to-paste `[website]` block and a fresh `business_id`.
    Drop pages that aren't worth indexing (legal boilerplate, blog spam).
 2. **Write `scripts/businesses/<slug>.toml`.** Copy the closest example spec. Rules:
-   - Pick a `booking_mode`: `none`, `preferred_time`, `booking_link` (needs
-     `booking_link_url`) or `calendar` (needs at least one `[[providers]]`).
+   - `booking_mode` defaults to `calendar` (the native Avansa calendar, no
+     Google connection), which needs at least one `[[providers]]`. Set it to
+     `none`, `preferred_time` or `booking_link` (needs `booking_link_url`)
+     to override.
+   - In `calendar` mode any provider can be offered for any service (skills
+     aren't matched yet; see BACKLOG). Naming a practitioner in the service
+     name does *not* steer the agent. So list as `[[providers]]` only people
+     who can do every service in the catalog. Leave the others out, and have
+     the `description` tell the agent to take their requests as leads (see
+     `ace_wellness.toml`).
    - Only list things a customer can actually *book* as `[[services]]`. Put
      "coming soon" programs, memberships and policies in the fact sheet. The
      agent treats the catalog as authoritative and will happily "sign people
