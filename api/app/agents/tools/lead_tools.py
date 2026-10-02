@@ -37,6 +37,46 @@ _UUID_PATTERN = re.compile(
 )
 
 
+# Stand-ins a model writes into customer_name when it never got a real name
+# (seen 2026-10-02: create_lead(customer_name="unknown"), so the booking-link
+# text read "Hi unknown"). Compared after lowercasing and trimming punctuation.
+_PLACEHOLDER_NAMES = frozenset(
+    {
+        "unknown",
+        "unknown caller",
+        "unknown customer",
+        "anonymous",
+        "caller",
+        "customer",
+        "n/a",
+        "na",
+        "none",
+        "null",
+        "no name",
+        "not provided",
+        "not given",
+        "tbd",
+    }
+)
+
+
+def clean_customer_name(name: str | None) -> str | None:
+    """Return the name with surrounding whitespace trimmed, or None if it isn't a real name.
+
+    Args:
+        name: A name from a tool argument or the customer record.
+
+    Returns:
+        The trimmed name, or None when it's empty or a placeholder such as
+        "unknown" or "N/A" (see ``_PLACEHOLDER_NAMES``), so it's never saved
+        or shown to the customer as if it were their name.
+    """
+    trimmed = (name or "").strip()
+    if trimmed.lower().strip(" .") in _PLACEHOLDER_NAMES:
+        return None
+    return trimmed or None
+
+
 def _name_tokens(name: str | None) -> list[str]:
     """Lowercased words of a name, ignoring punctuation ("Tom  Baker." -> ["tom", "baker"])."""
     return re.findall(r"[a-z0-9']+", (name or "").lower())
@@ -86,6 +126,9 @@ async def _find_or_create_customer(
     Returns:
         The matched or newly created Customer.
     """
+    # A placeholder like "unknown" counts as no name: it must not be stored,
+    # and it must not split one caller into a second "unknown" record.
+    name = clean_customer_name(name)
     same_phone = (
         (
             await db.execute(
@@ -176,7 +219,9 @@ async def create_lead(
     they need. Also links the lead to the current conversation.
 
     Args:
-        customer_name: Full name of the customer.
+        customer_name: Full name of the customer, as they gave it. If you don't
+            have their name yet, ask for it first; never pass a stand-in like
+            "unknown".
         customer_phone: Customer's phone number (any format).
         service_type: The type of service requested (e.g. "AC Repair", "Furnace Tune-Up").
         urgency: "emergency" if the situation is urgent (no heat/cooling, gas smell), else "normal".

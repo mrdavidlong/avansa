@@ -16,7 +16,7 @@ from app.agents.context import (
     db_session,
     serialize_session,
 )
-from app.agents.tools.lead_tools import _find_or_create_customer
+from app.agents.tools.lead_tools import _find_or_create_customer, clean_customer_name
 from app.agents.tools.phone import resolve_customer_phone
 from app.agents.tools.tool_logger import write_tool_log
 from app.core.config import settings
@@ -343,7 +343,10 @@ async def send_booking_link(customer_phone: str = "") -> str:
             "best number to receive the booking link, then call this again."
         )
 
-    name_part = f" {customer.name}" if customer and customer.name else ""
+    # Records saved before placeholder names were filtered can still hold
+    # "unknown"; greet without a name rather than "Hi unknown".
+    greeting_name = clean_customer_name(customer.name) if customer else None
+    name_part = f" {greeting_name}" if greeting_name else ""
     body = (
         f"Hi{name_part}, it's {business.name}. Book your appointment here: "
         f"{booking_url} Reply STOP to opt out."

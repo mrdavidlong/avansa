@@ -103,6 +103,7 @@ async def _seed(
     url: str = "https://cal.com/mike",
     with_customer: bool = True,
     opt_out: bool = False,
+    customer_name: str = "Pat",
 ) -> tuple[uuid.UUID, uuid.UUID]:
     business_id = uuid.uuid4()
     conversation_id = uuid.uuid4()
@@ -127,7 +128,7 @@ async def _seed(
             Customer(
                 id=customer_id,
                 business_id=business_id,
-                name="Pat",
+                name=customer_name,
                 phone="+14255550100",
                 preferences_json={},
             )
@@ -323,6 +324,37 @@ async def test_send_booking_link_explicit_number_is_one_off(db: AsyncSession, mo
     # The number on file is unchanged — a one-off send never mutates the customer.
     customer = (await db.execute(select(Customer))).scalars().one()
     assert customer.phone == "+14255550100"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("customer_name", "expected_opening"),
+    [
+        ("Pat", "Hi Pat, it's Mike's HVAC."),
+        # Regression (2026-10-02): a record saved as "unknown" texted "Hi unknown".
+        ("unknown", "Hi, it's Mike's HVAC."),
+        ("N/A", "Hi, it's Mike's HVAC."),
+    ],
+)
+async def test_send_booking_link_greets_only_a_real_name(
+    db: AsyncSession, monkeypatch, customer_name: str, expected_opening: str
+) -> None:
+    sent: dict = {}
+
+    async def _fake_send_sms(db, to: str, body: str):
+        sent["body"] = body
+        return SmsResult(ok=True, status="sent", sid="SM_test")
+
+    monkeypatch.setattr("app.agents.tools.messaging.send_sms", _fake_send_sms)
+
+    business_id, conversation_id = await _seed(db, sms_on=True, customer_name=customer_name)
+    tokens = _ctx(business_id, conversation_id, db)
+    try:
+        await send_booking_link.ainvoke({})
+    finally:
+        _reset(tokens)
+
+    assert sent["body"].startswith(expected_opening)
 
 
 @pytest.mark.asyncio
