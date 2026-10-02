@@ -1574,6 +1574,22 @@ PRD entry before any build work.
   format. That's a new dependency, so it needs sign-off. Texting non-US numbers
   also needs that country's sender registration.
 
+- **Landing-page voice demos run on stale, hand-written prompts** (found
+  2026-10-01). The "Talk to Avansa" buttons on avansa.ai use three Vapi
+  assistants created by `scripts/create_demo_assistants.py` from static
+  `vapi/{hvac-mikes,medspa-glow,law-smith-partners}.json`. Those prompts are
+  hand-written, **not** rendered from `concierge.j2`, so no prompt fix ever
+  reaches them: not the name-confirmation rule (2026-10-01), nor anything
+  earlier. `deploy_vapi_assistant.py` and `check_vapi_drift.py` only cover
+  businesses with `settings_json.vapi_assistant_id`, so the drift check
+  reports "clean" while these lag. They're often a prospect's first contact
+  with the product. Fix: back each demo with a real seeded business (Mike's
+  HVAC already exists; add or seed med spa and legal ones) and point the
+  landing buttons at those businesses' assistants, so `make deploy-vapi`
+  and the drift check cover them. Then retire the static JSON files. These
+  are browser (web) calls, so there's no caller ID; the prompt's no-caller-ID
+  branch handles that.
+
 ## Original build list (mostly done)
 
 Chat Widget (DONE)
