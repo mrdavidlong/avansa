@@ -70,15 +70,6 @@ existing `handoff_to_human` tool.
 **→ CHECKPOINT 3 — reached 2026-09-26. 488 backend tests pass; web typecheck clean.**
 
 ## Step 6 — tests
-- [ ] extend `tests/agents/test_sentiment.py`
-- [ ] new `tests/agents/test_handoff_to_human.py`
-- [ ] extend `tests/test_api_conversations.py` (the `frustrated` assertion must change)
-
-## Step 7 — docs + backlog
-- [ ] `docs/ARCHITECTURE.md`, `docs/ARCHITECTURE_DETAILS.md`
-- [ ] `docs/BACKLOG.md`: retire #16 parts; add reviewer pass, agent-tuning dimension, `escalated_at` caveat
-
-## Step 6 — tests
 - [x] extend `tests/agents/test_sentiment.py` (done inline with Step 1)
 - [x] new `tests/agents/test_handoff_to_human.py` (done inline with Step 3)
 - [x] extend `tests/test_api_conversations.py` (done inline with Step 4)
