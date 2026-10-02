@@ -1503,12 +1503,14 @@ PRD entry before any build work.
   - `booking_link` bookings live in the owner's own tool (e.g. Calendly), so
     we can't look them up. Re-send the link instead.
 
-  **Related existing leak, fix with this:** `_find_or_create_customer`
-  (`lead_tools.py`) matches customers on the phone the caller *gives* and
-  **overwrites the stored name** with the one they say. A caller who gives
-  someone else's number can rename that person's customer record and attach
-  a lead to it today. Match on caller ID, or on a verified number, before
-  changing an existing customer's details.
+  **Related leak, partly fixed 2026-10-01:** `_find_or_create_customer` used
+  to **overwrite the stored name** when a caller gave an existing customer's
+  number under a different name, renaming a stranger's record. It now needs
+  a phone *and* a compatible name to match, and never replaces a name, so a
+  different name creates a separate customer. Still open: a caller who gives
+  a stranger's number *and* the same name is matched to that record. Fine
+  for capturing a lead, but it's why booking lookups must use caller ID or a
+  verified number (above), not the claimed number.
 
 - **Customers with more than one phone number** (raised 2026-10-01). Today
   a customer has one `phone`, and customers are matched per business by

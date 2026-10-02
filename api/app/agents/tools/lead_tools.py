@@ -37,34 +37,71 @@ _UUID_PATTERN = re.compile(
 )
 
 
+def _name_tokens(name: str | None) -> list[str]:
+    """Lowercased words of a name, ignoring punctuation ("Tom  Baker." -> ["tom", "baker"])."""
+    return re.findall(r"[a-z0-9']+", (name or "").lower())
+
+
+def _names_compatible(stored: str | None, given: str | None) -> bool:
+    """Whether a name given on this call can belong to an existing customer record.
+
+    Compatible when either side is missing, the names are the same, or one is
+    a fuller version of the other ("Tom" and "Tom Baker"). "Tom Baker" vs
+    "Tom Smith", or "Susan" vs "Tom", are different people.
+    """
+    stored_tokens, given_tokens = _name_tokens(stored), _name_tokens(given)
+    if not stored_tokens or not given_tokens:
+        return True
+    shorter, longer = sorted((stored_tokens, given_tokens), key=len)
+    return longer[: len(shorter)] == shorter
+
+
 async def _find_or_create_customer(
     db: Any, business_id: Any, name: str | None, phone: str
 ) -> Customer:
-    """Find a customer by (business_id, phone) or create one.
+    """Find the returning customer this caller is, or create a new one.
 
-    `name` may be None (a caller who gave only a number); an existing record's
-    name is never overwritten with a missing one.
+    A returning customer must match on phone AND have a compatible name (see
+    ``_names_compatible``). Same number with a clearly different name is a
+    different person (a household or office sharing a phone, or a tester
+    reusing a number) and gets a separate record with the same phone. An
+    existing customer's name is never replaced by a different one here.
+    Renaming is only done explicitly, by ``update_customer_contact``, when a
+    caller corrects their own name. That also stops a caller who gives a
+    stranger's number from renaming the stranger's record.
 
-    Customers are deduped per-business by phone number — the same shape used
-    by create_lead, update_lead_change_request, and handoff_to_human, so a
-    returning customer keeps one record no matter which tool first captured
-    them. Backfills the name onto an existing record if it changed.
+    When the match has no name, or a shorter version of the given one
+    ("Tom" -> "Tom Baker"), the fuller name is filled in.
 
-    `phone` must already be normalized by ``resolve_customer_phone``: stored
-    numbers are always E.164 (prod was normalized on 2026-10-01), so an exact
-    match is enough. If more than one record shares the number, the oldest
-    wins so the customer's existing history stays attached.
+    Shared by create_lead, update_lead_change_request, and handoff_to_human,
+    so a returning customer keeps one record whichever tool captured them.
+
+    Args:
+        db: The request's AsyncSession.
+        business_id: The tenant; customers are never matched across businesses.
+        name: The name given on this call, or None if only a number was given
+            (then the oldest record with this phone is used).
+        phone: E.164, already normalized by ``resolve_customer_phone``.
+
+    Returns:
+        The matched or newly created Customer.
     """
-    existing = await db.execute(
-        select(Customer)
-        .where(
-            Customer.business_id == business_id,
-            Customer.phone == phone,
+    same_phone = (
+        (
+            await db.execute(
+                select(Customer)
+                .where(
+                    Customer.business_id == business_id,
+                    Customer.phone == phone,
+                )
+                # Oldest first, so the longest-standing history wins a tie.
+                .order_by(Customer.created_at)
+            )
         )
-        .order_by(Customer.created_at)
-        .limit(1)
+        .scalars()
+        .all()
     )
-    customer = existing.scalar_one_or_none()
+    customer = next((c for c in same_phone if _names_compatible(c.name, name)), None)
 
     if customer is None:
         customer = Customer(business_id=business_id, name=name, phone=phone)
@@ -77,13 +114,15 @@ async def _find_or_create_customer(
             customer_id=str(customer.id),
             name=customer.name,
             phone=customer.phone,
+            # Same phone as an existing customer under a different name.
+            shares_phone_with=len(same_phone),
             source=current_source.get(),
         )
-    elif name and customer.name != name:
+    elif name and len(_name_tokens(name)) > len(_name_tokens(customer.name)):
         old_name = customer.name
         customer.name = name
         log.info(
-            "db.customer.update",
+            "db.customer.name_filled_in",
             business_id=str(business_id),
             customer_id=str(customer.id),
             old_name=old_name,

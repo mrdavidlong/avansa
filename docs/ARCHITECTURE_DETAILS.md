@@ -656,8 +656,8 @@ context window, not any app-level cutoff. A sliding window / recursive summary i
 a V1.5 task for very long threads.
 
 **Across conversations: selective, through the lead/customer records — not the raw
-transcript.** A returning *phone* caller is matched by phone number in `create_lead`,
-reusing the existing `Customer`; durable facts live in `leads.intake_json` and the
+transcript.** A returning *phone* caller is matched by phone number plus a compatible name in
+`create_lead` (`_find_or_create_customer`), reusing the existing `Customer`; durable facts live in `leads.intake_json` and the
 2–4 sentence `leads.conversation_summary`. A brand-new conversation starts with an
 empty message list and does **not** replay an old transcript.
 
@@ -1239,7 +1239,7 @@ Business
  ├── ServiceCatalogItems  duration_min, price_range_min/max, intake_schema_json (unused V1)
  ├── Providers            calendar_external_id (per-provider GCal — unused V1)
  │    └── ProviderAvailability  weekday 0=Mon..6=Sun, start_time, end_time, exceptions_json
- ├── Customers           deduped by phone (exact string match); preferences_json (sms_consent), external_ids_json
+ ├── Customers           matched by phone (E.164) + compatible name; preferences_json (sms_consent), external_ids_json
  ├── SmsOptOuts          (phone, from_number) STOP ledger; not business-scoped — keyed on the
  │                       number pair carriers enforce on, so it outlives duplicate Customer rows
  ├── Conversations       channel: chat | phone | sms;  status: open (→ closed at end-of-call)
