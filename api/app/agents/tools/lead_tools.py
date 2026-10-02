@@ -18,12 +18,7 @@ from app.agents.context import (
     db_session,
     serialize_session,
 )
-from app.agents.tools.phone import (
-    INVALID_PHONE_MESSAGE,
-    normalize_phone,
-    phone_match_variants,
-    resolve_customer_phone,
-)
+from app.agents.tools.phone import INVALID_PHONE_MESSAGE, resolve_customer_phone
 from app.agents.tools.tool_logger import write_tool_log
 from app.models import (
     Business,
@@ -55,16 +50,16 @@ async def _find_or_create_customer(
     returning customer keeps one record no matter which tool first captured
     them. Backfills the name onto an existing record if it changed.
 
-    `phone` must already be normalized by ``resolve_customer_phone`` (E.164).
-    The lookup also matches the older stored forms of the same number (see
-    ``phone_match_variants``); if more than one record matches, the oldest wins
-    so the customer's existing history stays attached.
+    `phone` must already be normalized by ``resolve_customer_phone``: stored
+    numbers are always E.164 (prod was normalized on 2026-10-01), so an exact
+    match is enough. If more than one record shares the number, the oldest
+    wins so the customer's existing history stays attached.
     """
     existing = await db.execute(
         select(Customer)
         .where(
             Customer.business_id == business_id,
-            Customer.phone.in_(phone_match_variants(phone)),
+            Customer.phone == phone,
         )
         .order_by(Customer.created_at)
         .limit(1)
@@ -789,9 +784,7 @@ async def update_customer_contact(
                 error="invalid_phone",
             )
             return INVALID_PHONE_MESSAGE
-        # Compare normalized forms: a number saved before validation existed
-        # ("(425) 555-0100") is the same number as "+14255550100".
-        if new_phone != normalize_phone(customer.phone):
+        if new_phone != customer.phone:
             customer.phone = new_phone
             changed.append("phone")
     new_name = name.strip()

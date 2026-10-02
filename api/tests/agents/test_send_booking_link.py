@@ -128,7 +128,7 @@ async def _seed(
                 id=customer_id,
                 business_id=business_id,
                 name="Pat",
-                phone="(425) 555-0100",
+                phone="+14255550100",
                 preferences_json={},
             )
         )
@@ -322,7 +322,7 @@ async def test_send_booking_link_explicit_number_is_one_off(db: AsyncSession, mo
 
     # The number on file is unchanged — a one-off send never mutates the customer.
     customer = (await db.execute(select(Customer))).scalars().one()
-    assert customer.phone == "(425) 555-0100"
+    assert customer.phone == "+14255550100"
 
 
 @pytest.mark.asyncio
@@ -374,7 +374,7 @@ async def test_send_booking_link_opt_out_survives_duplicate_customer_row(
             id=duplicate_id,
             business_id=business_id,
             name="Pat",
-            phone="425-555-0100",
+            phone="+14255550100",
             preferences_json={},
         )
     )
