@@ -978,6 +978,12 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   on. Once that file is fixed to stub `run_chat_turn`, drop the
   `--ignore=tests/test_api_chat.py` flag in `ci.yml` so the full suite runs
   in CI.
+- **~~`test_get_availability_pads_the_lead_time_from_now` failed on evening
+  CI runs~~ — FIXED 2026-10-01 (PR #13).** Same real-clock bug as the item
+  below: after ~19:30 Pacific, a 60-min slot no longer fit before 23:59, so the
+  first slot was midnight. Main went red after PR #12. The test now freezes
+  "now" by monkeypatching `datetime` in `app.agents.adapters.native`. That's
+  the pattern to copy for the item below.
 - **`test_next_available_day_keeps_both_options_on_that_day` is flaky —
   deselected in CI.** Found by `ci.yml`'s first real run (2026-09-27): it asks
   for slots "today" against the real wall clock and asserts two options land
@@ -1019,6 +1025,60 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
 - **Prospect demo page copy is duplicated from the seed.** The golf, dental, and tax
   demo pages in `web/landing/` restate hours, prices, and bios from the fact sheets
   in `api/scripts/seed_prospects.py`. If a prospect's details change, update both.
+
+## Feature requests (not yet scoped)
+
+Ideas from the founder that aren't in PRD V1 scope. Each needs sign-off and a
+PRD entry before any build work.
+
+- **AI scribe on the booking detail page** (requested 2026-10-01). A button on
+  `/bookings/{id}` that records the appointment (in person or the Meet call),
+  transcribes it, and has the LLM write a visit summary. The owner reviews
+  and edits the draft, then sends it to the customer by **email or SMS**.
+  Nothing goes out without the owner's approval, which fits PRD §11.
+  Open questions before scoping:
+  - **Consent.** WA and CA (and other two-party-consent states) need everyone's
+    consent before recording. We'd need a consent step in the UI, and a record
+    that consent was given.
+  - **Retention.** Keep transcripts only, never raw audio, and follow the
+    7-day transcript rule (ARCHITECTURE §11). Decide whether the *approved
+    summary* is a business record that's kept longer.
+  - **Email.** We can't send email to customers today (`send_sms` is the only
+    outbound channel). Adding a provider is a new dependency and needs
+    sign-off.
+  - **Vertical fit.** It's most useful for med spa, dental and legal, and
+    least useful for HVAC. Make the summary template part of each business's
+    config, with no per-vertical code branches.
+  - **Scope check against PRD §18.** This moves from "front office" toward
+    "service delivery". Decide whether it's a V2 add-on rather than V1.
+
+- **Human takeover: pause the AI, reply as a person, hand back**
+  (requested 2026-10-01). On a live conversation, the owner clicks **Take
+  over**. The AI stops replying, the owner types replies from the dashboard,
+  and **Resume AI** hands the conversation back. The AI picks up with the
+  human's turns in its context.
+  Open questions before scoping:
+  - **State.** A per-conversation flag (e.g. `ai_paused` plus who paused it
+    and when) stored as a real column. The chat turn handler checks it before
+    calling the agent: when paused, it saves the customer's message, notifies
+    the owner, and sends no AI reply.
+  - **Channel by channel.**
+    - *Web chat* is the natural first target. The widget needs a way to receive
+      a message it didn't ask for (polling or a push channel), because today it
+      only shows replies to the visitor's own messages.
+    - *SMS* would work once inbound SMS conversations exist.
+    - *Phone* is a different feature: taking over a live call means a warm
+      transfer, not typing.
+  - **Message attribution.** Store human replies as `sender_type="human"`, and
+    show them that way in the Inbox and transcript. On resume, label them in the
+    prompt so the AI doesn't contradict what the owner promised.
+  - **Tie-in with escalation.** When `handoff_to_human` fires, offer "Take over"
+    right on that Inbox row. Decide whether taking over marks the escalation
+    handled.
+  - **Forgotten pauses.** If the owner takes over and walks away, the customer
+    gets no reply at all. Consider an auto-resume timeout, or an alert that a
+    paused thread has gone N minutes without a human reply.
+  - **Audit trail** (PRD §11): log every pause and resume, with who did it.
 
 ## Original build list (mostly done)
 
