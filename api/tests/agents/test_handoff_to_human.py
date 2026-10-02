@@ -209,7 +209,7 @@ async def test_handoff_with_phone_only_keeps_a_returning_customers_name(
     """A phone-only handoff that matches an existing customer (deduped by
     phone) links to them without blanking the name already on file."""
     conv = await _seed_conversation(db)
-    existing = Customer(business_id=conv.business_id, name="Jamie Rivera", phone="206-555-0199")
+    existing = Customer(business_id=conv.business_id, name="Jamie Rivera", phone="+12065550199")
     db.add(existing)
     await db.flush()
 
@@ -270,7 +270,7 @@ async def test_handoff_with_already_linked_customer_promises_a_followup(
     handoff call correctly passes none — the model was told not to re-collect
     it. Must not be mistaken for "no callback number on file"."""
     conv = await _seed_conversation(db)
-    existing = Customer(business_id=conv.business_id, name="Jamie Rivera", phone="206-555-0100")
+    existing = Customer(business_id=conv.business_id, name="Jamie Rivera", phone="+12065550100")
     db.add(existing)
     await db.flush()
     conv.customer_id = existing.id
@@ -329,7 +329,7 @@ async def test_handoff_name_only_does_not_override_a_linked_customer(
     """A conversation already linked to a Customer keeps that identity; a
     stray name on a later handoff must not be recorded over it."""
     conv = await _seed_conversation(db)
-    existing = Customer(business_id=conv.business_id, name="Original Name", phone="206-555-0100")
+    existing = Customer(business_id=conv.business_id, name="Original Name", phone="+12065550100")
     db.add(existing)
     await db.flush()
     conv.customer_id = existing.id
@@ -360,7 +360,7 @@ async def test_customer_name_prefers_linked_customer_over_captured_name(
     # customer_name reads the relationship from __dict__ (it's lazy="raise"),
     # so set it the same way an eager load would.
     conv.__dict__["customer"] = (
-        Customer(name=linked_name, phone="206-555-0100") if linked_name is not None else None
+        Customer(name=linked_name, phone="+12065550100") if linked_name is not None else None
     )
     assert conv.customer_name == expected
 
@@ -371,7 +371,7 @@ async def test_handoff_ignores_contact_info_when_already_linked(db: AsyncSession
     duplicate Customer row.
     """
     conv = await _seed_conversation(db)
-    existing = Customer(business_id=conv.business_id, name="Original Name", phone="206-555-0100")
+    existing = Customer(business_id=conv.business_id, name="Original Name", phone="+12065550100")
     db.add(existing)
     await db.flush()
     conv.customer_id = existing.id
@@ -390,7 +390,7 @@ async def test_handoff_ignores_contact_info_when_already_linked(db: AsyncSession
     assert conv.customer_id == existing.id
     await db.refresh(existing)
     assert existing.name == "Original Name"
-    assert existing.phone == "206-555-0100"
+    assert existing.phone == "+12065550100"
 
     customers = await db.execute(select(Customer).where(Customer.business_id == conv.business_id))
     assert len(customers.scalars().all()) == 1

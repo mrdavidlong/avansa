@@ -91,33 +91,3 @@ def resolve_customer_phone(raw: str | None) -> str | None:
     if raw and raw.strip():
         return normalize_phone(current_caller_number.get())
     return None
-
-
-def phone_match_variants(e164: str) -> list[str]:
-    """Return the stored forms a customer's number may have, for lookups.
-
-    Numbers saved before validation existed are stored as the raw text the
-    model passed: mostly "2065550123", some "+12065550123", and formatted ones
-    like "206-555-0123". Matching every common form keeps a returning customer
-    on one record whichever way their number was saved. Once stored numbers
-    are normalized to E.164 (a one-off data cleanup), only the first form can
-    occur, and the rest simply never match.
-
-    Args:
-        e164: A number already normalized by ``normalize_phone``.
-
-    Returns:
-        The E.164 form plus, for +1 numbers, the common US written forms.
-    """
-    if not (e164.startswith("+1") and len(e164) == 12):
-        return [e164]
-    national = e164[2:]
-    area, exchange, line = national[:3], national[3:6], national[6:]
-    return [
-        e164,
-        national,
-        f"1{national}",
-        f"{area}-{exchange}-{line}",
-        f"({area}) {exchange}-{line}",
-        f"{area}.{exchange}.{line}",
-    ]

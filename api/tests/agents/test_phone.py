@@ -18,7 +18,6 @@ from app.agents.context import current_caller_number
 from app.agents.tools.phone import (
     INVALID_PHONE_MESSAGE,
     normalize_phone,
-    phone_match_variants,
     resolve_customer_phone,
 )
 from app.models import Business, Conversation, Customer, ToolLog
@@ -72,30 +71,9 @@ def test_resolve_customer_phone(raw: str, caller_id: str | None, expected: str |
         current_caller_number.reset(token)
 
 
-@pytest.mark.parametrize(
-    ("e164", "expected"),
-    [
-        (
-            "+12065550123",
-            [
-                "+12065550123",
-                "2065550123",
-                "12065550123",
-                "206-555-0123",
-                "(206) 555-0123",
-                "206.555.0123",
-            ],
-        ),
-        ("+447700900123", ["+447700900123"]),
-    ],
-)
-def test_phone_match_variants(e164: str, expected: list[str]) -> None:
-    assert phone_match_variants(e164) == expected
-
-
 async def _seed_call(db: AsyncSession, *, existing_phone: str | None = None) -> tuple[str, str]:
     """Create a business and an open phone conversation, optionally with an
-    existing customer stored under ``existing_phone`` (in its legacy format)."""
+    existing customer stored under ``existing_phone`` (E.164, as stored)."""
     business_id = uuid.uuid4()
     conversation_id = uuid.uuid4()
     db.add(
@@ -169,13 +147,13 @@ async def test_create_lead_rejects_non_number_without_caller_id(db: AsyncSession
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("legacy_phone", ["2065550199", "206-555-0199", "+12065550199"])
-async def test_create_lead_matches_returning_customer_in_any_stored_format(
-    db: AsyncSession, legacy_phone: str
+@pytest.mark.parametrize("spoken", ["(206) 555-0199", "206.555.0199", "1 206 555 0199"])
+async def test_create_lead_matches_returning_customer_whatever_format_is_spoken(
+    db: AsyncSession, spoken: str
 ) -> None:
-    business_id, conversation_id = await _seed_call(db, existing_phone=legacy_phone)
+    business_id, conversation_id = await _seed_call(db, existing_phone="+12065550199")
 
-    await _create_lead_on_call(db, business_id, conversation_id, "(206) 555-0199", None)
+    await _create_lead_on_call(db, business_id, conversation_id, spoken, None)
 
     customers = (
         (await db.execute(select(Customer).where(Customer.business_id == uuid.UUID(business_id))))

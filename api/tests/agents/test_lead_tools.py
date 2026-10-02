@@ -225,7 +225,7 @@ async def test_create_lead_backfills_address_on_returning_customer(
     existing = Customer(
         business_id=business_id,
         name="Adam",
-        phone="2068760987",
+        phone="+12068760987",  # stored numbers are E.164
         address=None,
     )
     db.add(existing)

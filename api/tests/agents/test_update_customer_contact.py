@@ -46,7 +46,7 @@ async def _seed(db: AsyncSession, *, with_customer: bool = True) -> tuple[uuid.U
                 id=customer_id,
                 business_id=business_id,
                 name="Pat",
-                phone="(425) 555-0100",
+                phone="+14255550100",
                 email=None,
                 preferences_json={},
             )
@@ -126,7 +126,7 @@ async def test_updates_name_and_email_only_when_given(db: AsyncSession) -> None:
     customer = await db.get(Customer, customer_id)
     assert customer.name == "Patricia"
     assert customer.email == "pat@x.co"
-    assert customer.phone == "(425) 555-0100"  # untouched
+    assert customer.phone == "+14255550100"  # untouched
 
 
 @pytest.mark.asyncio
