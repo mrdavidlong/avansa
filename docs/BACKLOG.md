@@ -1080,6 +1080,35 @@ PRD entry before any build work.
     paused thread has gone N minutes without a human reply.
   - **Audit trail** (PRD §11): log every pause and resume, with who did it.
 
+- **Play back call recordings in the dashboard** (requested 2026-10-01). An
+  audio player on the phone conversation page (`/inbox/{id}`) so the owner
+  can hear the call, not just read the transcript.
+  **This conflicts with the current privacy policy**: ARCHITECTURE §11 and
+  the repo's CLAUDE.md say "never store raw call audio." The policy needs an
+  explicit decision before any build work.
+  Open questions before scoping:
+  - **Policy change.** Decide whether to allow audio, and how long to keep it
+    (e.g. 7 days, like transcripts). Update ARCHITECTURE §11, CLAUDE.md, the
+    public privacy policy, and anything said to prospects.
+  - **Where the audio lives.** Vapi probably already records calls on its own
+    storage and sends a recording URL in the end-of-call report; verify that,
+    and check the assistant's recording setting. Option A: save only that
+    URL and stream from Vapi, so Avansa never holds audio and Vapi's
+    retention applies. Option B: copy the file to Supabase Storage under our
+    own retention and deletion job. A is the smaller change but depends on
+    Vapi; B gives us control but means we store audio.
+  - **Access.** Serve recordings through an authenticated, business-scoped
+    endpoint, or short-lived signed URLs, and never put a raw public URL in
+    the page. Tenant isolation applies (CLAUDE.md principle 4).
+  - **Consent.** WA and CA require everyone's consent to record. The
+    assistant's greeting needs a "this call may be recorded" line,
+    configurable per business. That's a prompt change, so it needs a Vapi
+    redeploy.
+  - **Healthcare verticals.** Audio from dental or med spa calls raises the
+    HIPAA question that ARCHITECTURE §11 keeps out of V1.
+  - **Same consent and retention questions as the AI scribe item above**;
+    decide them once for both.
+
 ## Original build list (mostly done)
 
 Chat Widget (DONE)
