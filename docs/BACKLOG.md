@@ -1423,6 +1423,83 @@ PRD entry before any build work.
   the shipped `send_sms`, inbound SMS conversations, and confirming the A2P
   campaign covers this message type.
 
+- **Reschedule on a callback: find the caller's booking safely**
+  (requested 2026-10-01). When a customer calls back to reschedule or
+  cancel, look up their upcoming booking by phone number and confirm it
+  ("I see an appointment on Tuesday at 2pm, is that the one?"). Today this
+  **doesn't work**: `reschedule_booking` / `cancel_booking` only find a
+  booking through the lead on the *current* conversation
+  (`_active_booking_for_lead`). A callback creates a new conversation and a
+  new lead, so the original booking is never found and the tool returns "no
+  active booking."
+
+  **Core rule: look up by caller ID, never by a number the caller just
+  says.** The caller-ID number comes from the call itself (Vapi webhook
+  `message.call.customer.number`), so the server can read it without trusting
+  the model. A spoken number can be anyone's. Searching on it would let a
+  caller learn whether a stranger has an appointment, when, and where. The
+  lookup tool should take **no phone argument** on voice and read caller ID
+  server-side, so a prompt-injected or confused model can't search
+  someone else's number.
+
+  **Tiers of trust (how much to reveal, and what's allowed):**
+  | How the caller is identified | Reveal | Allow |
+  |---|---|---|
+  | Caller ID matches a customer | Day and time only, after they state their name ("Can I have the name on the appointment?"); no address or service notes | Reschedule / cancel |
+  | Claims a different number, verifies with a one-time code | Same as above | Reschedule / cancel |
+  | Can't verify (no caller ID, landline, phone not with them, code fails) | **Nothing.** Don't confirm whether a booking exists | Record the request with `update_lead_change_request`; the team calls back **the number on file** |
+  The fallback in the last row is what banks do ("we'll call you back at the
+  number on file"), and the tool already exists.
+
+  **Verifying a different number: one-time code (industry standard,
+  recommended).** The AI texts a code to the number the caller gave, and the
+  caller reads it back on the same call. This needs only outbound SMS, which
+  already works. The alternative, "text back Y if you're expecting this
+  call", needs inbound SMS conversations, which aren't built yet, and is a
+  weaker check. Practices:
+  - **4–6 digits.** Six is the norm; four is acceptable here with the limits
+    below, and is easier to read aloud.
+  - **Expires in 5–10 minutes.** At most 3 wrong guesses, then fall back to
+    "the team will call the number on file".
+  - **Rate-limit sends** per destination number and per caller, e.g. 3 per
+    hour. Otherwise the feature can be abused to spam a stranger's phone, or
+    for SMS toll fraud ("SMS pumping").
+  - The text names the business and contains **only the code**: "Your
+    Mike's HVAC verification code is 4829. If you didn't request this,
+    ignore this message." No appointment details.
+  - **Say the same thing whether or not the number is on file** ("I've sent
+    a code to that number"). Otherwise the response itself reveals whether
+    that number is a customer.
+  - Store only a hash of the code, tied to business + conversation + number,
+    with an expiry. The model can't read it. The server checks the code the
+    caller reads back, via a `verify_code` tool.
+  - Log every send, attempt and result for the audit trail (PRD §11).
+  - SMS verification codes are their own A2P 10DLC use case ("2FA").
+    Confirm the registered campaign covers it.
+  - The same mechanism works in **web chat**, which has no caller ID: text
+    a code, and the customer types it in.
+
+  **Other details:**
+  - **Spoofed caller ID.** Caller ID can be faked. The risk is acceptable for
+    moving an appointment, with minimal disclosure (day/time only). If we
+    want more, carriers attach a STIR/SHAKEN attestation level to calls (A =
+    the carrier vouches for the number). Requiring "A", or the code
+    otherwise, is an optional upgrade.
+  - **Shared phones** (household, small office): several customers or
+    bookings on one number. Ask for the name first and list day and time
+    only.
+  - **Booking modes:** `calendar` actually moves the booking.
+    `preferred_time` / `none` record a change request.
+  - `booking_link` bookings live in the owner's own tool (e.g. Calendly), so
+    we can't look them up. Re-send the link instead.
+
+  **Related existing leak, fix with this:** `_find_or_create_customer`
+  (`lead_tools.py`) matches customers on the phone the caller *gives* and
+  **overwrites the stored name** with the one they say. A caller who gives
+  someone else's number can rename that person's customer record and attach
+  a lead to it today. Match on caller ID, or on a verified number, before
+  changing an existing customer's details.
+
 ## Original build list (mostly done)
 
 Chat Widget (DONE)
