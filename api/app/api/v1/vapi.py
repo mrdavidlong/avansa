@@ -379,6 +379,9 @@ async def vapi_webhook(
                 tool_name=tool_name,
                 tool_inputs=tool_inputs,
                 db=db,
+                # Caller ID from the call itself, so "this number" resolves to
+                # the line they're calling from (app.agents.tools.phone).
+                caller_number=(call.get("customer") or {}).get("number"),
             )
             log.info(
                 "vapi.tool_call.result",

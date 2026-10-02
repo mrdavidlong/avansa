@@ -318,7 +318,7 @@ async def test_send_booking_link_explicit_number_is_one_off(db: AsyncSession, mo
         _reset(tokens)
 
     assert "texted" in result.lower()
-    assert sent_to["to"] == "4258308220"  # texted the one-off number
+    assert sent_to["to"] == "+14258308220"  # texted the one-off number, normalized
 
     # The number on file is unchanged — a one-off send never mutates the customer.
     customer = (await db.execute(select(Customer))).scalars().one()

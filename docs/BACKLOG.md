@@ -1560,6 +1560,18 @@ PRD entry before any build work.
   business is in `booking_link` mode, so the risk only arrives with the
   next SMS feature.
 
+- **Phone numbers outside the US/Canada** (raised 2026-10-01). Phone
+  validation (`app/agents/tools/phone.py`) treats a number without a leading
+  "+" as US/Canada. A UK caller saying "07700 900123" (UK national format) is
+  rejected and asked again. A "+44…" number, and any caller ID (Vapi sends
+  E.164), work fine. That's consistent with today's footprint: US Twilio
+  number, US-only A2P 10DLC registration, US Vapi numbers. When a non-US
+  business signs up, add a per-business default country (e.g.
+  `settings_json.phone_country`, derived from the business address) and parse
+  with Google's `phonenumbers` library, which knows every country's national
+  format. That's a new dependency, so it needs sign-off. Texting non-US numbers
+  also needs that country's sender registration.
+
 ## Original build list (mostly done)
 
 Chat Widget (DONE)
