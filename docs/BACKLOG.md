@@ -1424,7 +1424,9 @@ PRD entry before any build work.
   campaign covers this message type.
 
 - **Reschedule on a callback: find the caller's booking safely**
-  (requested 2026-10-01). When a customer calls back to reschedule or
+  (requested 2026-10-01). *Same goal as the older "Returning-customer
+  continuity (V1.5)" item in the original build list; this entry has the
+  security design for it.* When a customer calls back to reschedule or
   cancel, look up their upcoming booking by phone number and confirm it
   ("I see an appointment on Tuesday at 2pm, is that the one?"). Today this
   **doesn't work**: `reschedule_booking` / `cancel_booking` only find a
@@ -1641,6 +1643,39 @@ PRD entry before any build work.
     writes. Keep the 3-minute cap, and consider a per-IP call limit.
     Browser calls have no caller ID; the prompt's no-caller-ID branch
     handles that.
+
+- **Two separate `NativeCalendarAdapter` implementations** (found
+  2026-10-01). `app/agents/adapters/native.py` (336 lines, used by
+  `booking_tools.get_availability`) and `app/adapters/booking/native.py`
+  (281 lines, used through `adapters/booking/factory.get_booking_adapter` and
+  the bookings/availability APIs) each have their own `get_availability` and
+  `create_booking`. Two copies of the availability rules can drift: a fix to
+  lead-time padding, appointment gaps or provider hours can land in one and
+  not the other, and the AI's offered slots then disagree with what the
+  booking API accepts. Fold them into one implementation (keep the factory
+  path, since it's what Google Calendar wraps) and point the agent tools at
+  it. Tests exist for both (`tests/agents/test_native_adapter.py`,
+  `tests/test_native_adapter.py`), so run both suites while merging.
+- **Save the caller-ID number on phone conversations** (found 2026-10-01).
+  The Vapi webhook receives the caller's number on every call
+  (`call.customer.number`). Since #28 it's used live (for "this number"),
+  but it isn't stored anywhere. So when the prod phone cleanup needed
+  callers' numbers, two June calls couldn't be recovered (Vapi no longer had
+  them), and the owner can't see "called from" on a conversation. Store it
+  on the conversation, e.g. a `caller_number` column (migration). Several
+  backlog items need it: missed-call text-back, callback reschedule lookup,
+  and a callback to the number they actually called from.
+- **Inbox "—" tooltip is wrong for hang-up calls** (found 2026-10-01). A
+  phone call where the customer never spoke can't be scored, by design (no
+  customer turn). Since the "Processing…" fix, its sentiment cell shows "—"
+  with the tooltip "Not scored yet, open the conversation to score it", but
+  opening it won't score it. Show "No customer speech" (or similar) when
+  the conversation has no customer message.
+- **`backfill_sentiment.py --dry-run` undercounts** (found 2026-10-01). The
+  dry run counts any conversation with a sentiment blob as "skipped", but
+  the real run also rescores blobs from an older `prompt_version`. On
+  2026-10-01 it predicted 116 and actually scored 118. Make the dry run use
+  the same freshness check as `ensure_conversation_sentiment`.
 
 ## Original build list (mostly done)
 
