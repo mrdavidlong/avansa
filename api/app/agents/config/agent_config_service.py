@@ -8,6 +8,7 @@ One source of truth in the database; two rendered outputs:
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
@@ -75,6 +76,80 @@ _VAPI_VOICE_DEFAULTS = {
     "similarityBoost": 0.75,
     "model": "eleven_turbo_v2_5",
 }
+
+# Deepgram suggests 20-50 keyterms; nova-3 rejects more than 500 tokens. 50
+# short names and words stays well inside both.
+_MAX_TRANSCRIBER_KEYTERMS = 50
+# Service-name words too common to need boosting. Deepgram warns that boosting
+# very common words can make it hear them where they weren't said. Number words
+# and time units ("60 min", "one hour") matter most: callers say them while
+# giving phone numbers and times, so boosting them risks garbling exactly those.
+_KEYTERM_STOPWORDS = frozenset(
+    {"a", "an", "and", "or", "the", "of", "for", "with", "to", "in", "on", "per"}
+    | {"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"}
+    | {"min", "mins", "minute", "minutes", "hour", "hours", "day", "days"}
+)
+# Words shorter than this ("x", "&") aren't worth a keyterm slot.
+_MIN_KEYTERM_WORD_LENGTH = 3
+# Titles stripped from provider names so the bare name is boosted too:
+# callers say "Esther Poon" as often as "Dr. Esther Poon".
+_PROVIDER_NAME_TITLES = ("dr. ", "dr ", "doctor ")
+
+
+def transcriber_keyterms(
+    business_name: str, provider_names: list[str], service_names: list[str]
+) -> list[str]:
+    """Build the Deepgram keyterm list for one business's phone line.
+
+    Deepgram's generic model mishears names it doesn't know ("Esther Poon" came
+    through as "Asset points" and "Doctor Quinn", 2026-10-02) and short answers
+    like "consultation" ("How's the patient"). Keyterm prompting tells it which
+    words to expect. Built from the business's own data, so every vertical gets
+    its own vocabulary without per-business setup.
+
+    Order is priority: the business name, then provider names, then the words
+    of each service name. Duplicates (case-insensitive) are dropped, and the
+    list is cut at ``_MAX_TRANSCRIBER_KEYTERMS``.
+
+    Args:
+        business_name: The business's display name, e.g. "ACE Wellness".
+        provider_names: Provider names as stored, e.g. "Dr. Esther Poon" or
+            "Ava Monroe, RN". A trailing credential after a comma is dropped,
+            and a "Dr."/"Doctor" title adds a second, bare-name keyterm.
+        service_names: Service catalog names, e.g. "Acupuncture, New Patient".
+
+    Returns:
+        Keyterms, highest priority first. Names keep their capitalization;
+        service words are lowercased, as Deepgram advises for common nouns.
+    """
+    candidates: list[str] = [business_name]
+    for provider_name in provider_names:
+        name = provider_name.split(",")[0].strip()
+        candidates.append(name)
+        for title in _PROVIDER_NAME_TITLES:
+            if name.lower().startswith(title):
+                candidates.append(name[len(title) :].strip())
+                break
+    for service_name in service_names:
+        # Split on anything that isn't a letter, apostrophe, or hyphen, so
+        # "Exam & Adjustment" and "(returning patient)" yield bare words while
+        # "x-rays" stays whole.
+        for word in re.split(r"[^\w'-]+", service_name.lower()):
+            # Digits ("60", "2-hour") are skipped for the same reason as number words.
+            if (
+                len(word) >= _MIN_KEYTERM_WORD_LENGTH
+                and word not in _KEYTERM_STOPWORDS
+                and not any(char.isdigit() for char in word)
+            ):
+                candidates.append(word)
+
+    keyterms: list[str] = []
+    seen: set[str] = set()  # lowercased keyterms already kept
+    for term in candidates:
+        if term and term.lower() not in seen:
+            seen.add(term.lower())
+            keyterms.append(term)
+    return keyterms[:_MAX_TRANSCRIBER_KEYTERMS]
 
 
 @dataclass
@@ -716,10 +791,24 @@ class AgentConfigService:
             "llmRequestDelaySeconds": 0.1,
             "numWordsToInterruptAssistant": 2,
             "backgroundSound": "office",
+            # nova-3 with keyterms: nova-2 had no way to learn the business's
+            # names and services, and misheard both on a live call (2026-10-02).
             "transcriber": {
                 "provider": "deepgram",
-                "model": "nova-2",
+                "model": "nova-3",
                 "language": "en",
+                "keyterm": transcriber_keyterms(
+                    business.name,
+                    await self._bookable_provider_names(business.id, db),
+                    [service.name for service in services],
+                ),
+            },
+            # Smart endpointing judges from the words whether the caller has
+            # finished, instead of ending the turn on any short silence. On the
+            # same call, "I'd like to have doctor..." was cut off at the pause
+            # before the name. LiveKit is Vapi's recommendation for English.
+            "startSpeakingPlan": {
+                "smartEndpointingPlan": {"provider": "livekit"},
             },
             "serverMessages": [
                 "end-of-call-report",

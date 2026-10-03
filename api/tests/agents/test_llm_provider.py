@@ -74,6 +74,11 @@ async def test_vapi_assistant_uses_openai_voice_model():
 
     svc.render_system_prompt = fake_render_system_prompt  # type: ignore[method-assign]
 
+    async def fake_bookable_provider_names(business_id, db):
+        return []
+
+    svc._bookable_provider_names = fake_bookable_provider_names  # type: ignore[method-assign]
+
     with patch(
         "app.agents.config.agent_config_service.settings",
         Settings(
@@ -116,6 +121,11 @@ async def test_vapi_assistant_uses_anthropic_voice_model():
         return "You are a test receptionist."
 
     svc.render_system_prompt = fake_render_system_prompt  # type: ignore[method-assign]
+
+    async def fake_bookable_provider_names(business_id, db):
+        return []
+
+    svc._bookable_provider_names = fake_bookable_provider_names  # type: ignore[method-assign]
 
     with patch(
         "app.agents.config.agent_config_service.settings",

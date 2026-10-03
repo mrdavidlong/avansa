@@ -755,3 +755,24 @@ async def test_render_vapi_get_availability_accepts_optional_provider_name(
     )
     assert "provider_name" in availability_tool["parameters"]["properties"]
     assert "provider_name" not in availability_tool["parameters"]["required"]
+
+
+@pytest.mark.asyncio
+async def test_render_vapi_assistant_transcriber_knows_business_vocabulary(
+    db: AsyncSession, seeded: Business
+) -> None:
+    """Regression (2026-10-02): nova-2 misheard provider names and short
+    service answers on a live call, and cut the caller off at a pause before
+    the name. The transcriber is nova-3 with keyterms from the business's own
+    providers and services, and turn-taking uses smart endpointing."""
+    db.add(Provider(business_id=BUSINESS_ID, name="Maya Chen, LME", skills_json={}))
+    await db.flush()
+
+    vapi_json = await _svc.render_vapi_assistant(str(BUSINESS_ID), db)
+
+    transcriber = vapi_json["transcriber"]
+    assert transcriber["model"] == "nova-3"
+    assert transcriber["keyterm"][:2] == ["Glow Med Spa", "Maya Chen"]
+    assert {"botox", "consultation", "hydrafacial"} <= set(transcriber["keyterm"])
+    assert "keywords" not in transcriber  # nova-2 only; nova-3 rejects it
+    assert vapi_json["startSpeakingPlan"] == {"smartEndpointingPlan": {"provider": "livekit"}}
