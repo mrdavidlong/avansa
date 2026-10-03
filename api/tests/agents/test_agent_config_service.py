@@ -17,6 +17,14 @@ from app.agents.config import AgentConfigService
 from app.models import Agent, Business, Conversation, Provider, ServiceCatalogItem
 
 BUSINESS_ID = uuid.uuid4()
+# Fragments of the LiquidJS expression Vapi renders per call into the caller's
+# number in spoken digit groups ("4 2 5, 8 3 0, 8 2 2 0"). They must reach Vapi
+# literally, not be consumed by our own Jinja rendering.
+CALLER_ID_AREA_CODE_LIQUID = '{{ customer.number | slice: 2, 3 | split: "" | join: " " }}'
+CALLER_ID_FALLBACK_LIQUID = "{% else %}unknown{% endif %}"
+# The old bare placeholder handed the model raw E.164 (+14258308220) to
+# reformat itself, and it dropped and swapped digits on a live call.
+BARE_CALLER_ID_PLACEHOLDER = "{{customer.number}}"
 _svc = AgentConfigService()
 
 
@@ -151,12 +159,13 @@ async def test_render_system_prompt_offers_caller_id_number_on_voice_only(
 ) -> None:
     """On a phone call the agent should offer the caller-ID number instead of
     asking for one from scratch. The number reaches the prompt through Vapi's
-    per-call {{customer.number}} variable, so the template must emit that
-    placeholder literally (escaped from Jinja) for Vapi to fill in. Web chat
+    per-call customer.number variable, so the template must emit the Liquid
+    expression literally (escaped from Jinja) for Vapi to fill in. Web chat
     has no caller ID, so the rule stays out of the chat prompt.
     """
     prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=for_vapi)
-    assert ("{{customer.number}}" in prompt) is expected
+    assert (CALLER_ID_AREA_CODE_LIQUID in prompt) is expected
+    assert (CALLER_ID_FALLBACK_LIQUID in prompt) is expected
     assert ("I see you're calling from" in prompt) is expected
     assert ("ask for their number normally" in prompt) is expected
 
@@ -204,16 +213,36 @@ async def test_caller_id_rule_has_no_example_phone_number(
     """Regression (2026-10-02): the rule's example sentence used a concrete
     number ("I see you're calling from 206-123-4578"), and on a live call the
     model read that example out instead of the caller's real number. The
-    rule must point at the {{customer.number}} placeholder only, with no
+    rule must point at the Liquid caller-ID expression only, with no
     phone-number-like digits a model could copy.
     """
     prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=True)
-    start = prompt.index("The caller's phone number from caller ID is:")
+    start = prompt.index("The caller's phone number from caller ID")
     # The rule's own sub-bullets are indented; the next top-level bullet ends it.
     end = prompt.find("\n- ", start)
     rule = prompt[start : end if end != -1 else len(prompt)]
-    assert "{{customer.number}}" in rule
+    assert CALLER_ID_AREA_CODE_LIQUID in rule
     assert not re.search(r"\d{3}\D{0,2}\d{3}\D?\d{4}", rule), rule
+
+
+@pytest.mark.asyncio
+async def test_caller_id_reaches_model_preformatted_not_raw(
+    db: AsyncSession, seeded: Business
+) -> None:
+    """Regression (2026-10-02): the prompt held the raw caller ID
+    (+14258308220) and told the model to drop the +1 and group the digits
+    itself; on a live call it said "4 2 5 8 3 8 2 2 0", a 9-digit garble. Vapi
+    now formats the number into spoken groups before the model sees it, so
+    the prompt must not tell the model to regroup it, nor carry the bare
+    placeholder.
+    """
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=True)
+    assert BARE_CALLER_ID_PLACEHOLDER not in prompt
+    assert "without the +1 country code" not in prompt
+    assert "Copy the caller-ID number above exactly as written" in prompt
+    # Jinja's trim_blocks ate the newline after {% endraw %}, gluing the number
+    # onto the next bullet in production ("+14258308220  - When you need...").
+    assert CALLER_ID_FALLBACK_LIQUID + "\n  - When you need a callback number" in prompt
 
 
 @pytest.mark.asyncio
@@ -417,8 +446,9 @@ async def test_render_vapi_assistant_valid_shape(db: AsyncSession, seeded: Busin
     assert system_msg["role"] == "system"
     assert len(system_msg["content"]) > 100
     # Vapi fills this per call with the caller-ID number; it must reach Vapi as
-    # a literal placeholder, not be consumed by our own Jinja rendering.
-    assert "{{customer.number}}" in system_msg["content"]
+    # a literal Liquid expression, not be consumed by our own Jinja rendering.
+    assert CALLER_ID_AREA_CODE_LIQUID in system_msg["content"]
+    assert CALLER_ID_FALLBACK_LIQUID in system_msg["content"]
     # Business name in metadata.
     assert vapi_json["metadata"]["business_id"] == str(BUSINESS_ID)
 
