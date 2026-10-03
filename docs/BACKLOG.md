@@ -955,6 +955,16 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   recurs. Redeploy one business with `cd api && set -a && . ./.env.prod &&
   set +a && uv run python scripts/deploy_vapi_assistant.py --business-id <id>`;
   `make deploy-vapi` does all.
+- **`check_vapi_drift.py` crashes on Vapi's rate limit (found 2026-10-02).**
+  Run right after `make deploy-vapi` (10 PATCHes), the drift check's
+  back-to-back `GET`s get `429 Too Many Requests` after 1–2 assistants, and
+  `raise_for_status()` aborts the whole run with a traceback, so it reports
+  nothing for the rest. It happened after both the PR #48 and PR #49
+  redeploys; waiting about a minute and re-running worked. Fix: retry a 429
+  with backoff (honoring `Retry-After` if Vapi sends it; on 2026-10-02 it
+  didn't), and report a business that still fails as "unchecked" instead of
+  crashing. `deploy_vapi_assistant.py` probably needs the same if the
+  business count grows.
 - **Lint/type debt isn't enforced — partially shipped 2026-09-27.**
   `.github/workflows/ci.yml` now gates every push/PR to `main` on `pytest`
   (backend) and `tsc` (frontend). Deliberately still NOT gating on `ruff
