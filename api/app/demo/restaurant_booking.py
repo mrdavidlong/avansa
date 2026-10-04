@@ -474,6 +474,12 @@ def display_time(request: BookingRequest) -> str:
 def build_goal_prompt(request: BookingRequest) -> str:
     """System prompt for the outbound call: book this table, within these limits."""
     restaurant = request.restaurant_name or "the restaurant"
+    # Lead with the request: restaurant staff hang up on calls that open with
+    # "This is an AI assistant". Disclosure stays honest-when-asked (rule 2).
+    opening = (
+        f"Hi! I'd like to book a table for {request.party_size} on {display_time(request)}, "
+        f"under the name {request.reservation_name}."
+    )
     return (
         f"You are an AI assistant phoning {restaurant} to book a table on behalf of "
         f"{request.reservation_name}. You are on a live phone call; keep every turn short "
@@ -484,19 +490,23 @@ def build_goal_prompt(request: BookingRequest) -> str:
         f"- Date and time: {display_time(request)}\n"
         f"- Time flexibility: {request.flexibility}\n\n"
         "How to run the call:\n"
-        "1. When they answer, say you're an AI assistant calling to book a table on behalf "
-        f"of {request.reservation_name}, then make the request.\n"
-        "2. If the requested time isn't available, negotiate only within the flexibility "
+        "1. When they answer, open with the request in one short, natural sentence, such as: "
+        f"\"{opening}\" Don't greet them separately first, and don't open by saying "
+        "you're an AI.\n"
+        "2. If they ask whether you're a person, an AI, or a robot, say truthfully that "
+        f"you're an automated assistant booking for {request.reservation_name}. Never claim "
+        "to be human.\n"
+        "3. If the requested time isn't available, negotiate only within the flexibility "
         "above. Never accept a time outside it, a different date, or a different party size.\n"
-        "3. If they can book it, confirm the name, date, time, and party size back to them "
+        "4. If they can book it, confirm the name, date, time, and party size back to them "
         "before hanging up.\n"
-        "4. If nothing works within the flexibility, thank them and say you'll check back "
+        "5. If nothing works within the flexibility, thank them and say you'll check back "
         "with your client.\n"
-        "5. Never give out payment details or agree to deposits or fees; say your client "
+        "6. Never give out payment details or agree to deposits or fees; say your client "
         "will call back about those.\n"
-        "6. If you reach voicemail or an automated menu you can't get past, hang up "
+        "7. If you reach voicemail or an automated menu you can't get past, hang up "
         "without leaving a message.\n"
-        "7. When finished, thank them politely, say goodbye, and end the call with the "
+        "8. When finished, thank them politely, say goodbye, and end the call with the "
         "endCall tool."
     )
 

@@ -210,8 +210,21 @@ async def test_place_call_requires_config(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_goal_prompt_carries_request() -> None:
     prompt = booking.build_goal_prompt(_complete_request())
-    for expected in ["AI assistant", "Din Tai Fung", "David", "4", "7:00 PM", "30 min"]:
+    for expected in ["Din Tai Fung", "David", "4", "7:00 PM", "30 min"]:
         assert expected in prompt
+
+
+def test_goal_prompt_opens_with_request_and_discloses_when_asked() -> None:
+    request = _complete_request()
+    prompt = booking.build_goal_prompt(request)
+    opening = (
+        f"Hi! I'd like to book a table for 4 on {booking.display_time(request)}, "
+        "under the name David."
+    )
+    assert opening in prompt
+    assert "don't open by saying you're an AI" in prompt
+    assert "say truthfully that you're an automated assistant booking for David" in prompt
+    assert "Never claim to be human" in prompt
 
 
 async def test_call_ended_texts_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
