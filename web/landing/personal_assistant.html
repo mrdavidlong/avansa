@@ -3,16 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Restaurant booking demo — Avansa</title>
-  <meta name="description" content="Text Avansa which restaurant you want; it calls the restaurant, books the table, and texts you back." />
+  <title>Avansa Personal AI Assistant</title>
+  <meta name="description" content="Avansa's personal AI assistant works by text. Today it books restaurant tables by phone; shopping, flights, email, and calendar are coming soon." />
   <link rel="icon" href="avansa-icon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <style>
-    /* Restaurant booking demo: the visitor texts Avansa, which calls the
-       restaurant and texts back the result. Nav, section, button, and footer
-       styles are copied from demo-sites.html so the page matches the site. */
+    /* Avansa Personal AI Assistant: a personal assistant you text. Restaurant
+       booking is live (the visitor texts Avansa, which calls the restaurant and
+       texts back the result); other tasks are listed as coming soon. Nav,
+       section, button, and footer styles are copied from demo-sites.html so
+       the page matches the site. */
     :root {
       --bg: #ffffff;
       --bg-soft: #f8fbff;
@@ -112,6 +114,26 @@
     .sample-list { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin: 0 0 12px; padding: 0; list-style: none; }
     .sample-list li { background: var(--blue-soft); color: var(--brand); border-radius: 18px; padding: 8px 16px; font-size: 14px; font-weight: 600; }
     .samples-note { font-size: 13px; color: var(--muted); text-align: center; margin: 0; }
+    .live-heading { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; text-align: center; margin: 0 0 8px; }
+    .live-sub { font-size: 15px; color: var(--text-soft); text-align: center; margin: 0 0 28px; }
+    .live-badge {
+      display: table; margin: 0 auto 12px; font-size: 12px; font-weight: 700; color: #16a34a; background: #eaf8ee;
+      border-radius: 999px; padding: 3px 10px;
+    }
+
+    /* ── COMING SOON ──────────────────────────────── */
+    .soon { margin-top: 80px; }
+    .soon-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+    .soon-card { border: 1px dashed var(--line); border-radius: var(--radius); padding: 22px; background: var(--bg-soft); }
+    .soon-icon { font-size: 24px; margin-bottom: 10px; }
+    .soon-card h3 { font-size: 15px; font-weight: 700; margin: 0 0 6px; }
+    .soon-card p { font-size: 13px; color: var(--text-soft); margin: 0; }
+    .soon-badge {
+      display: inline-block; font-size: 11px; font-weight: 700; color: var(--muted); background: var(--line-soft);
+      border-radius: 999px; padding: 2px 8px; margin-top: 12px;
+    }
+    @media (max-width: 960px) { .soon-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 520px) { .soon-grid { grid-template-columns: 1fr; } }
 
     /* ── FOOTER ───────────────────────────────────── */
     footer {
@@ -137,11 +159,15 @@
 
   <section class="section">
     <div class="section-inner">
-      <div class="section-tag">Restaurant booking demo</div>
-      <h1 class="section-title">Text us. We'll call the restaurant.</h1>
+      <div class="section-tag">Avansa Personal AI Assistant</div>
+      <h1 class="section-title">An assistant you just text.</h1>
       <p class="section-sub">
-        Tell Avansa where you'd like to eat, when, and for how many. It phones the restaurant, books the table, and texts you back with the result and a calendar link.
+        No app to install. Text Avansa what you need, and it handles the errand, including picking up the phone to call for you, then texts you back when it's done.
       </p>
+
+      <span class="live-badge">Live now</span>
+      <h2 class="live-heading">Restaurant booking</h2>
+      <p class="live-sub">Tell Avansa where you'd like to eat, when, and for how many. It phones the restaurant, books the table, and texts you back with the result and a calendar link.</p>
 
       <div class="text-card">
         <div>
@@ -186,12 +212,44 @@
         </ul>
         <p class="samples-note">Text "reset" any time to start over.</p>
       </div>
+
+      <div class="soon">
+        <div class="section-tag">Coming soon</div>
+        <h2 class="live-heading">More errands, same text thread</h2>
+        <p class="live-sub">We're teaching Avansa to handle more of your to-do list.</p>
+        <div class="soon-grid">
+          <div class="soon-card">
+            <div class="soon-icon" aria-hidden="true">🛍️</div>
+            <h3>Shopping</h3>
+            <p>Find the item you describe, compare prices, and check stock before you buy.</p>
+            <span class="soon-badge">Coming soon</span>
+          </div>
+          <div class="soon-card">
+            <div class="soon-icon" aria-hidden="true">✈️</div>
+            <h3>Flights</h3>
+            <p>Search flights that fit your dates, times, and budget, then help you book.</p>
+            <span class="soon-badge">Coming soon</span>
+          </div>
+          <div class="soon-card">
+            <div class="soon-icon" aria-hidden="true">📧</div>
+            <h3>Email summaries</h3>
+            <p>A short text with what came in, what matters, and what needs a reply.</p>
+            <span class="soon-badge">Coming soon</span>
+          </div>
+          <div class="soon-card">
+            <div class="soon-icon" aria-hidden="true">📅</div>
+            <h3>Meeting scheduling</h3>
+            <p>Connect your calendar, and Avansa finds a time that works and sends the invite.</p>
+            <span class="soon-badge">Coming soon</span>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 
   <footer>
     <div class="brand">Avansa</div>
-    <p>AI front office for service businesses</p>
+    <p>Your personal AI assistant, by text</p>
     <p>
       <a href="/privacy" style="text-decoration: underline;">Privacy</a>
       &nbsp;·&nbsp;
