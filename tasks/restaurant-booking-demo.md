@@ -52,4 +52,29 @@ texts back the result with a Google Calendar link.
 - [x] Commit "Milestone 3"
 
 ### Wrap-up
-- [ ] Run steps, ngrok + Twilio webhook setup, env vars, sample texts
+- [x] Run steps, ngrok + Twilio webhook setup, env vars, sample texts (below)
+
+## Running it
+
+Env vars (`api/.env`): `ANTHROPIC_API_KEY`, `VAPI_API_KEY`, `TWILIO_ACCOUNT_SID`,
+`TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` (already set), plus the new ones:
+`PUBLIC_BASE_URL` (the ngrok URL), `GOOGLE_PLACES_API_KEY` (M2/M3), `DEMO_DIAL_OVERRIDE`
+(your cell, for safe testing), and optionally `DEMO_LLM_MODEL` (default `claude-sonnet-5-5`).
+If `VAPI_WEBHOOK_SECRET` is set, `/demo/vapi/events` requires it in `X-Vapi-Secret`.
+
+1. `ngrok http 8000` (or your reserved domain) → set `PUBLIC_BASE_URL` to it.
+2. `cd api && make dev`
+3. Twilio Console → Phone Numbers → the `TWILIO_FROM_NUMBER` → Messaging →
+   "A message comes in" → Webhook, POST, `<PUBLIC_BASE_URL>/demo/sms`.
+   **This number's SMS webhook points at prod today** (`https://api.avansa.ai/api/v1/sms/inbound`).
+   Note it and restore it after the demo; prod STOP handling is paused while it's repointed.
+   Voice config is untouched; outbound calls don't need it.
+4. Text the number. `reset` starts over.
+
+Sample texts:
+- M1: `Book a table at 425-555-1234`
+- M2: `Book Din Tai Fung for 4 Saturday 7pm`
+- M3: `find a good ramen place near Bellevue for 2 tonight`
+
+Not yet verified live: a real Vapi outbound call with the transient Twilio number (first
+run should use `DEMO_DIAL_OVERRIDE` = your cell), and real Places results (no key in `.env`).
