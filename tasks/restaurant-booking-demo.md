@@ -69,7 +69,9 @@ If `VAPI_WEBHOOK_SECRET` is set, `/demo/vapi/events` requires it in `X-Vapi-Secr
    **This number's SMS webhook points at prod today** (`https://api.avansa.ai/api/v1/sms/inbound`).
    Note it and restore it after the demo; prod STOP handling is paused while it's repointed.
    Voice config is untouched; outbound calls don't need it.
-4. Text the number. `reset` starts over.
+4. Text the number. `reset` starts over. To share it, send people to `/restaurant_demo`
+   (`web/landing/restaurant_demo.html`): its "Start texting" button (`sms:+18886188356`) and
+   QR code start the thread from the full +1 number, which keeps iPhone replies in one thread.
 
 Sample texts:
 - M1: `Book a table at 425-555-1234`
