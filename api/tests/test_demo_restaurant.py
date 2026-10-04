@@ -420,3 +420,102 @@ async def test_pending_list_reshown_when_model_has_no_reply(
     reply, _ = await booking.handle_inbound_sms(SENDER, "2 people")
     assert reply == "Which location?\n1. A, 1 Main St\nReply with a number."
     assert conversation.request.party_size == 2
+
+
+# ── Search by type (Milestone 3) ───────────────────────────────
+
+
+def _cand(name: str, rating: float | None, count: int | None) -> booking.PlaceCandidate:
+    return booking.PlaceCandidate(name, f"{name} St", "+14255550001", rating, count)
+
+
+@pytest.mark.parametrize(
+    ("places", "expected_order"),
+    [
+        # Thinly reviewed 5.0 is skipped when 3+ well-reviewed places exist.
+        (
+            [_cand("A", 4.2, 500), _cand("B", 5.0, 3), _cand("C", 4.6, 900), _cand("D", 4.4, 60)],
+            ["C", "D", "A"],
+        ),
+        # Too few well-reviewed places: rank everything; ties break on review count.
+        ([_cand("A", 4.5, 10), _cand("B", 4.5, 40), _cand("C", None, None)], ["B", "A", "C"]),
+        ([], []),
+    ],
+)
+def test_rank_by_rating(places: list[booking.PlaceCandidate], expected_order: list[str]) -> None:
+    assert [p.name for p in booking.rank_by_rating(places)] == expected_order
+
+
+RAMEN_PLACES = [
+    _place("Kizuki Ramen", "3 Pike St, Seattle", "+1 425-555-0003", rating=4.3),
+    _place("Ramen Danbo", "1222 Bellevue Way NE, Bellevue", "+1 425-555-0001", rating=4.6),
+    _place("Ooink", "100 Main St, Bellevue", "+1 425-555-0002", rating=4.4),
+    _place("Santouka", "4 Pike St, Seattle", "+1 425-555-0004", rating=4.2),
+]
+
+
+@respx.mock
+async def test_type_search_lists_top_three_then_narrows_and_picks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "google_places_api_key", "k")
+    route = respx.post("https://places.googleapis.com/v1/places:searchText")
+    route.side_effect = [
+        httpx.Response(200, json={"places": RAMEN_PLACES}),
+        httpx.Response(200, json={"places": RAMEN_PLACES[1:3]}),
+    ]
+    _scripted_planner(
+        monkeypatch,
+        [
+            {
+                "updates": {"party_size": 2, "date": "2026-10-03"},
+                "restaurant_search": "ramen restaurant Bellevue WA",
+                "search_kind": "type",
+                "pick": 0,
+                "reply": "",
+            },
+            {
+                "updates": {},
+                "restaurant_search": "ramen restaurant downtown Bellevue WA",
+                "search_kind": "type",
+                "pick": 0,
+                "reply": "",
+            },
+            {"updates": {}, "restaurant_search": "", "search_kind": "name", "pick": 2, "reply": ""},
+        ],
+    )
+    reply, _ = await booking.handle_inbound_sms(SENDER, "find a good ramen place for 2 tonight")
+    assert reply == (
+        "Top picks:\n"
+        "1. Ramen Danbo (4.6★, 100 reviews), 1222 Bellevue Way NE, Bellevue\n"
+        "2. Ooink (4.4★, 100 reviews), 100 Main St, Bellevue\n"
+        "3. Kizuki Ramen (4.3★, 100 reviews), 3 Pike St, Seattle\n"
+        "Reply with a number, or tell me what to change."
+    )
+
+    reply, _ = await booking.handle_inbound_sms(SENDER, "only in Bellevue")
+    assert reply.startswith("Top picks:\n1. Ramen Danbo")
+    assert "Kizuki" not in reply
+
+    reply, _ = await booking.handle_inbound_sms(SENDER, "2")
+    assert reply == "Got it: Ooink, 100 Main St, Bellevue. What time?"
+    assert booking.conversations[SENDER].request.restaurant_phone == "+14255550002"
+
+
+@pytest.mark.parametrize(
+    ("excluded", "expected_names"),
+    [
+        (None, ["Ramen Danbo", "Ooink", "Kizuki Ramen"]),
+        (["kizuki"], ["Ramen Danbo", "Ooink", "Santouka"]),
+        (["Kizuki", "OOINK", ""], ["Ramen Danbo", "Santouka"]),
+    ],
+)
+@respx.mock
+async def test_type_search_drops_excluded(
+    monkeypatch: pytest.MonkeyPatch, excluded: list[str] | None, expected_names: list[str]
+) -> None:
+    monkeypatch.setattr(settings, "google_places_api_key", "k")
+    _mock_places(RAMEN_PLACES)
+    conversation = booking.Conversation()
+    await booking.resolve_restaurant(conversation, "ramen", by_type=True, excluded=excluded)
+    assert [c.name for c in conversation.candidates] == expected_names

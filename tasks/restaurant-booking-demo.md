@@ -46,10 +46,10 @@ texts back the result with a Google Calendar link.
 - [x] Commit "Milestone 2"
 
 ### Milestone 3: restaurant by type
-- [ ] Search by cuisine → top 3 with rating + address
-- [ ] User narrows the search or picks one, then continues as in M2
-- [ ] Tests + lint; smoke test
-- [ ] Commit "Milestone 3"
+- [x] Search by cuisine → top 3 with rating + address
+- [x] User narrows the search or picks one, then continues as in M2
+- [x] Tests + lint; smoke test with real Claude + stubbed Places (incl. "not X" exclusions)
+- [x] Commit "Milestone 3"
 
 ### Wrap-up
 - [ ] Run steps, ngrok + Twilio webhook setup, env vars, sample texts

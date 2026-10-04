@@ -54,6 +54,11 @@ _BELLEVUE_LAT_LNG = {"latitude": 47.6101, "longitude": -122.2015}
 _SEARCH_BIAS_RADIUS_METERS = 15000.0
 # Most locations listed for a by-name search before asking the user to pick.
 _MAX_LOCATION_CHOICES = 5
+# A by-type search ("good ramen") shows this many options, best rated first...
+_TYPE_SEARCH_CHOICES = 3
+# ...after skipping places with fewer reviews than this, so a 5.0 from three
+# reviews doesn't outrank a 4.6 from a thousand.
+_MIN_REVIEWS_FOR_RANKING = 50
 # Calendar block length for a booked table (no end time comes from the call).
 _RESERVATION_DURATION = timedelta(hours=1, minutes=30)
 # Hard cap on the outbound call so a stuck hold queue can't run up minutes.
@@ -98,6 +103,9 @@ class Conversation:
     history: list[tuple[str, str]] = field(default_factory=list)
     # Restaurants last texted to the user as a numbered list, awaiting their pick.
     candidates: list[PlaceCandidate] = field(default_factory=list)
+    # Whether `candidates` came from a by-type search (shown with ratings) rather
+    # than locations of one named restaurant.
+    candidates_by_type: bool = False
     # Vapi call id while a call is in flight, CALL_PENDING between "Calling..."
     # and Vapi accepting the call, None otherwise.
     active_call_id: str | None = None
@@ -194,6 +202,22 @@ _PLAN_SCHEMA: dict[str, Any] = {
                 "Google Maps search text for it (e.g. 'Din Tai Fung'). Otherwise ''."
             ),
         },
+        "search_kind": {
+            "type": "string",
+            "enum": ["name", "type"],
+            "description": (
+                "'name' if restaurant_search is a specific restaurant ('Din Tai Fung'); "
+                "'type' if it's a kind of food or place ('ramen', 'quiet Italian')."
+            ),
+        },
+        "exclude": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": (
+                "Restaurant names the user has ruled out ('not Kizuki'). Keep earlier "
+                "exclusions. Don't put exclusions in restaurant_search: Maps ignores 'not'."
+            ),
+        },
         "pick": {
             "type": "integer",
             "description": (
@@ -209,7 +233,7 @@ _PLAN_SCHEMA: dict[str, Any] = {
             ),
         },
     },
-    "required": ["updates", "restaurant_search", "pick", "reply"],
+    "required": ["updates", "restaurant_search", "search_kind", "exclude", "pick", "reply"],
 }
 
 
@@ -230,7 +254,12 @@ def _planner_system(conversation: Conversation) -> str:
         f"Still missing before this text: {missing_text}\n"
         + (f"Numbered restaurant list the user is choosing from:\n{choices}\n" if choices else "")
         + "If the user names a restaurant without its phone number, set `restaurant_search` "
-        "and we'll look it up. If they choose from the numbered list, set `pick`.\n"
+        "to its name with search_kind 'name', and we'll look it up. If they describe a kind "
+        "of restaurant instead ('a good ramen place near Bellevue'), set `restaurant_search` "
+        "to a Google Maps query for it ('ramen restaurant Bellevue WA') with search_kind "
+        "'type'. If they choose from the numbered list, set `pick`. If they instead want "
+        "to narrow or change the options ('something cheaper', 'closer to Redmond'), set "
+        "a new `restaurant_search` that combines the original ask with the change.\n"
         "Then write `reply`: one short, friendly question for the first field that will "
         "STILL be missing after your updates (order: restaurant, party size, "
         "date, time, time flexibility, name for the reservation). Ask one thing at a time. "
@@ -263,7 +292,8 @@ async def plan_turn(conversation: Conversation, text: str) -> str:
         select_restaurant(conversation, chosen)
         lead_in = f"Got it: {chosen.name}, {chosen.address}."
     elif search and not request.restaurant_phone:
-        lead_in = await resolve_restaurant(conversation, search)
+        by_type = plan.get("search_kind") == "type"
+        lead_in = await resolve_restaurant(conversation, search, by_type, plan.get("exclude"))
 
     if conversation.candidates:
         # Still choosing: the fresh list, else Claude's nudge, else the list again.
@@ -289,13 +319,32 @@ def select_restaurant(conversation: Conversation, place: PlaceCandidate) -> None
     conversation.candidates = []
 
 
-async def resolve_restaurant(conversation: Conversation, query: str) -> str:
-    """Look up a restaurant by name and return the text that leads the reply.
+async def resolve_restaurant(
+    conversation: Conversation, query: str, by_type: bool, excluded: list[str] | None = None
+) -> str:
+    """Look up restaurants and return the text that leads the reply.
 
-    One match is selected outright. Several (e.g. chain locations) become a
-    numbered list on `conversation.candidates` for the user to pick from.
+    One match is selected outright. Several become a numbered list on
+    `conversation.candidates` for the user to pick from: chain locations in
+    Google's relevance order for a by-name search, or the best-rated few for a
+    by-type search.
+
+    Args:
+        conversation: The sender's conversation; its candidates/request are updated.
+        query: Places search text.
+        by_type: True for a kind of restaurant ("ramen"), False for a named one.
+        excluded: Names the user ruled out; any place whose name contains one
+            (case-insensitive) is dropped.
     """
-    places = await search_places(query)
+    # Blank entries are skipped: "" is a substring of every name.
+    ruled_out = [name.strip().lower() for name in excluded or [] if name.strip()]
+    places = [
+        p
+        for p in await search_places(query)
+        if not any(name in p.name.lower() for name in ruled_out)
+    ]
+    if by_type:
+        places = rank_by_rating(places)[:_TYPE_SEARCH_CHOICES]
     if not places:
         conversation.request.restaurant_name = None
         return f"I couldn't find {query} near Bellevue. Can you send its phone number?"
@@ -303,13 +352,33 @@ async def resolve_restaurant(conversation: Conversation, query: str) -> str:
         select_restaurant(conversation, places[0])
         return f"Found {places[0].name}, {places[0].address}."
     conversation.candidates = places[:_MAX_LOCATION_CHOICES]
+    conversation.candidates_by_type = by_type
     return candidate_list_text(conversation)
+
+
+def rank_by_rating(places: list[PlaceCandidate]) -> list[PlaceCandidate]:
+    """Best-rated first, ignoring thinly reviewed places when enough others exist.
+
+    Falls back to every place if filtering would leave fewer than we want to
+    show (e.g. a niche cuisine in a small area).
+    """
+    well_reviewed = [p for p in places if (p.rating_count or 0) >= _MIN_REVIEWS_FOR_RANKING]
+    pool = well_reviewed if len(well_reviewed) >= _TYPE_SEARCH_CHOICES else places
+    return sorted(pool, key=lambda p: (p.rating or 0, p.rating_count or 0), reverse=True)
 
 
 def candidate_list_text(conversation: Conversation) -> str:
     """Numbered SMS list of the restaurants awaiting the user's pick."""
-    lines = [f"{i}. {p.name}, {p.address}" for i, p in enumerate(conversation.candidates, 1)]
-    return "Which location?\n" + "\n".join(lines) + "\nReply with a number."
+    if not conversation.candidates_by_type:
+        lines = [f"{i}. {p.name}, {p.address}" for i, p in enumerate(conversation.candidates, 1)]
+        return "Which location?\n" + "\n".join(lines) + "\nReply with a number."
+    lines = []
+    for i, place in enumerate(conversation.candidates, 1):
+        rating = (
+            f" ({place.rating:.1f}★, {place.rating_count or 0} reviews)" if place.rating else ""
+        )
+        lines.append(f"{i}. {place.name}{rating}, {place.address}")
+    return "Top picks:\n" + "\n".join(lines) + "\nReply with a number, or tell me what to change."
 
 
 async def search_places(query: str) -> list[PlaceCandidate]:
