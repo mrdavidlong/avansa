@@ -159,6 +159,18 @@ class Settings(BaseSettings):
     # Local dev default matches the Next.js dev server.
     frontend_base_url: str = "http://localhost:3000"
 
+    # ── Restaurant booking demo (app/demo/, routes under /demo/*) ─────
+    # Public base URL Twilio and Vapi call back to for the demo, no trailing
+    # slash (the ngrok tunnel in local dev, e.g. https://abc.ngrok-free.app).
+    public_base_url: str | None = None
+    # When set, the demo's outbound restaurant call dials this number instead of
+    # the restaurant's. The real number is still logged and reported to the user.
+    demo_dial_override: str | None = None
+    # Google Places API (New) key for restaurant lookup.
+    google_places_api_key: str | None = None
+    # Claude model that runs the demo's SMS conversation and transcript extraction.
+    demo_llm_model: str = "claude-sonnet-5-5"
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

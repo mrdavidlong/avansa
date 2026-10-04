@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import api_v1
 from app.core.config import get_settings
+from app.demo.router import router as demo_router
 from app.schemas import Health
 from app.services.sms import sms_creds_loaded
 
@@ -147,3 +148,5 @@ async def root() -> dict[str, str]:
 
 
 app.include_router(api_v1, prefix="/api/v1")
+# Restaurant booking demo (app/demo/): isolated webhooks, no effect on prod routes.
+app.include_router(demo_router, prefix="/demo", tags=["demo"])
