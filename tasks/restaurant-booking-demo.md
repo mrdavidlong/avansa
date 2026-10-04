@@ -40,10 +40,10 @@ texts back the result with a Google Calendar link.
 - [x] Commit "Milestone 1"
 
 ### Milestone 2: restaurant by name
-- [ ] Google Places (New) Text Search, biased to Bellevue, WA
-- [ ] Multiple locations → numbered list; user picks
-- [ ] Tests + lint; smoke test
-- [ ] Commit "Milestone 2"
+- [x] Google Places (New) Text Search, biased to Bellevue, WA
+- [x] Multiple locations → numbered list; user picks
+- [x] Tests + lint; smoke test with real Claude + stubbed Places (live Places not run: GOOGLE_PLACES_API_KEY not in .env)
+- [x] Commit "Milestone 2"
 
 ### Milestone 3: restaurant by type
 - [ ] Search by cuisine → top 3 with rating + address

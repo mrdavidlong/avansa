@@ -164,7 +164,7 @@ async def test_model_claims_done_but_fields_missing(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(booking, "_structured", fake_tool)
     reply, start = await booking.handle_inbound_sms(SENDER, "call 4255551234")
     assert start is False
-    assert reply == "What's party size?"
+    assert reply == "How many people?"
 
 
 async def test_reset_clears_state() -> None:
@@ -272,3 +272,151 @@ async def test_vapi_events_rejects_wrong_secret(monkeypatch: pytest.MonkeyPatch)
             "/demo/vapi/events", json={"message": {}}, headers={"X-Vapi-Secret": "nope"}
         )
     assert resp.status_code == 403
+
+
+# ── Places lookup (Milestone 2) ────────────────────────────────
+
+
+def _place(name: str, address: str, phone: str | None, rating: float = 4.5) -> dict[str, Any]:
+    place: dict[str, Any] = {
+        "displayName": {"text": name},
+        "formattedAddress": address,
+        "rating": rating,
+        "userRatingCount": 100,
+    }
+    if phone:
+        place["internationalPhoneNumber"] = phone
+    return place
+
+
+DTF_PLACES = [
+    _place("Din Tai Fung", "700 Bellevue Way NE, Bellevue, WA", "+1 425-698-1095"),
+    _place("Din Tai Fung", "2621 NE 46th St, Seattle, WA", "+1 206-525-0958"),
+    _place("Din Tai Fung Kiosk", "No phone, WA", None),
+]
+
+
+def _mock_places(places: list[dict[str, Any]]) -> respx.Route:
+    return respx.post("https://places.googleapis.com/v1/places:searchText").mock(
+        return_value=httpx.Response(200, json={"places": places})
+    )
+
+
+@respx.mock
+async def test_search_places_parses_and_biases(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "google_places_api_key", "places-key")
+    route = _mock_places(DTF_PLACES)
+    results = await booking.search_places("Din Tai Fung")
+
+    # The phoneless result is dropped: we can't call it.
+    assert [r.phone for r in results] == ["+14256981095", "+12065250958"]
+    assert results[0] == booking.PlaceCandidate(
+        "Din Tai Fung", "700 Bellevue Way NE, Bellevue, WA", "+14256981095", 4.5, 100
+    )
+    sent = route.calls.last.request
+    assert sent.headers["X-Goog-Api-Key"] == "places-key"
+    body = httpx.Response(200, content=sent.content).json()
+    assert body["textQuery"] == "Din Tai Fung"
+    assert body["locationBias"]["circle"]["center"] == {"latitude": 47.6101, "longitude": -122.2015}
+
+
+async def test_search_places_requires_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "google_places_api_key", None)
+    with pytest.raises(RuntimeError, match="GOOGLE_PLACES_API_KEY"):
+        await booking.search_places("anything")
+
+
+def _scripted_planner(monkeypatch: pytest.MonkeyPatch, turns: list[dict[str, Any]]) -> None:
+    script = iter(turns)
+
+    async def fake(*_args: Any) -> dict[str, Any]:
+        return next(script)
+
+    monkeypatch.setattr(booking, "_structured", fake)
+
+
+@respx.mock
+async def test_multiple_locations_listed_then_picked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "google_places_api_key", "k")
+    _mock_places(DTF_PLACES)
+    _scripted_planner(
+        monkeypatch,
+        [
+            {
+                "updates": {"party_size": 4, "date": "2026-10-10", "time": "19:00"},
+                "restaurant_search": "Din Tai Fung",
+                "pick": 0,
+                "reply": "Which restaurant?",
+            },
+            {"updates": {}, "restaurant_search": "", "pick": 2, "reply": "anything"},
+        ],
+    )
+    reply, _ = await booking.handle_inbound_sms(SENDER, "Book Din Tai Fung for 4 Saturday 7pm")
+    assert reply == (
+        "Which location?\n"
+        "1. Din Tai Fung, 700 Bellevue Way NE, Bellevue, WA\n"
+        "2. Din Tai Fung, 2621 NE 46th St, Seattle, WA\n"
+        "Reply with a number."
+    )
+
+    reply, _ = await booking.handle_inbound_sms(SENDER, "2")
+    assert reply == (
+        "Got it: Din Tai Fung, 2621 NE 46th St, Seattle, WA. "
+        "How flexible is the time? (e.g. 30 min either way, or exact time only)"
+    )
+    request = booking.conversations[SENDER].request
+    assert request.restaurant_phone == "+12065250958"
+    assert booking.conversations[SENDER].candidates == []
+
+
+@pytest.mark.parametrize(
+    ("places", "expected_reply", "expected_phone"),
+    [
+        (
+            DTF_PLACES[:1],
+            "Found Din Tai Fung, 700 Bellevue Way NE, Bellevue, WA. How many people?",
+            "+14256981095",
+        ),
+        ([], "I couldn't find Nowhere Cafe near Bellevue. Can you send its phone number?", None),
+    ],
+)
+@respx.mock
+async def test_single_or_no_match(
+    monkeypatch: pytest.MonkeyPatch,
+    places: list[dict[str, Any]],
+    expected_reply: str,
+    expected_phone: str | None,
+) -> None:
+    monkeypatch.setattr(settings, "google_places_api_key", "k")
+    _mock_places(places)
+    _scripted_planner(
+        monkeypatch,
+        [
+            {
+                "updates": {},
+                "restaurant_search": "Nowhere Cafe" if not places else "Din Tai Fung",
+                "pick": 0,
+                "reply": "?",
+            }
+        ],
+    )
+    reply, start = await booking.handle_inbound_sms(SENDER, "book it")
+    assert reply == expected_reply
+    assert start is False
+    assert booking.conversations[SENDER].request.restaurant_phone == expected_phone
+
+
+async def test_pending_list_reshown_when_model_has_no_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conversation = booking.Conversation(
+        candidates=[booking.PlaceCandidate("A", "1 Main St", "+14255550001")]
+    )
+    booking.conversations[SENDER] = conversation
+    _scripted_planner(
+        monkeypatch,
+        [{"updates": {"party_size": 2}, "restaurant_search": "", "pick": 0, "reply": ""}],
+    )
+    reply, _ = await booking.handle_inbound_sms(SENDER, "2 people")
+    assert reply == "Which location?\n1. A, 1 Main St\nReply with a number."
+    assert conversation.request.party_size == 2

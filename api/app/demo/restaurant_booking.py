@@ -37,6 +37,23 @@ log = structlog.get_logger()
 
 DEMO_TIMEZONE = ZoneInfo("America/Los_Angeles")
 _VAPI_CALL_URL = "https://api.vapi.ai/call"
+_PLACES_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
+# Only the fields we display or dial; the field mask also sets Places billing tier.
+_PLACES_FIELD_MASK = ",".join(
+    [
+        "places.displayName",
+        "places.formattedAddress",
+        "places.internationalPhoneNumber",
+        "places.rating",
+        "places.userRatingCount",
+    ]
+)
+# Searches are biased (not restricted) to Bellevue, WA, so "Din Tai Fung" finds
+# the local locations first but a named place elsewhere still resolves.
+_BELLEVUE_LAT_LNG = {"latitude": 47.6101, "longitude": -122.2015}
+_SEARCH_BIAS_RADIUS_METERS = 15000.0
+# Most locations listed for a by-name search before asking the user to pick.
+_MAX_LOCATION_CHOICES = 5
 # Calendar block length for a booked table (no end time comes from the call).
 _RESERVATION_DURATION = timedelta(hours=1, minutes=30)
 # Hard cap on the outbound call so a stuck hold queue can't run up minutes.
@@ -53,11 +70,23 @@ class BookingRequest:
 
     restaurant_name: str | None = None
     restaurant_phone: str | None = None  # E.164
+    restaurant_address: str | None = None  # from Places; None when the user texted a number
     party_size: int | None = None
     date: str | None = None  # ISO date, YYYY-MM-DD, America/Los_Angeles
     time: str | None = None  # 24h HH:MM, America/Los_Angeles
     flexibility: str | None = None  # user's own words, e.g. "±30 min", "none"
     reservation_name: str | None = None  # name the table is booked under
+
+
+@dataclass
+class PlaceCandidate:
+    """One restaurant returned by a Google Places text search."""
+
+    name: str
+    address: str
+    phone: str  # E.164; results without a phone are dropped (we can't call them)
+    rating: float | None = None  # Google star rating, 1.0-5.0
+    rating_count: int | None = None  # number of Google reviews behind `rating`
 
 
 @dataclass
@@ -67,6 +96,8 @@ class Conversation:
     request: BookingRequest = field(default_factory=BookingRequest)
     # SMS history as (role, text) pairs; role is "user" or "assistant".
     history: list[tuple[str, str]] = field(default_factory=list)
+    # Restaurants last texted to the user as a numbered list, awaiting their pick.
+    candidates: list[PlaceCandidate] = field(default_factory=list)
     # Vapi call id while a call is in flight, CALL_PENDING between "Calling..."
     # and Vapi accepting the call, None otherwise.
     active_call_id: str | None = None
@@ -78,14 +109,15 @@ conversations: dict[str, Conversation] = {}
 call_senders: dict[str, str] = {}
 
 # Fields that must all be filled before we place the call, in the order we ask
-# for them. Values are how the planner prompt describes each missing field.
+# for them. Values are the canned question for each, used when the server (not
+# Claude) writes the next question, e.g. right after a Places lookup.
 _REQUIRED_FIELDS: dict[str, str] = {
-    "restaurant_phone": "the restaurant's phone number",
-    "party_size": "party size",
-    "date": "date",
-    "time": "time",
-    "flexibility": "how flexible the time is",
-    "reservation_name": "the name for the reservation",
+    "restaurant_phone": "Which restaurant? Send its name or phone number.",
+    "party_size": "How many people?",
+    "date": "What date?",
+    "time": "What time?",
+    "flexibility": "How flexible is the time? (e.g. 30 min either way, or exact time only)",
+    "reservation_name": "What name should the reservation be under?",
 }
 
 # Placeholder call id between the "Calling..." reply and Vapi returning a real id,
@@ -155,6 +187,20 @@ _PLAN_SCHEMA: dict[str, Any] = {
                 "reservation_name": {"type": "string"},
             },
         },
+        "restaurant_search": {
+            "type": "string",
+            "description": (
+                "If the user named a restaurant to book but no phone number for it, the "
+                "Google Maps search text for it (e.g. 'Din Tai Fung'). Otherwise ''."
+            ),
+        },
+        "pick": {
+            "type": "integer",
+            "description": (
+                "If the user chose from the numbered restaurant list, that number (1-based). "
+                "Otherwise 0."
+            ),
+        },
         "reply": {
             "type": "string",
             "description": (
@@ -163,13 +209,17 @@ _PLAN_SCHEMA: dict[str, Any] = {
             ),
         },
     },
-    "required": ["updates", "reply"],
+    "required": ["updates", "restaurant_search", "pick", "reply"],
 }
 
 
-def _planner_system(request: BookingRequest, missing_after: list[str]) -> str:
+def _planner_system(conversation: Conversation) -> str:
     now = datetime.now(DEMO_TIMEZONE)
-    missing_text = ", ".join(_REQUIRED_FIELDS[name] for name in missing_after) or "nothing"
+    request = conversation.request
+    missing_text = ", ".join(missing_fields(request)) or "nothing"
+    choices = "\n".join(
+        f"{i}. {c.name}, {c.address}" for i, c in enumerate(conversation.candidates, start=1)
+    )
     return (
         "You are Avansa, an SMS assistant that books restaurant tables by phoning the "
         "restaurant for the user. Read the user's latest text and record any booking "
@@ -178,8 +228,11 @@ def _planner_system(request: BookingRequest, missing_after: list[str]) -> str:
         "'tonight' with no time means the user still owes a time.\n"
         f"Known so far: {json.dumps(request.__dict__)}\n"
         f"Still missing before this text: {missing_text}\n"
+        + (f"Numbered restaurant list the user is choosing from:\n{choices}\n" if choices else "")
+        + "If the user names a restaurant without its phone number, set `restaurant_search` "
+        "and we'll look it up. If they choose from the numbered list, set `pick`.\n"
         "Then write `reply`: one short, friendly question for the first field that will "
-        "STILL be missing after your updates (order: restaurant phone number, party size, "
+        "STILL be missing after your updates (order: restaurant, party size, "
         "date, time, time flexibility, name for the reservation). Ask one thing at a time. "
         "Plain text, no markdown. If nothing will be missing, reply with an empty string."
     )
@@ -195,20 +248,112 @@ async def plan_turn(conversation: Conversation, text: str) -> str:
     request = conversation.request
     messages = [{"role": role, "content": msg} for role, msg in conversation.history]
     messages.append({"role": "user", "content": text})
-    plan = await _structured(
-        _planner_system(request, missing_fields(request)), messages, _PLAN_SCHEMA
-    )
+    plan = await _structured(_planner_system(conversation), messages, _PLAN_SCHEMA)
     apply_updates(request, plan.get("updates") or {})
     conversation.history.append(("user", text))
 
-    if not missing_fields(request):
+    # Restaurant resolution: a pick from the last list, or a fresh Places search.
+    # Either one produces its own lead-in text and makes Claude's drafted
+    # question stale (it was written before the lookup), so the server asks next.
+    lead_in: str | None = None
+    pick = plan.get("pick") or 0
+    search = (plan.get("restaurant_search") or "").strip()
+    if 1 <= pick <= len(conversation.candidates):
+        chosen = conversation.candidates[pick - 1]
+        select_restaurant(conversation, chosen)
+        lead_in = f"Got it: {chosen.name}, {chosen.address}."
+    elif search and not request.restaurant_phone:
+        lead_in = await resolve_restaurant(conversation, search)
+
+    if conversation.candidates:
+        # Still choosing: the fresh list, else Claude's nudge, else the list again.
+        reply = lead_in or (plan.get("reply") or "").strip() or candidate_list_text(conversation)
+    elif not missing_fields(request):
         return ""
-    reply = (plan.get("reply") or "").strip()
-    if not reply:
-        # The model thought we were done, but the server disagrees. Ask plainly.
-        reply = f"What's {_REQUIRED_FIELDS[missing_fields(request)[0]]}?"
+    elif lead_in is not None and not request.restaurant_phone:
+        reply = lead_in  # lookup found nothing; the lead-in already asks for a number
+    elif lead_in is not None:
+        reply = f"{lead_in} {_REQUIRED_FIELDS[missing_fields(request)[0]]}"
+    else:
+        # Fallback covers the model thinking we're done when the server disagrees.
+        reply = (plan.get("reply") or "").strip() or _REQUIRED_FIELDS[missing_fields(request)[0]]
     conversation.history.append(("assistant", reply))
     return reply
+
+
+def select_restaurant(conversation: Conversation, place: PlaceCandidate) -> None:
+    """Make `place` the restaurant to book and clear the pending choice list."""
+    conversation.request.restaurant_name = place.name
+    conversation.request.restaurant_phone = place.phone
+    conversation.request.restaurant_address = place.address
+    conversation.candidates = []
+
+
+async def resolve_restaurant(conversation: Conversation, query: str) -> str:
+    """Look up a restaurant by name and return the text that leads the reply.
+
+    One match is selected outright. Several (e.g. chain locations) become a
+    numbered list on `conversation.candidates` for the user to pick from.
+    """
+    places = await search_places(query)
+    if not places:
+        conversation.request.restaurant_name = None
+        return f"I couldn't find {query} near Bellevue. Can you send its phone number?"
+    if len(places) == 1:
+        select_restaurant(conversation, places[0])
+        return f"Found {places[0].name}, {places[0].address}."
+    conversation.candidates = places[:_MAX_LOCATION_CHOICES]
+    return candidate_list_text(conversation)
+
+
+def candidate_list_text(conversation: Conversation) -> str:
+    """Numbered SMS list of the restaurants awaiting the user's pick."""
+    lines = [f"{i}. {p.name}, {p.address}" for i, p in enumerate(conversation.candidates, 1)]
+    return "Which location?\n" + "\n".join(lines) + "\nReply with a number."
+
+
+async def search_places(query: str) -> list[PlaceCandidate]:
+    """Google Places API (New) Text Search, biased to Bellevue, WA.
+
+    Args:
+        query: Free-text search, e.g. "Din Tai Fung" or "ramen".
+
+    Returns:
+        Matches in Google's relevance order, keeping only places with a phone number.
+    """
+    if not settings.google_places_api_key:
+        raise RuntimeError("GOOGLE_PLACES_API_KEY is required to look up restaurants")
+    body = {
+        "textQuery": query,
+        "locationBias": {
+            "circle": {"center": _BELLEVUE_LAT_LNG, "radius": _SEARCH_BIAS_RADIUS_METERS}
+        },
+    }
+    headers = {
+        "X-Goog-Api-Key": settings.google_places_api_key,
+        "X-Goog-FieldMask": _PLACES_FIELD_MASK,
+    }
+    async with httpx.AsyncClient(timeout=10) as client:
+        resp = await client.post(_PLACES_SEARCH_URL, json=body, headers=headers)
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Places search failed ({resp.status_code}): {resp.text[:300]}")
+
+    results: list[PlaceCandidate] = []
+    for place in resp.json().get("places", []):
+        phone = normalize_e164(place.get("internationalPhoneNumber") or "")
+        if phone is None:
+            continue
+        results.append(
+            PlaceCandidate(
+                name=(place.get("displayName") or {}).get("text", "Unknown"),
+                address=place.get("formattedAddress", ""),
+                phone=phone,
+                rating=place.get("rating"),
+                rating_count=place.get("userRatingCount"),
+            )
+        )
+    log.info("demo.places_search", query=query, results=len(results))
+    return results
 
 
 def apply_updates(request: BookingRequest, updates: dict[str, Any]) -> None:
@@ -466,9 +611,10 @@ def format_result_sms(outcome: dict[str, Any], request: BookingRequest) -> str:
     start = outcome.get("time") or request.time or ""
     party = outcome.get("partySize") or request.party_size
     name = outcome.get("name") or request.reservation_name
+    location = ", ".join(part for part in [restaurant, request.restaurant_address] if part)
     try:
         when = display_time(BookingRequest(date=day, time=start))
-        link = google_calendar_link(f"Dinner at {restaurant}", day, start, restaurant)
+        link = google_calendar_link(f"Dinner at {restaurant}", day, start, location)
     except ValueError:
         # Booked, but the call didn't yield a parseable date/time: still report it.
         return f"Booked at {restaurant} for {party}, under {name}. {notes}".strip()
