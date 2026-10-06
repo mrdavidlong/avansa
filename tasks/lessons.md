@@ -1193,3 +1193,36 @@ number, a lead ID, a URL, a date, a name.
    model does with it (same idea as L23). For a prompt change that tells
    the model to *say* something specific, do one live check before
    calling it done: a test call, or a scripted eval scenario.
+
+## L25 — Promote a sister product apart from the main product's CTAs
+
+**Trigger:** adding a link on the avansa.ai landing page (or any product
+page) to a different Avansa product, such as the Personal AI Assistant at
+my.avansa.ai.
+
+**Mistake:** 2026-10-05: the link went in as a third grey hero button next to
+"See chat widget demo", plus a footer link. The founder pointed out it made
+the assistant look like part of the front-office product, which it isn't.
+
+**Rule:**
+1. Don't put another product's link in the main product's hero, nav or CTA
+   rows. Use a visually separate surface: a thin, dismissible announcement
+   bar above the nav, in a colour that isn't the brand blue (we used the
+   pale amber `--orange-soft` with a "NEW" badge).
+2. One sentence saying what the other product does, one link, a shorter
+   version for phones.
+3. When the placement is a design call, show the options with a preview
+   before building, not after.
+
+## L26 — Check a port is free before starting a local preview server
+
+**Trigger:** starting `npx serve` (or any dev server) to show the founder a
+page.
+
+**Mistake:** 2026-10-05: `npx serve -l 8080` for web/landing ran while
+avansa-assistant's site already held 8080. `curl` returned 200, so it
+looked fine, but the founder saw the other project's page.
+
+**Rule:** before starting, run `lsof -i :<port>`; if it's taken, pick another
+port. After starting, check the response contains something unique to the
+page you meant to serve, not just a 200.
