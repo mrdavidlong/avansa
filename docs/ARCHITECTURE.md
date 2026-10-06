@@ -320,22 +320,100 @@ how tone maps to prompt text, and the exact deploy-to-Vapi mechanics — is in
 
 ## 5. Agent runtime (how a conversation actually runs)
 
-**Pattern: one LangGraph "ReAct" agent per conversation**
-([`api/app/agents/graph.py`](../api/app/agents/graph.py)). ReAct just means the
-loop *reason → use a tool → read the result → repeat* until the agent has an
-answer. LangGraph runs that loop for us; the LLM decides which tool to call.
+### 5.1. The ReAct loop (reason → act → observe → repeat)
 
-Each web-chat turn ([`run_chat_turn`](../api/app/agents/graph.py#L341)):
-1. Load the conversation's prior `messages` from Postgres and convert them to the
-   LLM's message format
-   ([`_db_messages_to_langchain`](../api/app/agents/graph.py#L243)).
-2. Render the system prompt fresh from the `agents` + `businesses` +
-   `service_catalog_items` rows (see §4).
-3. Build the agent for this turn and run its loop, calling tools as needed.
-4. Save the AI's final reply back to `messages`.
+**Pattern: one LangGraph "ReAct" agent per conversation** — [`api/app/agents/graph.py`](../api/app/agents/graph.py).
+ReAct (Reasoning + Acting) is a loop where the LLM reasons about what to do, calls a tool,
+observes the result, and repeats until it has an answer. **LangGraph runs that loop for us;
+the LLM decides which tool to call.**
 
-The core wiring is deliberately tiny — one call builds the whole graph
-([`graph.py:405`](../api/app/agents/graph.py#L405)):
+**The loop mechanics** (implemented by LangGraph's `create_react_agent`):
+
+```
+┌─────────────────────────────────────┐
+│ 1. REASON                           │
+│ LLM reads: prior messages +         │
+│   system prompt + available tools   │
+│ → chooses next action (call a tool  │
+│   or return a final answer)         │
+└──────────────┬──────────────────────┘
+               │
+               ▼
+        ┌──────────────────┐
+        │ 2. ACT           │
+        │ Call the chosen  │
+        │ tool with args   │
+        └────────┬─────────┘
+                 │
+                 ▼
+        ┌──────────────────────────┐
+        │ 3. OBSERVE               │
+        │ Tool returns a result;   │
+        │ LLM reads it and reason  │
+        │ about the next move      │
+        └────────┬─────────────────┘
+                 │
+         ┌───────┴────────┐
+         │                │
+         ▼                ▼
+    Another         Final answer
+    tool call?      (stop)
+         │
+         └──→ Back to step 1
+```
+
+**Code: LangGraph's `create_react_agent`** — [`api/app/agents/graph.py` lines 418–422](../api/app/agents/graph.py#L418):
+
+```python
+agent = create_react_agent(
+    model=_build_llm(),                     # OpenAI gpt-4o by default; Claude if configured
+    tools=get_tools(mode=mode),             # only the tools this booking mode allows
+    prompt=system_prompt,                   # rendered fresh from DB config this turn
+)
+```
+
+`create_react_agent` is a LangGraph prebuilt agent that wraps the LLM with the loop above.
+It builds a state machine (a graph) where:
+- **Nodes** are: reason (call the LLM), act (execute a tool), observe (read the result)
+- **Edges** route between them based on whether the LLM chose a tool or returned a final answer
+
+The agent is **stateless** — it holds no memory between calls. All state lives in the
+`messages` list passed to it.
+
+**Invoking the loop** — [`api/app/agents/graph.py` lines 467](../api/app/agents/graph.py#L467):
+
+```python
+result = await agent.ainvoke({"messages": lc_messages}, config=run_config)
+```
+
+This single `await` runs the *entire* ReAct loop — potentially several LLM round trips
+plus tool calls (often 2–5 seconds) — and returns when the LLM decides it's done. The
+`messages` list in `result` has new `AIMessage` and `ToolMessage` entries appended to it,
+showing the full reasoning chain.
+
+### 5.2. One chat turn (web chat flow)
+
+Each web-chat turn — [`api/app/agents/graph.py` lines 352–494](../api/app/agents/graph.py#L352):
+
+1. **Load and render** — [`api/app/agents/graph.py` lines 371–421](../api/app/agents/graph.py#L371):
+   - Load the conversation's prior `messages` from Postgres and convert them to the
+     LLM's message format ([`_db_messages_to_langchain`](../api/app/agents/graph.py#L243))
+   - Render the system prompt fresh from the `agents` + `businesses` +
+     `service_catalog_items` rows (see §4)
+   - Wire the LLM and available tools into a fresh agent graph
+
+2. **Execute the ReAct loop** — [`api/app/agents/graph.py` lines 425–467](../api/app/agents/graph.py#L425):
+   - Append the customer's message to the history
+   - Call `agent.ainvoke()`, which runs the full reason → act → observe loop
+   - The loop can call any tool the booking mode allows
+
+3. **Extract and return** — [`api/app/agents/graph.py` lines 469–494](../api/app/agents/graph.py#L469):
+   - Extract the final `AIMessage` from the result
+   - Apply post-processing (deterministic slot formatting for calendar mode)
+   - Return the reply text to the chat widget
+
+**The core wiring is deliberately tiny** — one call builds the whole graph
+(lines 418–422 above):
 
 ```python
 mode = business_booking_mode(business)      # e.g. "calendar" or "none"
@@ -348,12 +426,12 @@ agent = create_react_agent(
 
 lc_messages = _db_messages_to_langchain(prior_messages)   # replay full history
 lc_messages.append(HumanMessage(content=user_message))
-result = await agent.ainvoke({"messages": lc_messages})
+result = await agent.ainvoke({"messages": lc_messages}, config=run_config)
 ```
 
-**That one `await` is the whole concurrency story** ([`graph.py:448`](../api/app/agents/graph.py#L448)).
-`ainvoke` runs the *entire* ReAct loop — several LLM round trips plus tool calls,
-often seconds — and the `await` is where this request yields the event loop so
+**Concurrency: that one `await` is the whole story** — [`api/app/agents/graph.py` line 467](../api/app/agents/graph.py#L467).
+The `ainvoke` call runs the *entire* ReAct loop — several LLM round trips plus tool calls,
+often 2–5 seconds — and the `await` is where this request yields the event loop so
 other conversations can advance (§1). Two consequences:
 
 - **Nothing may block inside this path.** There are no threads to fall back on:
@@ -368,23 +446,37 @@ other conversations can advance (§1). Two consequences:
   make safe, after an overlapping flush silently dropped a `state_json` write
   (§3 of [ARCHITECTURE_DETAILS](ARCHITECTURE_DETAILS.md#conversation-state)).
 
-**Voice runs differently.** The four steps above describe a *web chat* turn.
-There is no per-turn render on a phone call: Vapi hosts the loop itself, using
+### 5.3. Voice agent (Vapi runs the loop)
+
+**Phone calls run differently.** The ReAct flow described above (§5.1–5.2) happens in
+*web chat*. On a phone call, Vapi hosts the loop itself — we don't run it.
+
+There is no per-turn render on a phone call: Vapi hosts the ReAct loop using
 the assistant pushed to it at deploy time (§4) and stored under
 `business.settings_json.vapi_assistant_id`. Our API is invoked only for
-`tool-calls` and the end-of-call report — so a settings change reaches chat on
-the next message, but reaches the phone only after a deploy succeeds. See §9 and
+`tool-calls` (the agent needs a tool executed) and the end-of-call report (to extract
+the outcome and save it). So:
+
+- **Chat:** ReAct loop runs per turn in our API (line 467 above) → fresh system prompt
+- **Voice:** ReAct loop runs per call inside Vapi → our API is called only for tool webhooks
+
+**Consequence:** a settings change reaches chat on the very next message, but reaches
+the phone only after a deploy succeeds. See §9 and
 [ARCHITECTURE_DETAILS §10](ARCHITECTURE_DETAILS.md#vapi-vs-chat).
+
+### 5.4. Memory model (no checkpoint store)
 
 There is **no separate memory store and no checkpoint store** — the agent's
 memory *is* the Postgres conversation. State is rebuilt from the `messages` rows
 every turn, which keeps V1 simple. Within a conversation the agent sees the
-**entire** history; across conversations, durable facts live on the `customers`
+**entire** history (all prior turns); across conversations, durable facts live on the `customers`
 and `leads` records rather than by replaying old transcripts.
 
+### 5.5. Tools (the ReAct action set)
+
 **Tools** ([`api/app/agents/tools/`](../api/app/agents/tools)) — the fixed set of
-actions the agent can take. Which tools are available depends on the booking
-mode; every call is recorded in `tool_logs`.
+actions the LLM can choose to call during a ReAct loop. Which tools are available depends on the
+booking mode (§4); every tool call the LLM makes is recorded in `tool_logs` for the audit trail.
 
 | Tool | What it does |
 |---|---|
@@ -561,30 +653,215 @@ answering, the agent searches the business's own documents and pastes the most
 relevant snippets into its context, so it answers from the owner's real content
 instead of guessing.
 
-**Adding documents**
-([`api/app/services/knowledge_ingestion.py`](../api/app/services/knowledge_ingestion.py)):
-the owner pastes a URL, uploads a PDF, or types text in Settings → Knowledge. We
-extract the text and split it into ~500-character chunks. Each chunk is turned
-into an **embedding** — a list of 1536 numbers that captures the chunk's meaning,
-so that two pieces of text about the same topic end up with similar number lists
-even if they use different words. (We use OpenAI `text-embedding-3-small`.) The
-embeddings are stored in `knowledge_chunks` using `pgvector`. If no OpenAI key is
-set in local dev, chunks are stored without embeddings and search degrades
-gracefully.
+### 8.1. Ingestion pipeline (adding documents)
 
-**Answering**
-([`api/app/agents/tools/search_knowledge.py`](../api/app/agents/tools/search_knowledge.py)):
-turn the customer's question into an embedding too, find the chunks whose
-embeddings are closest (most similar in meaning), and return the top few for the
-agent to use.
+**Overview:** Documents (URLs, PDFs, plain text) flow through three stages:
+1. **Fetch & extract** — download the content and parse it into text
+2. **Chunk & embed** — split into searchable pieces and convert each to a numeric fingerprint
+3. **Store** — save chunks and embeddings to `knowledge_chunks` with pgvector
 
-**What the knowledge base is *not* for.** Structured facts — service names,
-prices, durations, business hours — come from database tables (the service
-catalog and settings), not from document search. The knowledge base is for the
-things that don't have a structured home: FAQs, policies, service-area details,
-warranties, past projects. When the two ever disagree, the structured data wins.
-(There's no hard code-level enforcement of that today — the prompt strongly steers
-it — so the rule is: keep prices and hours only in Settings, not in a document.)
+All logic lives in [`api/app/services/knowledge_ingestion.py`](../api/app/services/knowledge_ingestion.py).
+
+**Three source types:**
+
+| Type | Storage | How to add |
+|------|---------|-----------|
+| `url` | `source_uri` holds the URL; fetched at ingest time | Owner pastes URL in Settings → Knowledge |
+| `pdf` | `content` holds extracted text; `source_uri` holds filename | Owner uploads a PDF (extraction happens at upload) |
+| `text` | `content` holds raw text; `source_uri` is NULL | Owner types or pastes text directly |
+
+**URL crawling — two strategies** — [`api/app/services/knowledge_ingestion.py` lines 145–237](../api/app/services/knowledge_ingestion.py#L145):
+
+When the owner supplies a URL, we offer three **crawl modes**:
+- `exact` — ingest only that one URL
+- `path` — BFS-crawl all pages whose path starts with the seed URL's path prefix
+- `domain` — BFS-crawl all pages in the seed URL's domain
+
+Discovery runs in priority order:
+
+1. **Sitemap-first** — [`api/app/services/knowledge_ingestion.py` lines 240–308](../api/app/services/knowledge_ingestion.py#L240):
+   Check `robots.txt` for a `Sitemap:` directive, then try common paths (`/sitemap.xml`, 
+   `/sitemap_index.xml`, `/wp-sitemap.xml`). Parse the XML to extract `<loc>` URLs. 
+   Handles both flat `<urlset>` and nested `<sitemapindex>` with one level of recursion. 
+   If sitemaps are found and match the crawl mode, use them directly.
+
+2. **HTML BFS fallback** — [`api/app/services/knowledge_ingestion.py` lines 202–236](../api/app/services/knowledge_ingestion.py#L202):
+   If no sitemap exists or yields no matches, crawl `<a href>` links from the seed page 
+   using BeautifulSoup. BFS visits pages, extracts new links, and filters by the crawl 
+   mode until the limit is reached.
+
+**Implementation details** — [`api/app/services/knowledge_ingestion.py` lines 145–237](../api/app/services/knowledge_ingestion.py#L145):
+
+```python
+async def _discover_pages(seed_url: str, mode: str, limit: int) -> list[tuple[str, str, str]]:
+    """Discover pages matching mode, up to limit. Returns (url, title, text) tuples."""
+    
+    # Strategy 1: Sitemap (fast, if it exists)
+    sitemap_urls = await _fetch_sitemap_urls(seed_domain, client)
+    filtered = [u for u in sitemap_urls if _url_matches(u)]  # filter by crawl mode
+    
+    if filtered:
+        # Fetch each matching URL, parse HTML, extract text
+        for url in filtered[:limit]:
+            r = await client.get(url, headers=_DEFAULT_HEADERS)
+            title, text = _parse_html(r.text)
+            results.append((url, title, text))
+        return results
+    
+    # Strategy 2: BFS fallback (for sites without sitemaps)
+    visited, queue = set(), deque([seed_url])
+    while queue and len(results) < limit:
+        url = queue.popleft()
+        r = await client.get(url, headers=_DEFAULT_HEADERS)
+        title, text = _parse_html(r.text)
+        results.append((url, title, text))
+        
+        # Extract <a href> links for the next iteration
+        soup = BeautifulSoup(r.text, "html.parser")
+        for tag in soup.find_all("a", href=True):
+            absolute = urljoin(url, tag["href"])
+            if absolute not in visited and _url_matches(absolute):
+                queue.append(absolute)
+```
+
+**HTTP client & headers** — [`api/app/services/knowledge_ingestion.py` lines 41, 164–171, 213–224, 340–344](../api/app/services/knowledge_ingestion.py#L41):
+- Uses `httpx.AsyncClient` with 30-second timeout and `follow_redirects=True`
+- Sets User-Agent: `"Avansa/1.0 (knowledge indexer)"` (line 41)
+- Checks `content-type` header for `text/html` before parsing
+- Raises on 4xx/5xx status codes
+
+### 8.2. Text extraction & chunking
+
+**HTML parsing** — [`api/app/services/knowledge_ingestion.py` lines 311–326](../api/app/services/knowledge_ingestion.py#L311):
+BeautifulSoup + `html2text` to convert HTML to Markdown:
+```python
+def _parse_html(html: str) -> tuple[str, str]:
+    """Extract (title, text) from HTML."""
+    soup = BeautifulSoup(html, "html.parser")
+    title = soup.title.string.strip() if soup.title else ""
+    
+    converter = html2text.HTML2Text()
+    converter.ignore_links = True
+    converter.ignore_images = True
+    text = converter.handle(html)  # HTML → Markdown
+    return title, text
+```
+
+**Text chunking** — [`api/app/services/knowledge_ingestion.py` lines 360–381](../api/app/services/knowledge_ingestion.py#L360):
+- **Chunk size:** ~500 characters per chunk (set by `_CHUNK_SIZE`, line 38)
+- **Overlap:** 50 characters between adjacent chunks (set by `_CHUNK_OVERLAP`, line 39)
+- **Smart breaks:** splits at natural boundaries (`\n\n`, then `\n`, then `. `, then ` `)
+  to avoid breaking mid-sentence
+
+```python
+def _split_text(text: str) -> list[str]:
+    """Split text into overlapping chunks, breaking at natural boundaries."""
+    chunks: list[str] = []
+    start = 0
+    while start < len(text):
+        end = start + _CHUNK_SIZE  # 500 chars
+        if end < len(text):
+            # Find a natural break point (in priority order)
+            for sep in ("\n\n", "\n", ". ", " "):
+                pos = text.rfind(sep, start + _CHUNK_OVERLAP, end)
+                if pos > start:
+                    end = pos + len(sep)
+                    break
+        chunk = text[start:end].strip()
+        if chunk:
+            chunks.append(chunk)
+        start = end - _CHUNK_OVERLAP  # 50-char overlap
+    return chunks
+```
+
+### 8.3. Embedding & storage
+
+**Embedding** — [`api/app/services/knowledge_ingestion.py` lines 384–392](../api/app/services/knowledge_ingestion.py#L384):
+Each chunk is converted to a 1536-dimensional vector using OpenAI `text-embedding-3-small`:
+```python
+async def _embed(chunks: list[str]) -> list[list[float]]:
+    if not chunks or not api_key:
+        return []  # degrade gracefully if no key
+    client = AsyncOpenAI(api_key=api_key)
+    response = await client.embeddings.create(input=chunks, model="text-embedding-3-small")
+    return [item.embedding for item in response.data]
+```
+
+**Storage** — [`api/app/services/knowledge_ingestion.py` lines 46–74](../api/app/services/knowledge_ingestion.py#L46):
+Chunks and embeddings are stored in the `knowledge_chunks` table (which uses pgvector for
+similarity search):
+```python
+async def ingest_source(source_id: UUID, db: AsyncSession) -> None:
+    source = await db.get(KnowledgeSource, source_id)
+    text = await _extract_text(source)
+    
+    chunks = _split_text(text)
+    vectors = await _embed(chunks)
+    
+    for i, content in enumerate(chunks):
+        db.add(KnowledgeChunk(
+            source_id=source.id,
+            content=content,
+            embedding=vectors[i] if vectors else None,  # nullable if no key
+            metadata_json={},                            # reserved for future use
+        ))
+    
+    source.status = "indexed"
+    await db.commit()
+```
+
+**Table schema** — [`api/app/models/__init__.py` lines 653–664](../api/app/models/__init__.py#L653):
+```python
+class KnowledgeChunk(Base, UUIDPKMixin, TimestampMixin):
+    source_id: Mapped[UUID]                    # FK to KnowledgeSource
+    content: Mapped[str]                       # the chunk text
+    embedding: Mapped[list[float] | None]     # 1536-dim vector (nullable if no key)
+    metadata_json: Mapped[dict[str, Any]]     # reserved for future use (currently empty)
+```
+
+**Metadata & labels:** Currently, `metadata_json` is stored but remains **empty** (`{}`).
+The column exists for future use — potential future fields might include:
+- **Section/heading** — the chunk's location within its source (for better context)
+- **Confidence score** — quality or relevance confidence (if added to ingestion)
+- **Source type** — `url` / `pdf` / `text` (currently redundant with `knowledge_sources.source_type`)
+- **Language** — if multi-language support is added
+
+Today, search results include source metadata via a join to `knowledge_sources` (URL, title,
+created date) rather than per-chunk metadata.
+
+**Degradation without embeddings:** If `OPENAI_API_KEY` is unset (local dev), chunks are
+still stored but `embedding` is NULL. Search degrades gracefully — queries fall back to
+text search instead of vector similarity.
+
+### 8.4. Search (answering)
+
+**Runtime** — [`api/app/agents/tools/search_knowledge.py`](../api/app/agents/tools/search_knowledge.py):
+When the agent calls `search_knowledge(question)`:
+1. Embed the customer's question (same 1536-dim space as the chunks)
+2. Find the most similar chunks using pgvector cosine similarity
+3. Return the top few (with source/URL metadata) for the agent to paste into context
+
+### 8.5. What the knowledge base is *not* for
+
+Structured facts — service names, prices, durations, business hours — come from
+database tables (the service catalog and settings), not from document search. The
+knowledge base is for things that don't have a structured home: FAQs, policies,
+service-area details, warranties, past projects, and service-specific fine print.
+
+When structured data and documents disagree, the structured data wins. (There's
+no hard code-level enforcement today — the prompt strongly steers it — so the rule is:
+keep prices and hours only in Settings, not in a document.)
+
+### 8.6. Dependencies
+
+| Package | Purpose |
+|---------|---------|
+| `httpx` | Async HTTP client for fetching pages (includes redirects, timeouts) |
+| `BeautifulSoup4` | HTML parsing and `<a href>` extraction |
+| `html2text` | Convert HTML to readable Markdown text |
+| `pdfplumber` | Extract text from PDFs (happens at upload, not ingest) |
+| `openai` (SDK) | Embed chunks with `text-embedding-3-small` |
+| `pgvector` (Postgres extension) | Store and search 1536-dim embeddings |
 
 ## 9. Voice and telephony (Vapi)
 
