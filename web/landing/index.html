@@ -51,6 +51,44 @@
     a { color: inherit; text-decoration: none; }
     button { font-family: inherit; cursor: pointer; }
 
+    /* ── PROMO BAR ─────────────────────────────────── */
+    /* Thin bar above the nav that cross-promotes a sister product (the
+       Avansa Personal AI Assistant). Amber, not brand blue, so it reads as
+       a separate product rather than part of the front office. It scrolls
+       away with the page; the nav below stays sticky. */
+    .promo-bar {
+      position: relative;
+      background: var(--orange-soft);
+      border-bottom: 1px solid #fde7c2;
+      color: var(--text);
+      font-size: 14px;
+    }
+    .promo-bar-inner {
+      max-width: 1200px; margin: 0 auto; padding: 10px 56px;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      text-align: center;
+    }
+    .promo-badge {
+      flex-shrink: 0;
+      background: var(--orange); color: #fff; border-radius: 999px;
+      padding: 2px 8px; font-size: 11px; font-weight: 800; letter-spacing: 0.06em;
+    }
+    .promo-link { color: var(--text); }
+    .promo-link:hover .promo-cta { text-decoration: underline; }
+    .promo-cta { font-weight: 700; color: var(--brand); white-space: nowrap; }
+    .promo-short { display: none; }
+    .promo-close {
+      position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
+      background: none; border: none; padding: 4px 8px;
+      font-size: 20px; line-height: 1; color: var(--muted);
+    }
+    .promo-close:hover { color: var(--text); }
+    @media (max-width: 720px) {
+      .promo-bar-inner { padding: 10px 44px 10px 16px; justify-content: flex-start; text-align: left; }
+      .promo-long { display: none; }
+      .promo-short { display: inline; }
+    }
+
     /* ── NAV ───────────────────────────────────────── */
     .nav {
       position: sticky; top: 0; z-index: 100;
@@ -417,6 +455,42 @@
   </style>
 </head>
 <body>
+
+  <!-- PROMO BAR: cross-promotes the sister product at my.avansa.ai -->
+  <div class="promo-bar" id="promo-bar">
+    <div class="promo-bar-inner">
+      <span class="promo-badge">NEW</span>
+      <a href="https://my.avansa.ai" class="promo-link">
+        <span class="promo-long">Meet the Avansa Personal AI Assistant: text it an errand, like booking a table, and it calls the business for you.</span>
+        <span class="promo-short">Avansa Personal AI Assistant: errands by text.</span>
+        <span class="promo-cta">Try it &rarr;</span>
+      </a>
+    </div>
+    <button type="button" class="promo-close" id="promo-close" aria-label="Dismiss announcement">&times;</button>
+  </div>
+  <script>
+    // Hide the promo bar for visitors who already dismissed it. Runs inline,
+    // right after the bar, so it never flashes on screen. Storage can throw
+    // (private mode, blocked site data); then the bar simply stays visible.
+    (function () {
+      var DISMISSED_KEY = "avansa-promo-personal-assistant-dismissed";
+      var bar = document.getElementById("promo-bar");
+      try {
+        if (localStorage.getItem(DISMISSED_KEY) === "1") { bar.remove(); return; }
+      } catch (e) {
+        console.warn("Promo bar: can't read dismissal from storage", e);
+      }
+      document.getElementById("promo-close").addEventListener("click", function () {
+        bar.remove();
+        try {
+          localStorage.setItem(DISMISSED_KEY, "1");
+        } catch (e) {
+          // The bar is still gone for this visit; it just comes back next time.
+          console.warn("Promo bar: can't save dismissal to storage", e);
+        }
+      });
+    })();
+  </script>
 
   <!-- NAV -->
   <nav class="nav">
