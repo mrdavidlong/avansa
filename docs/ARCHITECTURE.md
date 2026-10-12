@@ -362,6 +362,82 @@ the LLM decides which tool to call.**
          └──→ Back to step 1
 ```
 
+**Concrete example — a customer calls asking about warranty:**
+
+```
+TURN 1: Customer asks "What's covered under warranty?"
+
+1. REASON
+   LLM reads: "Customer asked about warranty. Available tools: 
+   search_knowledge, create_lead, get_availability, ..."
+   → Decision: "Need to search the knowledge base for warranty info"
+
+2. ACT
+   LLM calls: search_knowledge(query="warranty coverage")
+   
+3. OBSERVE
+   Tool returns: "5-year parts warranty. Labor covered for first 90 days. 
+   Does not cover damage from user neglect or power surges."
+   
+   LLM reads this result and reasons: "Good, I have warranty details.
+   Customer asked a simple question, doesn't need other tools."
+   → Decision: "Return the answer directly"
+   
+   (Loop ends; LLM outputs the final response)
+
+REPLY: "We offer a 5-year parts warranty. Labor is covered for the 
+first 90 days. The warranty doesn't cover damage from neglect or 
+power surges. Does that answer your question?"
+
+───────────────────────────────────────
+
+TURN 2: Customer says "OK, I want to book an appointment"
+
+1. REASON
+   LLM reads conversation history + "Customer wants to book"
+   → Decision: "Need availability and booking tools"
+
+2. ACT (first tool)
+   LLM calls: get_availability(service_type="HVAC", date_preference="soon")
+   Tool returns 3 available slots
+
+3. OBSERVE
+   LLM reads slots: "Monday 2pm, Tuesday 10am, Wednesday 3pm"
+   → Decision: "Customer hasn't picked yet, offer the options"
+   
+   (Loop ends; LLM returns the slot options)
+
+REPLY: "Great! I have three openings: Monday at 2pm, Tuesday at 10am, 
+or Wednesday at 3pm. Which works best?"
+
+───────────────────────────────────────
+
+TURN 3: Customer says "Tuesday at 10am"
+
+1. REASON
+   LLM reads: "Customer picked Tuesday 10am" + system prompt says 
+   "calendar mode enabled — you can book"
+   → Decision: "Call create_booking with the selected slot"
+
+2. ACT
+   LLM calls: create_booking(service_type="HVAC", 
+               date="2026-10-14", time="10:00", customer_name="John")
+   Tool returns: { "status": "confirmed", "id": "bk_123", ... }
+
+3. OBSERVE
+   LLM reads: "Booking confirmed for Oct 14 at 10am"
+   → Decision: "No more tools needed, summarize the booking"
+   
+   (Loop ends)
+
+REPLY: "Perfect! Your HVAC service is booked for Tuesday, Oct 14 
+at 10:00 AM. We'll see you then!"
+```
+
+**Key insight:** The loop continues as long as tools are needed. Once the
+LLM decides it has enough information to answer the customer, it stops 
+calling tools and returns the final response.
+
 **Code: LangGraph's `create_react_agent`** — [`api/app/agents/graph.py` lines 418–422](../api/app/agents/graph.py#L418):
 
 ```python
@@ -833,13 +909,223 @@ created date) rather than per-chunk metadata.
 still stored but `embedding` is NULL. Search degrades gracefully — queries fall back to
 text search instead of vector similarity.
 
-### 8.4. Search (answering)
+### 8.4. The RAG flow (storage & retrieval)
 
-**Runtime** — [`api/app/agents/tools/search_knowledge.py`](../api/app/agents/tools/search_knowledge.py):
-When the agent calls `search_knowledge(question)`:
-1. Embed the customer's question (same 1536-dim space as the chunks)
-2. Find the most similar chunks using pgvector cosine similarity
-3. Return the top few (with source/URL metadata) for the agent to paste into context
+**RAG pipeline — two paths:** store (ingestion) and retrieve (query-time).
+
+#### **Store path (when owner adds a document):**
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│ 1. OWNER adds document                                              │
+│    Settings → Knowledge → "Add URL" / "Upload PDF" / "Paste text"   │
+│    POST /api/v1/knowledge                                           │
+└───────────────────────────┬─────────────────────────────────────────┘
+                            │
+                            ▼
+        ┌───────────────────────────────────────┐
+        │ 2. FETCH & EXTRACT (if URL)           │
+        │ httpx GET with sitemap-first strategy │
+        │ OR upload file to local storage        │
+        │ Extract text with BeautifulSoup/html… │
+        └───────────────────┬───────────────────┘
+                            │
+                            ▼
+        ┌───────────────────────────────────────┐
+        │ 3. SPLIT INTO CHUNKS                  │
+        │ ~500 char chunks, 50 char overlap     │
+        │ Break at natural boundaries            │
+        │ (_split_text)                         │
+        └───────────────────┬───────────────────┘
+                            │
+                            ▼
+        ┌───────────────────────────────────────┐
+        │ 4. EMBED CHUNKS                       │
+        │ OpenAI text-embedding-3-small         │
+        │ 1536-dimensional vectors              │
+        │ (or skip if no API key)                │
+        └───────────────────┬───────────────────┘
+                            │
+                            ▼
+        ┌───────────────────────────────────────┐
+        │ 5. STORE IN POSTGRES                  │
+        │ knowledge_chunks (content + embedding)│
+        │ + knowledge_sources (metadata)        │
+        │ indexed with pgvector                 │
+        └───────────────────┬───────────────────┘
+                            │
+                            ▼
+        ┌───────────────────────────────────────┐
+        │ 6. MARK INDEXED                       │
+        │ source.status = "indexed"             │
+        │ Ready for search                       │
+        └───────────────────────────────────────┘
+```
+
+**Code:** [`api/app/services/knowledge_ingestion.py` lines 46–74](../api/app/services/knowledge_ingestion.py#L46)
+(ingest_source), with chunking at [lines 360–381](../api/app/services/knowledge_ingestion.py#L360)
+and embedding at [lines 384–392](../api/app/services/knowledge_ingestion.py#L384).
+
+---
+
+#### **Retrieve path (during a conversation):**
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│ AGENT RUNS ReAct LOOP (§5.1)                                        │
+│                                                                     │
+│ REASON: Customer asks "What's your service area?"                  │
+│ → LLM decides to call search_knowledge(query="service area")       │
+└────────────────────┬────────────────────────────────────────────────┘
+                     │
+                     ▼
+        ┌──────────────────────────────────────────┐
+        │ 1. AGENT CALLS search_knowledge TOOL     │
+        │    query="service area"                  │
+        │    [`api/app/agents/tools/               │
+        │     search_knowledge.py` line 52]        │
+        └──────────────┬───────────────────────────┘
+                       │
+                       ▼
+        ┌──────────────────────────────────────────┐
+        │ 2. EMBED THE QUERY                       │
+        │    Same model as store:                  │
+        │    text-embedding-3-small                │
+        │    → 1536-dimensional vector             │
+        │    (line 68)                             │
+        └──────────────┬───────────────────────────┘
+                       │
+                       ▼
+        ┌──────────────────────────────────────────┐
+        │ 3. PGVECTOR COSINE SEARCH                │
+        │    SELECT * FROM knowledge_chunks        │
+        │    ORDER BY embedding <=> query_vector   │
+        │    LIMIT 5                               │
+        │    (lines 76–90)                         │
+        │                                          │
+        │    • Chunks WITH embeddings ranked first │
+        │    • Chunks WITHOUT embeddings (no key)  │
+        │      appended at end (graceful fallback) │
+        └──────────────┬───────────────────────────┘
+                       │
+                       ▼
+        ┌──────────────────────────────────────────┐
+        │ 4. FORMAT RESULTS FOR LLM                │
+        │    Top 5 chunks + explicit instructions:│
+        │    "These are closest matches,          │
+        │     not necessarily answers.            │
+        │     If none answers the question,       │
+        │     do not guess or make up info."      │
+        │    (lines 118–128)                       │
+        └──────────────┬───────────────────────────┘
+                       │
+                       ▼
+        ┌──────────────────────────────────────────┐
+        │ 5. RETURN TO AGENT                       │
+        │    Tool output becomes part of the       │
+        │    message passed back to LLM            │
+        │                                          │
+        │    OBSERVE: LLM reads chunks +           │
+        │    instructions, decides whether to      │
+        │    answer or ask for follow-up           │
+        └──────────────┬───────────────────────────┘
+                       │
+                       ▼
+        ┌──────────────────────────────────────────┐
+        │ 6. LLM GENERATES RESPONSE                │
+        │    Uses the knowledge base results       │
+        │    (constrained by instructions)        │
+        │                                          │
+        │    → Reply sent to customer              │
+        └──────────────────────────────────────────┘
+```
+
+**Code:** [`api/app/agents/tools/search_knowledge.py` lines 29–142](../api/app/agents/tools/search_knowledge.py#L29)
+
+---
+
+#### **Concrete RAG example:**
+
+**Store:**
+```
+Owner adds: "FAQ.html" from their website
+
+TEXT EXTRACTED:
+  "Q: What's your service area?
+   A: We service Bellevue, Redmond, Kirkland, and surrounding areas.
+   
+   Q: What's the cost?
+   A: Service calls start at $150. Repair costs vary by job.
+   
+   Q: Do you offer emergency service?
+   A: Yes, 24/7 emergency line available."
+
+CHUNKS (3 created):
+  Chunk 1: "Q: What's your service area? A: We service Bellevue, Redmond, 
+            Kirkland, and surrounding areas."
+            → embedding: [0.001, -0.045, 0.032, ...]  (1536 dims)
+  
+  Chunk 2: "Q: What's the cost? A: Service calls start at $150. 
+            Repair costs vary by job."
+            → embedding: [0.012, -0.051, 0.028, ...]
+  
+  Chunk 3: "Q: Do you offer emergency service? A: Yes, 24/7 emergency 
+            line available."
+            → embedding: [0.008, -0.039, 0.041, ...]
+
+STORED:
+  knowledge_sources: { id: "ks_123", name: "FAQ", source_uri: 
+                       "https://example.com/faq", status: "indexed" }
+  
+  knowledge_chunks (3 rows): { source_id: "ks_123", content: "...", 
+                               embedding: [...], metadata_json: {} }
+```
+
+**Retrieve:**
+```
+Customer: "Where do you work?"
+
+1. LLM (in ReAct loop): "This is about service area → call search_knowledge"
+
+2. Agent calls: search_knowledge(query="where do you work service area")
+
+3. Query embedded: [0.003, -0.047, 0.031, ...] (same 1536-dim space)
+
+4. Cosine similarity scored:
+   Chunk 1: 0.92  ← BEST (talks about service area)
+   Chunk 2: 0.34  (talks about cost, not area)
+   Chunk 3: 0.45  (talks about hours, not area)
+
+5. Top 5 returned (only 3 exist): [Chunk 1, Chunk 3, Chunk 2]
+                                  (by similarity)
+
+6. Tool returns formatted text to LLM:
+   "Knowledge base results. [These are closest matches...]
+    
+    Q: What's your service area? A: We service Bellevue, Redmond, 
+    Kirkland, and surrounding areas.
+    
+    [other chunks...]"
+
+7. LLM reads and responds:
+   "We service Bellevue, Redmond, Kirkland, and the surrounding areas.
+    We also offer 24/7 emergency service."
+```
+
+**Why no reranking?**
+
+We use **only cosine similarity ranking** (no multi-stage reranker). Why:
+
+- **Latency vs. gain:** Reranking (e.g., cross-encoder) adds 100–500ms and cost for 
+  modest accuracy gains on typical service-business FAQs.
+- **Defense in depth works better:** The tool explicitly tells the LLM: "These are 
+  closest matches, not necessarily answers. If none answers, do not guess." This 
+  constraint prevents hallucination better than a reranker (confirmed by evals — 
+  reranker errors still cause hallucination if the LLM isn't constrained).
+- **Works well for service businesses:** Semantic similarity handles FAQs well — the 
+  top 5 chunks are almost always relevant for typical questions.
+- **V1.5 candidate:** If retrieval speed becomes an issue, reranking via a lightweight 
+  cross-encoder could be added without changing the rest of this flow.
 
 ### 8.5. What the knowledge base is *not* for
 
