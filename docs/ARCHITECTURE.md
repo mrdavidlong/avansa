@@ -911,6 +911,102 @@ text search instead of vector similarity.
 
 ### 8.4. The RAG flow (storage & retrieval)
 
+#### **How the LLM decides to retrieve (the decision mechanism):**
+
+The **LLM decides when to call `search_knowledge`** through two layers:
+
+1. **System prompt guidance** — [`api/app/agents/config/templates/concierge.j2` lines 43–45, 72, 113](../api/app/agents/config/templates/concierge.j2#L43):
+   
+   The prompt explicitly tells the LLM when to use the tool:
+   ```
+   "When a customer asks about service areas, locations, specific projects, 
+    pricing details, warranties, policies, equipment details, or other 
+    factual business context, call search_knowledge first."
+   ```
+
+2. **Available tools list** — [`api/app/agents/graph.py` lines 418–422](../api/app/agents/graph.py#L418):
+   
+   The agent is built with `get_tools(mode=mode)`, which returns a list of tools 
+   the LLM can call. `search_knowledge` is one of them (always available, unless 
+   knowledge base is empty):
+   
+   ```python
+   agent = create_react_agent(
+       model=_build_llm(),
+       tools=get_tools(mode=mode),    # includes search_knowledge
+       prompt=system_prompt,           # includes when-to-use guidance above
+   )
+   ```
+
+**The flow:**
+
+```
+┌────────────────────────────────────────────┐
+│ STEP 1: LLM reads the system prompt        │
+│ (concierge.j2, lines 43–45 + 113)         │
+│                                            │
+│ "Use search_knowledge when customer asks  │
+│  about: service areas, locations,         │
+│  projects, pricing, warranties,           │
+│  policies, equipment, FAQs, etc."         │
+└────────────┬───────────────────────────────┘
+             │
+             ▼
+┌────────────────────────────────────────────┐
+│ STEP 2: LLM reads customer message         │
+│ "What's your service area?"                │
+│                                            │
+│ LLM thinks: "Customer asked about          │
+│  service area → this matches the prompt's  │
+│  trigger for search_knowledge"             │
+└────────────┬───────────────────────────────┘
+             │
+             ▼
+┌────────────────────────────────────────────┐
+│ STEP 3: LLM decides to call tool           │
+│ (based on ReAct reasoning)                 │
+│                                            │
+│ → Decision: Call search_knowledge          │
+│   with query="service area"                │
+└────────────┬───────────────────────────────┘
+```
+
+**Example — when search_knowledge is called:**
+```
+Customer: "Do you serve Redmond?"
+
+LLM reads system prompt line 113:
+  "When customer asks about locations → call search_knowledge"
+
+Customer's question contains "Redmond" (a location).
+Match found. → LLM calls search_knowledge(query="Redmond service area")
+```
+
+**Example — when it's NOT called:**
+```
+Customer: "What time do you open tomorrow?"
+
+LLM reads system prompt lines 43–45:
+  "search_knowledge is for: service areas, locations, projects, 
+   pricing details, warranties, policies, equipment, FAQs"
+
+Customer asked about: opening hours (not in the list above)
+→ LLM has the opening hours in the system prompt's 
+  "Business hours" section (structured data).
+→ No search_knowledge call needed. LLM answers directly from 
+  the system prompt.
+```
+
+**Owner can disable knowledge base entirely** — [`api/app/agents/__init__.py`](../api/app/agents/__init__.py):
+
+The agent config row has a `uses_knowledge_base` boolean flag (set in Settings → 
+Concierge Agent → "Uses knowledge base?"). If `False`, the system prompt is rendered 
+*without* the search_knowledge instructions and guidance, so the LLM never considers 
+calling it. The tool itself is still available in `get_tools()` (for safety), but 
+the prompt removes all guidance on when to use it, so the LLM won't decide to call it.
+
+---
+
 **RAG pipeline — two paths:** store (ingestion) and retrieve (query-time).
 
 #### **Store path (when owner adds a document):**
@@ -970,12 +1066,21 @@ and embedding at [lines 384–392](../api/app/services/knowledge_ingestion.py#L3
 
 #### **Retrieve path (during a conversation):**
 
+The **LLM decides when to call `search_knowledge`** by reading:
+1. The customer's question
+2. The **system prompt** (which contains explicit instructions on when to use it)
+3. The available tools list
+
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
 │ AGENT RUNS ReAct LOOP (§5.1)                                        │
 │                                                                     │
-│ REASON: Customer asks "What's your service area?"                  │
-│ → LLM decides to call search_knowledge(query="service area")       │
+│ 1. REASON: LLM reads customer query + system prompt:               │
+│    "When customer asks about service areas, locations, specific    │
+│     projects, pricing, warranties, policies, equipment details,   │
+│     or other factual business context → call search_knowledge"    │
+│    Customer asked: "What's your service area?"                     │
+│    → LLM decides: "Call search_knowledge(query='service area')"   │
 └────────────────────┬────────────────────────────────────────────────┘
                      │
                      ▼
