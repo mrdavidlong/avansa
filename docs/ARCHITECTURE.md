@@ -1232,18 +1232,78 @@ We use **only cosine similarity ranking** (no multi-stage reranker). Why:
 - **V1.5 candidate:** If retrieval speed becomes an issue, reranking via a lightweight 
   cross-encoder could be added without changing the rest of this flow.
 
-### 8.5. What the knowledge base is *not* for
+### 8.5. Conflict resolution (structured data vs. knowledge base)
+
+**When DB data conflicts with knowledge base results, DB data wins.**
+
+The **three tiers of authority** (defined in the system prompt):
+
+| Tier | Source | Examples | Overridable? |
+|------|--------|----------|--------------|
+| 1 | **Database (authoritative)** | Service names, durations, prices, business hours, contact phone | **Never** |
+| 2 | **Knowledge base (supplemental)** | Service areas, FAQs, warranties, equipment, pricing details not in Services | Only if doesn't conflict with Tier 1 |
+| 3 | **None (never allowed)** | Made-up contact info, addresses, phone numbers | **Always forbidden** |
+
+**Enforced in two places:**
+
+**1. System prompt** — [`concierge.j2` lines 40–45](../api/app/agents/config/templates/concierge.j2#L40):
+
+```
+# Source priority
+- The Services offered section above is authoritative for service names, 
+  service durations, and service price ranges.
+- The Business hours section above is authoritative for regular business hours.
+- Use search_knowledge for additional business-specific details, including 
+  service areas, cities served, project examples, FAQs, policies, warranties...
+- If search_knowledge conflicts with the Services offered or Business hours 
+  sections, follow the structured Services offered / Business hours data and 
+  do not repeat conflicting knowledge-base values.
+```
+
+**2. Search tool output** — [`search_knowledge.py` lines 118–125](../api/app/agents/tools/search_knowledge.py#L118):
+
+When knowledge base results are returned to the LLM, the tool prepends:
+
+```python
+output = (
+    "Knowledge base results. Treat these as supplemental context; "
+    "structured service names, service durations, service price ranges, "
+    "and regular business hours from the system prompt take precedence "
+    "if there is any conflict..."
+)
+```
+
+**Concrete examples:**
+
+| Scenario | Owner sets | FAQ says | Customer asks | LLM answers | Winner |
+|----------|-----------|---------|---------------|------------|--------|
+| Hours conflict | 9am–5pm | 24/7 service | "Can you help at 8pm?" | "We're open 9–5" | DB (Tier 1) |
+| Warranty (no conflict) | (not in Services) | 5-yr warranty | "What's the warranty?" | "5-year coverage" | KB (Tier 2) |
+| Price conflict | $150–300 | $100 service call | "How much?" | "$150–300" | DB (Tier 1) |
+| Service area (no conflict) | (not in Services) | We serve Seattle area | "Do you cover my zip?" | "We serve Seattle area" | KB (Tier 2) |
+
+**Why two-layer enforcement?**
+
+1. **System prompt (before the call)** — LLM knows the rule upfront
+2. **Tool output (at call time)** — LLM is reminded when knowledge base results arrive
+
+This prevents the LLM from accidentally trusting stale or conflicting knowledge base 
+content over the owner's authoritative settings.
+
+**Owner responsibility:** Keep prices and hours only in Settings (database). Don't 
+duplicate them in knowledge base documents—if they drift, Settings always wins, which 
+could confuse customers reading what the owner uploaded.
+
+### 8.6. What the knowledge base is *not* for
 
 Structured facts — service names, prices, durations, business hours — come from
 database tables (the service catalog and settings), not from document search. The
 knowledge base is for things that don't have a structured home: FAQs, policies,
 service-area details, warranties, past projects, and service-specific fine print.
 
-When structured data and documents disagree, the structured data wins. (There's
-no hard code-level enforcement today — the prompt strongly steers it — so the rule is:
-keep prices and hours only in Settings, not in a document.)
+The golden rule: **keep prices and hours only in Settings, never duplicate them in documents.**
 
-### 8.6. Dependencies
+### 8.7. Dependencies
 
 | Package | Purpose |
 |---------|---------|
