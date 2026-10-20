@@ -58,12 +58,28 @@ YC reviewers and investors see when they type the company name.
 
 ## Done when
 
-- [ ] `/` is the new company page; `/business` is the old landing page.
-- [ ] Checked in a browser at 320px, 390px and desktop width: no
+- [x] `/` is the new company page; `/business` is the old landing page.
+- [x] Checked in a browser at 320px, 390px and desktop width: no
   horizontal scroll, cards stack correctly, every link works (`my.avansa.ai`,
   `/business`, `/privacy`, `/privacy#sms`, `/terms`, sign-in, demos).
-- [ ] `curl -I` on `/privacy`, `/terms`, `/widget.js` and one demo page on the
+- [x] `curl -I` on `/privacy`, `/terms`, `/widget.js` and one demo page on the
   Vercel preview returns 200.
-- [ ] PR includes desktop and phone screenshots of `/` and `/business`, so
+- [x] PR includes desktop and phone screenshots of `/` and `/business`, so
   David can review the design before merging; David checks the Vercel
   preview on his phone.
+
+## Status (2026-10-20)
+
+Built on branch `feat/company-home-page`. Checked with Playwright at 320px,
+390px and 1440px (no horizontal scroll; cards stack assistant-first under
+900px) and on the Vercel preview (all listed paths 200, behind Vercel login,
+so checked from a signed-in browser rather than plain `curl -I`). Old
+front-office anchors such as `/#pricing` (still linked from
+`demo-sites.html`, which must not change) forward to `/business#pricing`.
+`www.avansa.ai` now 308-redirects to `avansa.ai`; see
+`docs/PRODUCTION_SETUP.md` Step 3d. After review, the two cards were made
+equal width (David found it more balanced than a bigger assistant card); the
+assistant still comes first. The business card is named "Business Front Office"
+(in the nav, card header and footer) rather than "Avansa for Business", so the
+name says what it does and matches `/business`. Left for David: check the preview on a
+phone, then merge.
