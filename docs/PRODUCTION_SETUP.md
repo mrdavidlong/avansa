@@ -397,6 +397,36 @@ Then **Redeploy** (Deployments tab → ⋯ → Redeploy).
 1. **Settings** → **Domains** → **Add domain** → `app.avansa.ai`
 2. Vercel shows a CNAME target — add it to DNS (Step 4 below)
 
+### 3d. `www.avansa.ai` redirect
+
+`www.avansa.ai` 308-redirects to `avansa.ai`, keeping the path
+(`www.avansa.ai/terms` → `avansa.ai/terms`). Set up 2026-10-20. It takes two
+pieces, and both must exist:
+
+- **Namecheap:** CNAME `www` → `cname.vercel-dns.com` (this one was already
+  there).
+- **Vercel:** `www.avansa.ai` added to the **`avansa`** project (the landing
+  page's) with *Redirect to* `avansa.ai`, status 308. This was the missing
+  piece: with only the DNS record, Vercel received the requests but had no
+  certificate for `www`, so browsers failed with a certificate error and the
+  page never loaded.
+
+Dashboard: project `avansa` → **Settings** → **Domains** → **Add** →
+`www.avansa.ai` → choose the redirect to `avansa.ai`. Or from the CLI, run
+inside `web/landing/` (linked to the project):
+
+```bash
+vercel api /v10/projects/avansa/domains -X POST \
+  -F name=www.avansa.ai -F redirect=avansa.ai -F redirectStatusCode=308
+```
+
+Verify (the certificate is issued within a minute or two):
+
+```bash
+curl -sI https://www.avansa.ai | grep -iE '^HTTP|^location'   # 308, location: https://avansa.ai/
+curl -sL -o /dev/null -w '%{url_effective}\n' http://www.avansa.ai/terms   # https://avansa.ai/terms
+```
+
 ---
 
 ## Step 4 — DNS
@@ -423,6 +453,7 @@ Three records for the API host, plus one CNAME for the dashboard:
 | CNAME | `api` | `<id>.up.railway.app` — exact value Railway showed in Step 2e | API host |
 | TXT | `_railway-verify.api` | `railway-verify=<long-string>` — full value from Step 2e | Railway domain-ownership verification |
 | CNAME | `app` | `cname.vercel-dns.com` | Dashboard host (used by Step 3c) |
+| CNAME | `www` | `cname.vercel-dns.com` | `www.avansa.ai` → `avansa.ai` redirect (Step 3d) |
 
 TTL: **300 seconds** while setting up — faster feedback if you typo a target. Raise to 3600 once stable.
 

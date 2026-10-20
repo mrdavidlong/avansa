@@ -1736,8 +1736,9 @@ PRD entry before any build work.
   also needs that country's sender registration.
 
 - **Landing-page voice demos are role-play, not the product** (found
-  2026-10-01). The three "Talk to Avansa" buttons on avansa.ai
-  (`web/landing/index.html`, `VAPI_ASSISTANTS`) start browser calls to Vapi
+  2026-10-01). The three "Talk to Avansa" buttons on avansa.ai/business
+  (`web/landing/business.html`, `VAPI_ASSISTANTS`; moved from `index.html`
+  2026-10-20) start browser calls to Vapi
   assistants created by `scripts/create_demo_assistants.py` from static
   `vapi/{hvac-mikes,medspa-glow,law-smith-partners}.json`, last changed
   2026-06-03. Compared with the real business assistants:
