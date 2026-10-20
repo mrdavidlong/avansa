@@ -79,5 +79,7 @@ front-office anchors such as `/#pricing` (still linked from
 `www.avansa.ai` now 308-redirects to `avansa.ai`; see
 `docs/PRODUCTION_SETUP.md` Step 3d. After review, the two cards were made
 equal width (David found it more balanced than a bigger assistant card); the
-assistant still comes first. Left for David: check the preview on a
+assistant still comes first. The business card is named "Business Front Office"
+(in the nav, card header and footer) rather than "Avansa for Business", so the
+name says what it does and matches `/business`. Left for David: check the preview on a
 phone, then merge.
