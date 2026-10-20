@@ -77,5 +77,7 @@ so checked from a signed-in browser rather than plain `curl -I`). Old
 front-office anchors such as `/#pricing` (still linked from
 `demo-sites.html`, which must not change) forward to `/business#pricing`.
 `www.avansa.ai` now 308-redirects to `avansa.ai`; see
-`docs/PRODUCTION_SETUP.md` Step 3d. Left for David: check the preview on a
+`docs/PRODUCTION_SETUP.md` Step 3d. After review, the two cards were made
+equal width (David found it more balanced than a bigger assistant card); the
+assistant still comes first. Left for David: check the preview on a
 phone, then merge.
