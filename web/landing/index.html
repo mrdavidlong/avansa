@@ -134,11 +134,19 @@
       min-height: 420px;
     }
     .card-body { padding: 36px 40px 40px; display: flex; flex-direction: column; flex: 1; }
-    .card-tag {
-      align-self: flex-start;
-      background: var(--blue-soft); color: var(--brand); border-radius: 999px;
-      padding: 5px 12px; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; margin-bottom: 18px;
+    /* Product name across the top of each card, so it's obvious at a glance
+       which card is which before reading the picture. */
+    .card-header {
+      display: flex; align-items: center; gap: 14px; padding: 22px 40px;
+      background: var(--brand); color: #fff;
+      font-size: 26px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2;
     }
+    .card-header-icon {
+      flex-shrink: 0; width: 42px; height: 42px; border-radius: 12px;
+      background: rgba(255,255,255,0.16);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .card-header-icon svg { width: 22px; height: 22px; }
     .card h2 { font-size: clamp(24px, 2.6vw, 32px); line-height: 1.15; letter-spacing: -0.03em; font-weight: 800; margin: 0 0 14px; }
     .card p { font-size: 16px; color: var(--text-soft); margin: 0 0 28px; line-height: 1.6; }
     /* Pushes the button to the card's bottom edge, so both buttons line up side by side. */
@@ -206,6 +214,7 @@
       .products { padding: 0 16px 72px; margin-top: -96px; }
       .card-visual { padding: 28px 16px; }
       .card-body { padding: 28px 22px 30px; }
+      .card-header { padding: 18px 22px; font-size: 22px; }
       .btn { width: 100%; justify-content: center; }
     }
 
@@ -256,6 +265,10 @@
     <div class="products-grid">
 
       <article class="card card-assistant">
+        <div class="card-header">
+          <span class="card-header-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
+          Personal AI Assistant
+        </div>
         <div class="card-visual">
           <div class="thread" role="img" aria-label="Sample text thread. Jennie: Table for 4 at Olive Garden Sat 7pm? Avansa calls the restaurant, then replies: Booked: Olive Garden, Sat 7:00pm, 4 people. Confirmation #4821.">
             <div class="thread-head">
@@ -278,7 +291,6 @@
           </div>
         </div>
         <div class="card-body">
-          <span class="card-tag">PERSONAL AI ASSISTANT</span>
           <h2>Text it an errand. It makes the calls for you.</h2>
           <p>No app to install. Ask it to book a table or a massage, find events this weekend, compare prices before you buy, or call around to see which plumber can come soonest. It makes the calls, does the research, and texts you back with the answer.</p>
           <div class="card-cta">
@@ -288,6 +300,10 @@
       </article>
 
       <article class="card card-business">
+        <div class="card-header">
+          <span class="card-header-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg></span>
+          Avansa for Business
+        </div>
         <div class="card-visual">
           <ul class="feature-list">
             <li>
@@ -305,7 +321,6 @@
           </ul>
         </div>
         <div class="card-body">
-          <span class="card-tag">AVANSA FOR BUSINESS</span>
           <h2>Never miss another customer call or chat.</h2>
           <p>An AI front office for service businesses. Avansa answers your calls and website chats, books appointments, and supports customers, 24/7.</p>
           <div class="card-cta">
