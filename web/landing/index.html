@@ -121,19 +121,23 @@
       max-width: 1120px; margin: 0 auto;
       display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px;
     }
+    /* Each card spans three rows of the shared grid (header, picture, body) through
+       subgrid, so the two cards' pictures and bodies line up and end at the same
+       lines however tall either picture is. row-gap 0 keeps the card's own rows
+       flush while the gap between cards still applies. */
     .card {
       background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
       box-shadow: var(--shadow-lg); overflow: hidden;
-      display: flex; flex-direction: column;
+      display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0;
     }
     .card-visual {
       background: linear-gradient(160deg, var(--blue-soft) 0%, var(--bg-soft) 100%);
       border-bottom: 1px solid var(--line);
       padding: 40px 32px; display: flex; align-items: center; justify-content: center;
-      /* Tall enough for the text thread, so both pictures end at the same line. */
-      min-height: 420px;
     }
-    .card-body { padding: 36px 40px 40px; display: flex; flex-direction: column; flex: 1; }
+    /* The sample thread with the real number to text under it, stacked. */
+    .card-visual-assistant { flex-direction: column; gap: 16px; }
+    .card-body { padding: 36px 40px 40px; display: flex; flex-direction: column; }
     /* Product name across the top of each card, so it's obvious at a glance
        which card is which before reading the picture. */
     .card-header {
@@ -188,15 +192,38 @@
     }
     .thread-status svg { width: 13px; height: 13px; }
 
+    /* The assistant's real number, so a visitor can start without leaving the page:
+       a laptop visitor scans the code, a phone visitor taps the number. Same number
+       and QR code as my.avansa.ai. */
+    .text-avansa {
+      width: 100%; max-width: 380px; display: flex; align-items: center; gap: 18px;
+      background: #fff; border: 1px solid var(--line); border-radius: var(--radius-sm);
+      box-shadow: 0 2px 8px rgba(15,23,42,0.04); padding: 14px 18px;
+    }
+    .text-avansa-qr { flex-shrink: 0; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 6px; }
+    .text-avansa-qr svg { display: block; width: 76px; height: 76px; }
+    .text-avansa-label { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+    .text-avansa-number { display: inline-block; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; color: var(--brand); }
+    .text-avansa-number:hover { color: var(--brand-dark); }
+    .text-avansa-hint { font-size: 13px; color: var(--muted); }
+    /* Toll-free verification requires the opt-in terms next to every place the number invites a text. */
+    .card p.opt-in { width: 100%; max-width: 380px; font-size: 12px; color: var(--muted); line-height: 1.5; margin: 0; }
+    .card p.opt-in a { text-decoration: underline; }
+    /* On a phone the number is a tap-to-text link, and a code on the screen you hold can't be scanned. */
+    @media (max-width: 720px) {
+      .text-avansa-qr, .text-avansa-hint-scan { display: none; }
+    }
+
     /* What the business product does: the picture on the business card. */
     .feature-list {
-      list-style: none; margin: 0; padding: 0; width: 100%; max-width: 320px;
-      display: flex; flex-direction: column; gap: 12px;
+      /* Same width as the sample thread on the other card, so the two pictures match. */
+      list-style: none; margin: 0; padding: 0; width: 100%; max-width: 380px;
+      display: flex; flex-direction: column; gap: 16px;
     }
     .feature-list li {
       display: flex; align-items: center; gap: 14px;
       background: #fff; border: 1px solid var(--line); border-radius: var(--radius-sm);
-      padding: 14px 16px; font-size: 15px; font-weight: 600; box-shadow: 0 2px 8px rgba(15,23,42,0.04);
+      padding: 18px 20px; font-size: 16px; font-weight: 600; box-shadow: 0 2px 8px rgba(15,23,42,0.04);
     }
     .feature-icon {
       flex-shrink: 0; width: 36px; height: 36px; border-radius: 10px;
@@ -207,7 +234,6 @@
 
     @media (max-width: 900px) {
       .products-grid { grid-template-columns: minmax(0, 1fr); max-width: 620px; gap: 24px; }
-      .card-visual { min-height: 0; }
     }
     @media (max-width: 720px) {
       .hero { padding: 64px 16px 136px; }
@@ -269,7 +295,7 @@
           <span class="card-header-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
           Personal AI Assistant
         </div>
-        <div class="card-visual">
+        <div class="card-visual card-visual-assistant">
           <div class="thread" role="img" aria-label="Sample text thread. Jennie: Table for 4 at Olive Garden Sat 7pm? Avansa calls the restaurant, then replies: Booked: Olive Garden, Sat 7:00pm, 4 people. Confirmation #4821.">
             <div class="thread-head">
               <img src="avansa-icon.svg" alt="" />
@@ -289,6 +315,17 @@
               <div class="bubble bubble-avansa"><strong>Booked:</strong> Olive Garden, Sat 7:00pm, 4 people. Confirmation #4821.</div>
             </div>
           </div>
+          <div class="text-avansa">
+            <!-- Encodes SMSTO:+18885408188:Hi, copied from my.avansa.ai (generated there with segno and verified by decoding). -->
+            <div class="text-avansa-qr"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" role="img" aria-label="QR code to text Avansa at +1 888 540 8188"><path stroke="#0b1a36" d="M2 2.5h7m6 0h2m3 0h7m-25 1h1m5 0h1m4 0h1m3 0h1m2 0h1m5 0h1m-25 1h1m1 0h3m1 0h1m1 0h2m1 0h1m3 0h1m2 0h1m1 0h3m1 0h1m-25 1h1m1 0h3m1 0h1m1 0h1m1 0h2m1 0h1m2 0h1m1 0h1m1 0h3m1 0h1m-25 1h1m1 0h3m1 0h1m1 0h2m3 0h2m3 0h1m1 0h3m1 0h1m-25 1h1m5 0h1m1 0h2m1 0h3m1 0h2m1 0h1m5 0h1m-25 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-17 1h1m1 0h1m1 0h1m2 0h1m-16 1h1m1 0h5m2 0h4m1 0h3m1 0h5m-22 1h1m1 0h2m2 0h2m2 0h3m3 0h1m3 0h1m1 0h2m-23 1h1m3 0h1m3 0h1m4 0h1m6 0h3m-24 1h5m2 0h2m1 0h2m2 0h1m2 0h1m1 0h1m2 0h2m-25 1h2m1 0h5m2 0h1m2 0h2m1 0h1m1 0h3m2 0h1m-24 1h1m1 0h4m2 0h1m3 0h2m3 0h1m6 0h1m-25 1h1m3 0h1m1 0h1m1 0h3m4 0h1m3 0h1m1 0h1m1 0h2m-25 1h1m2 0h1m4 0h1m1 0h1m1 0h1m1 0h2m2 0h1m4 0h1m-24 1h1m1 0h1m1 0h4m4 0h1m2 0h7m2 0h1m-17 1h3m5 0h1m3 0h1m1 0h3m-25 1h7m2 0h4m3 0h1m1 0h1m1 0h1m1 0h3m-25 1h1m5 0h1m1 0h1m2 0h1m3 0h2m3 0h2m1 0h2m-25 1h1m1 0h3m1 0h1m1 0h1m2 0h1m3 0h6m1 0h3m-25 1h1m1 0h3m1 0h1m1 0h2m2 0h2m1 0h1m2 0h7m-25 1h1m1 0h3m1 0h1m1 0h1m1 0h1m2 0h2m2 0h1m3 0h2m1 0h1m-25 1h1m5 0h1m2 0h2m1 0h2m2 0h6m2 0h1m-25 1h7m1 0h3m1 0h1m1 0h2m1 0h2m1 0h5"/></svg></div>
+            <div>
+              <div class="text-avansa-label">Text Avansa</div>
+              <!-- "?&body=" pre-fills the message on iOS and Android; the full +1 number keeps replies in one iMessage thread. -->
+              <a class="text-avansa-number" href="sms:+18885408188?&body=Hi">+1 (888) 540-8188</a>
+              <div class="text-avansa-hint"><span class="text-avansa-hint-scan">Scan with your phone's camera. </span>Invite-only alpha.</div>
+            </div>
+          </div>
+          <p class="opt-in">By texting you agree to receive replies from Avansa about your requests. Message frequency varies. Msg &amp; data rates may apply. Reply STOP to opt out, HELP for help. <a href="https://my.avansa.ai/privacy">Privacy</a> · <a href="https://my.avansa.ai/terms">Terms</a></p>
         </div>
         <div class="card-body">
           <h2>Text it an errand. It makes the calls for you.</h2>
