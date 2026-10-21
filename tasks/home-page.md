@@ -83,3 +83,14 @@ assistant still comes first. The business card is named "Business Front Office"
 (in the nav, card header and footer) rather than "Avansa for Business", so the
 name says what it does and matches `/business`. Left for David: check the preview on a
 phone, then merge.
+
+## Update (2026-10-21): the assistant's number on its card
+
+The Personal AI Assistant card now shows the number to text, +1 (888)
+540-8188, with the same QR code as my.avansa.ai (it encodes
+`SMSTO:+18885408188:Hi`), under the sample thread. The SMS opt-in terms sit
+right under it, as toll-free verification requires wherever the number
+invites a text; they link to my.avansa.ai's privacy and terms, which cover
+that number. On phones the QR is hidden (you can't scan the screen you're
+holding) and the number is a tap-to-text link. The cards now use CSS subgrid,
+so both cards' pictures and bodies line up however tall either picture is.
