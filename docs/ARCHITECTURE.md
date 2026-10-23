@@ -53,7 +53,7 @@ the linked PRD/BACKLOG sections.
 | Conversation sentiment scoring | ✅ V1 | How the *customer* felt (`positive`/`neutral`/`negative`), scored per conversation with a 0–100 score and a one-line reason. Shown on the conversation detail page. Scored eagerly at end-of-call for phone, lazily on open for chat; cached in `conversations.state_json`. Not yet filterable or aggregated — see §11 and BACKLOG |
 | Conversation escalation ("Needs human") | ✅ V1 | Whether a human needs to call the customer back — a separate question from sentiment. Set by the `handoff_to_human` agent tool, live during the conversation. Real columns on `conversations` (filterable/countable from day one); Inbox badge + filter + "Mark handled" action. See §11 |
 | Owner SMS notifications | ✅ V1 | Texts the owner on escalation, new booking, and new lead; an off-by-default "every conversation" toggle is also available. Configured in Settings → Notifications (`settings_json.notify_phone` + `notify_on_*` flags, single source of truth via `app.models.business_notify_on()`). Best-effort and non-blocking — `notify_owner()` never raises, so a notification failure can't break the underlying booking/lead/escalation. Sends through the same shared-number `send_sms()` used for booking links, so it also respects the STOP opt-out ledger. Each attempted alert is recorded on the triggering conversation (`state_json.owner_notifications`) and shown as "Owner Alerts" on the conversation page; the escalation alert deep-links to that page. Templates stay plain ASCII so alerts don't fall into UCS-2 and double their SMS segment count |
-| LangSmith tracing wired into code | ✅ V1 | Traces tagged with `business_id`/`conversation_id`; still a no-op until a real `LANGCHAIN_API_KEY` is set in dev/prod — see §11 |
+| LangSmith tracing wired into code | ✅ V1 | Traces tagged with `business_id`/`conversation_id`; on in local dev and the CI evals; **off in prod** until LangSmith is added to the privacy policy — see §11 |
 | Lead scoring | ⏳ V1.5 | Rank **leads** (likelihood-to-book / urgency / value) so owners work the hottest first. The `leads.score` column exists but **nothing computes it** yet. Distinct from conversation sentiment above: that scores *how a conversation went*, this would score *how promising a lead is*. (PRD §9) |
 | Dynamic intake per service | ⏳ V1.5 | Ask different intake questions depending on the service, driven by each service's `intake_schema_json` (e.g. Botox asks "pregnant or nursing?"). The column is **seeded but not read** yet — intake is a fixed set today. |
 | Follow-up automation | ⏳ V1.5 | Auto-create and send timed SMS nudges (missed-call recovery, quote follow-up, appointment reminder, review request). The table + review API exist, but **nothing generates or sends** them. (PRD §8.5, §10) |
@@ -1506,12 +1506,28 @@ one flat list. Covered by
   created but the principal it's tied to is never actually provisioned, so
   every authorized call 403s (and the half-provisioned state is also why
   deleting it errors). Personal Access Tokens don't need a second seat, so
-  they work fine on Free and are what's deployed
-  (`avansa-dev backend tracing (PAT)` / `avansa-prod backend tracing (PAT)`).
+  they work fine on Free and are what we use. (The two broken Service Keys
+  were deleted 2026-10-22 without the error.)
   Tradeoff worth knowing: a PAT is tied to the creating user's login, not a
   service principal — revisit only if that becomes a problem, or if a future
   Plus upgrade (for Engine/Insights/unlimited seats) makes Service Keys
-  worth switching to.
+  worth switching to. **When a second developer joins** (which needs Plus
+  anyway, since Free has one seat), switch the CI key to a Service Key and
+  give the new developer their own PAT for local dev.
+- **Which key lives where (rotated 2026-10-22).** All are PATs in
+  Workspace 1, set to never expire, with a copy in Apple Passwords:
+  - `avansa-frontoffice-dev (local api/.env)` → `LANGCHAIN_API_KEY` in
+    `api/.env`, project `avansa-dev`.
+  - `avansa-frontoffice-ci (GitHub evals workflow)` → GitHub secret
+    `LANGCHAIN_API_KEY`, used by `.github/workflows/evals.yml` (project
+    `avansa-evals-ci`).
+  - `test key 1` → **not Avansa**: the `ecommerce-ai-assistant` project's
+    local `backend/.env`. Don't delete it when cleaning up Avansa keys.
+- **Prod tracing is off on purpose.** Railway has no `LANGCHAIN_*` vars.
+  Turning it on would send real customers' chat messages and tool calls to
+  LangSmith, which `privacy.html` §4 doesn't list as a service provider.
+  Add LangSmith there first (that page is on file with Google/Twilio, so
+  check `tasks/home-page.md` before editing).
 - **If data-ownership or cost ever matter more than convenience → Langfuse**
   (open-source, self-hostable) is the fallback; our tools are plain functions, so
   switching later is cheap.
