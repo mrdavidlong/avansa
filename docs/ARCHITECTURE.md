@@ -1523,11 +1523,24 @@ one flat list. Covered by
     `avansa-evals-ci`).
   - `test key 1` → **not Avansa**: the `ecommerce-ai-assistant` project's
     local `backend/.env`. Don't delete it when cleaning up Avansa keys.
-- **Prod tracing is off on purpose.** Railway has no `LANGCHAIN_*` vars.
-  Turning it on would send real customers' chat messages and tool calls to
-  LangSmith, which `privacy.html` §4 doesn't list as a service provider.
-  Add LangSmith there first (that page is on file with Google/Twilio, so
-  check `tasks/home-page.md` before editing).
+- **Prod tracing is off on purpose (decided 2026-10-22).** Railway has no
+  `LANGCHAIN_*` vars. Turning it on would send real customers' chat
+  messages and tool calls to LangSmith, and the privacy policy doesn't
+  allow that yet:
+  - §4 lists every service provider we share data with, and LangSmith
+    isn't one of them.
+  - §5 says Google Calendar data isn't shared outside Avansa. In calendar
+    mode, tool outputs (open slots worked out from the owner's Google
+    Calendar) would land in traces.
+  - `privacy.html` is on Google's verified sign-in screen and Twilio's
+    toll-free verification, so it's on the "must not change" list in
+    `tasks/home-page.md` and needs David's sign-off.
+
+  Retention, if we turn it on: LangSmith deletes a trace after 14 days,
+  or 180 days if an online evaluator or automation rule touches it. That
+  is shorter than our own transcript retention (privacy §7: life of the
+  account), so nothing conflicts. The steps and draft policy wording are
+  BACKLOG Group A #9; how to read dev traces is OPERATIONS §4.
 - **If data-ownership or cost ever matter more than convenience → Langfuse**
   (open-source, self-hostable) is the fallback; our tools are plain functions, so
   switching later is cheap.

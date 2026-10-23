@@ -12,7 +12,8 @@ config-driven authoring, RAG, orchestration).
 
 1. ~~**Enable LangSmith tracing (observability).**~~ — **SHIPPED 2026-09-27.**
    `LANGCHAIN_TRACING_V2` / `LANGCHAIN_API_KEY` / `LANGCHAIN_PROJECT` set via
-   `.env.example` (dev) and Railway (prod); both `agent.ainvoke(...)` call sites
+   `.env.example` (dev) and the evals workflow (CI). **Not in prod**: see #9.
+   Both `agent.ainvoke(...)` call sites
    in `api/app/agents/graph.py` (`run_chat_turn` and the Vapi tool-call path in
    `run_vapi_tool_call`) pass `config={"metadata": {"business_id",
    "conversation_id"}, "run_name": ...}` so traces filter by tenant. Covered by
@@ -81,6 +82,41 @@ config-driven authoring, RAG, orchestration).
    latency cost) that reads `leads`/`followups` and drafts/sends nudges. The clean
    showcase of multi-agent done right — see `docs/ARCHITECTURE_DETAILS.md` §9 and
    the parked patch `docs/parked/sms_followups_pipeline.patch`.
+9. **Turn on LangSmith tracing in prod (observability).** Decided
+   2026-10-22 to wait: do it when a pilot needs real calls and chats
+   debugged step by step. It's off now because the privacy policy doesn't
+   cover it (why: `docs/ARCHITECTURE.md` §11). About 45 minutes plus
+   David's review. Steps:
+   1. **Privacy policy PR, held for David's review.** `privacy.html` is on
+      the "must not change" list in `tasks/home-page.md` (Google sign-in
+      verification, Twilio toll-free verification), so check that first.
+      Draft wording:
+      - §4, new bullet: "Monitoring and debugging: LangSmith (LangChain),
+        which records the steps our AI takes in a conversation so we can
+        find and fix errors."
+      - §7, new line: "Debugging traces — deleted by our monitoring
+        provider after 14 days."
+      - §5: either say Google Calendar data may appear in debugging traces
+        and is deleted after 14 days, or keep calendar data out of traces
+        (LangSmith can hide chosen inputs and outputs) and leave §5 as is.
+        Hiding it is the safer choice for Google's verification.
+      - While editing §4, also add Twilio (SMS). It's already used and
+        missing from the list.
+      - Bump "Last updated".
+   2. **Key.** David creates a personal access token
+      `avansa-frontoffice-prod (Railway)` in LangSmith (Workspace 1, never
+      expires) and saves it in Apple Passwords.
+   3. **Railway** (service `avansa`): `LANGCHAIN_TRACING_V2=true`,
+      `LANGCHAIN_PROJECT=avansa-prod`, and `LANGCHAIN_API_KEY` (David
+      pastes the key). Deploy.
+   4. **Check:** one web chat on a demo business shows a `chat_turn` in
+      `avansa-prod`. Make sure no online evaluator or automation rule
+      extends prod traces to 180 days.
+   5. **Docs:** flip the prod rows in `docs/OPERATIONS.md` §4,
+      `docs/PRODUCTION_SETUP.md` and `docs/ARCHITECTURE.md` (line 56 table
+      and §11), and add the prod key to §11's key list.
+   - Free plan: 5,000 traces a month, one seat. Watch usage once pilots
+     are live.
 
 ### Conversation sentiment — follow-ups
 
