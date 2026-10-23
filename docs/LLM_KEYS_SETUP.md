@@ -163,6 +163,11 @@ has an "Add" button (no "Create"), which trips people up.
   update every place that holds it:
   - Railway Variables (`avansa` service, prod)
   - `api/.env` (dev)
+  - `api/.env.prod` (local, gitignored). `make migrate-prod`,
+    `scripts/onboard_business.py` and `provision_phones.py` read it, so it
+    holds prod `VAPI_API_KEY`, `VAPI_WEBHOOK_SECRET` and `DATABASE_URL`.
+    It was missed in the 2026-10-22 rotation and kept the old Vapi key,
+    the old webhook secret and the old DB password.
   - GitHub Actions secrets `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`, used by
     the evals workflow. These are easy to forget because evals only run
     by hand: set them with `gh secret set` from the dev key.
@@ -172,6 +177,17 @@ has an "Add" button (no "Create"), which trips people up.
   plus a prod chat turn), then **revoke the old key** and check again.
   Revocation is the only step that actually closes the leak. Any other
   copy you missed shows up as a 401 right away.
+
+  Before you revoke, list **every** key in the org and match each one by
+  SHA-256 fingerprint to a place that uses it. A key nothing matches is
+  an old one to revoke; a key you can't account for is a copy you missed.
+  On 2026-10-22 the old Vapi prod key (`Avansa-Prod` in org `avansa-prod`)
+  stayed live after the rotation because only one key was revoked.
+- **Vapi's dashboard can show the previous org's keys after you switch
+  orgs.** Reload the page (⌘R) after switching, and check the org name
+  above the key list before you copy or delete anything. Front Office
+  prod is org `avansa-prod`; the Personal AI Assistant uses
+  `avansa-assistant-prod` and `avansa-assistant-dev`.
 - **Supabase, Google OAuth and DB password** rotate differently, and the
   DB password causes a short outage. See "Rotating server secrets" in
   `docs/PRODUCTION_SETUP.md`.
