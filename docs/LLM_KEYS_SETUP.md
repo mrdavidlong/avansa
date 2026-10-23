@@ -172,6 +172,9 @@ has an "Add" button (no "Create"), which trips people up.
   plus a prod chat turn), then **revoke the old key** and check again.
   Revocation is the only step that actually closes the leak. Any other
   copy you missed shows up as a 401 right away.
+- **Supabase, Google OAuth and DB password** rotate differently, and the
+  DB password causes a short outage. See "Rotating server secrets" in
+  `docs/PRODUCTION_SETUP.md`.
 
 ---
 
