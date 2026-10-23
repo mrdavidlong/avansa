@@ -1226,3 +1226,24 @@ looked fine, but the founder saw the other project's page.
 **Rule:** before starting, run `lsof -i :<port>`; if it's taken, pick another
 port. After starting, check the response contains something unique to the
 page you meant to serve, not just a 200.
+
+## L27 — No screenshots of a dashboard while a new secret is on screen
+
+**Trigger:** rotating a key through a provider dashboard (Vapi, OpenAI,
+Anthropic, Twilio, Supabase) with browser automation, or asking the founder
+for a screenshot of that page.
+
+**Mistake:** 2026-10-22, during the Front Office key rotation: a screenshot
+taken right after clicking "create key" captured the new Vapi private key in
+full. The key had to be deleted and created again.
+
+**Rule:**
+1. After any click that creates or reveals a secret, take no screenshot and
+   no page read until the dialog is closed or the page reloaded. The founder
+   copies the value to the clipboard, and scripts read it from there without
+   printing it (check length, prefix and a SHA-256 fingerprint).
+2. On pages that can show a secret in full (Vapi API keys), identify keys by
+   name and last four characters, not by a screenshot.
+3. Deleting or revoking a key is the founder's click. Name the exact row
+   (name, last four, created date) and check afterwards that the old key
+   gets 401 and the new one 200.

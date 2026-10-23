@@ -49,11 +49,13 @@ limits, and members. Use them — don't generate keys at the org level.
      "Restricted / All / Read only" picker — keys are scoped to **"Read
      and write API resources"** within the project. That's fine: the
      project scoping already bounds the blast radius.
-4. **Name**: `avansa-prod`. **Project**: `avansa-prod` (double-check —
+4. **Name**: `avansa-frontoffice-railway-prod` (who uses it and where).
+   **Project**: `avansa-prod` (double-check —
    selecting the project from the project switcher doesn't always carry
    into the dialog).
 5. Click **Create** → copy the `sk-…` value **once** (shown only at
-   creation). Store in 1Password as `OpenAI — avansa-prod`.
+   creation). Store in Apple Passwords as `avansa-frontoffice-openai-prod`
+   (username: the project name).
 
 ### Create the dev API key
 
@@ -152,12 +154,24 @@ has an "Add" button (no "Create"), which trips people up.
 - **Prefix sensitive commands with a space.** If zsh's
   `setopt HIST_IGNORE_SPACE` is on, the line won't be recorded in
   `~/.zsh_history`.
-- **Label in 1Password** as `<provider> — <env>` (e.g.
-  `OpenAI — avansa-prod`). Future-you opening 1Password under stress will
-  thank you.
-- **Rotate after any leak.** Generate a new key in the dashboard, update
-  Railway / `api/.env` / 1Password, then **revoke the old key**.
-  Revocation is the only step that actually closes the leak.
+- **Label in Apple Passwords** as `avansa-frontoffice-<provider>-<env>`
+  (e.g. `avansa-frontoffice-openai-prod`), with the project or workspace
+  as the username and a note saying which config holds it. The Personal
+  AI Assistant uses `avansa-assistant-…`, so the two products' keys never
+  get mixed up.
+- **Rotate after any leak.** Generate a new key in the dashboard and
+  update every place that holds it:
+  - Railway Variables (`avansa` service, prod)
+  - `api/.env` (dev)
+  - GitHub Actions secrets `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`, used by
+    the evals workflow. These are easy to forget because evals only run
+    by hand: set them with `gh secret set` from the dev key.
+  - Apple Passwords
+
+  Check the new key works in each place (a `GET /v1/models` returning 200,
+  plus a prod chat turn), then **revoke the old key** and check again.
+  Revocation is the only step that actually closes the leak. Any other
+  copy you missed shows up as a 401 right away.
 
 ---
 
@@ -170,7 +184,7 @@ When you're done, you should have:
 - [ ] Anthropic: 2 Workspaces (`avansa-dev`, `avansa-prod`), each with one
       API key. Each service account (`avansa-*-api`) attached to **only**
       its matching workspace.
-- [ ] All four keys in 1Password with clear labels.
+- [ ] All four keys in Apple Passwords with clear labels.
 - [ ] Dev keys in `api/.env`, prod keys in Railway Variables.
 - [ ] Spend caps configured in both providers' dashboards.
 
