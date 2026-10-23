@@ -191,6 +191,8 @@ has an "Add" button (no "Create"), which trips people up.
 - **Supabase, Google OAuth and DB password** rotate differently, and the
   DB password causes a short outage. See "Rotating server secrets" in
   `docs/PRODUCTION_SETUP.md`.
+- **Ideas to make rotation faster** (a rotation script, batching,
+  1Password) are parked in `docs/BACKLOG.md` Group B #37.
 
 ---
 

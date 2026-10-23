@@ -174,3 +174,11 @@ Branch `feat/onboard-business-script`. Run straight through; PR stops for review
 - [x] Look up LangSmith retention: 14 days base, 180 days extended
 - [x] Write up how to read dev traces (OPERATIONS §4) and the prod turn-on steps with draft policy wording (BACKLOG Group A #9)
 - [ ] Later, when a pilot needs it: turn on prod tracing (BACKLOG Group A #9)
+
+---
+
+# Todo — Front Office key rotation follow-ups (2026-10-22)
+
+- [x] Rotate every Front Office key, prod and dev; revoke the old ones (PRs #56–#59)
+- [x] Write down the ideas for faster rotation (BACKLOG Group B #37)
+- [ ] Later, if David picks it up: build the rotation script (BACKLOG Group B #37)

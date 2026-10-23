@@ -907,6 +907,45 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
       ~0.5 day; trimming ~1 day; model/provider trials ~1–2 days plus
       ~$3 of eval spend per candidate.
 
+37. **Make key rotation faster (parked 2026-10-22).** The 2026-10-22
+    rotation of every Front Office secret took about seven hours. Little of that
+    was changing values: it went on five dashboards, handing each secret over
+    through the clipboard one at a time, switching Google accounts, signing
+    in again, and writing a fresh check for each provider. David parked this
+    ("let's come back to the above"); don't start it without a go-ahead. In
+    order of payoff:
+    - **A rotation script (biggest win, no new services).** One command per
+      secret, e.g. `make rotate s=supabase env=prod`. It reads the new value
+      from the clipboard, checks its format, and tests it against the
+      provider without touching real data, using the checks in
+      `docs/LLM_KEYS_SETUP.md` and `docs/PRODUCTION_SETUP.md` "Rotating server
+      secrets" (Google `invalid_grant`, the Supabase admin call, `select 1`,
+      the OpenAI/Anthropic/Twilio/Vapi auth calls). Then it writes the value to
+      Railway or `api/.env` (and `api/.env.prod`), waits for the redeploy,
+      runs `/healthz` plus a chat turn, prints only the SHA-256 fingerprint
+      and clears the clipboard. David's part shrinks to: create the key,
+      copy it, run the command, delete the old key.
+    - **Share it with the Personal AI Assistant.** Same steps for any secret;
+      only the targets and the smoke test differ. Build one core plus a
+      per-repo list (secret → where it goes → how to test the app). Ask the
+      assistant session for its list first, and tell it not to build its own.
+    - **Batch the rotation.** Create every new key in one browser sitting
+      (saving each to Apple Passwords), push them all to Railway with one
+      redeploy, then delete all the old keys at the end. The DB password is
+      the exception, since it's the one with downtime.
+    - **Remove small friction.** A Chrome profile always signed in as
+      david@avansa.ai (for GCP); unpause dev Supabase before starting.
+    - **Optional: 1Password CLI (`op`)** instead of Apple Passwords, so the
+      script reads the value directly and the clipboard handoff goes away.
+      Rough saving 1–3 minutes per secret (15–30 min for ~10 secrets);
+      about $36/yr Individual, about $20/mo Teams Starter Pack (check
+      current prices). Less of a win than the script and batching.
+    - **Not recommended now: creating keys through provider admin APIs.**
+      Twilio, OpenAI and Supabase allow it, but it needs long-lived admin
+      tokens more powerful than the keys they rotate.
+    - **Size.** Script ~1 day for Front Office; shared core plus the
+      assistant's list ~0.5 day more.
+
 ### Found while building the prospect demos (2026-09-15)
 
 Not fixed yet — each is either a product decision or larger than a demo-day fix.
