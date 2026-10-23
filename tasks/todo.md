@@ -164,3 +164,13 @@ Branch `feat/onboard-business-script`. Run straight through; PR stops for review
 - [x] Docs: onboarding command + args (OPERATIONS.md), backlog items (form, API+page, pricing sync)
 - [x] Prod: seed, provision 425 number, verify assistant
 - [ ] PR (review-hold)
+
+---
+
+# Todo — LangSmith for Front Office (2026-10-22)
+
+- [x] Rotate the CI key and the local dev key; delete unused and broken keys (ARCHITECTURE §11 key list)
+- [x] Decide on prod tracing: **off for now**. The privacy policy (§4 providers, §5 Google data) doesn't cover LangSmith yet
+- [x] Look up LangSmith retention: 14 days base, 180 days extended
+- [x] Write up how to read dev traces (OPERATIONS §4) and the prod turn-on steps with draft policy wording (BACKLOG Group A #9)
+- [ ] Later, when a pilot needs it: turn on prod tracing (BACKLOG Group A #9)

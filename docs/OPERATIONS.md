@@ -107,30 +107,67 @@ When "the AI did something wrong," work from the transcript to the tools:
    - agents.voice_agent_enabled  → is the phone agent even on?
 ```
 
-Once LangSmith is enabled (§4), step 4 also gives you a visual step-by-step trace
-of the reasoning between tool calls — but `tool_logs` remains the durable record.
+In local dev, LangSmith (§4) also gives you a visual step-by-step trace of
+the reasoning between tool calls. It's off in prod, and it deletes traces after
+about 14 days anyway, so `tool_logs` remains the durable record.
 
 ---
 
 ## 4. Tracing and evaluation
 
-### Tracing — start with LangSmith
-Recommendation and rationale are in [ARCHITECTURE.md §11](ARCHITECTURE.md); the
-operational how-to:
+### Tracing — LangSmith: what it records and where to look
+Why we picked LangSmith and how it's wired is in
+[ARCHITECTURE.md §11](ARCHITECTURE.md). This is the how-to.
 
-1. Set three env vars (already in `.env.example`), in dev and/or prod:
-   `LANGCHAIN_TRACING_V2=true`, `LANGCHAIN_API_KEY=<key>`,
-   `LANGCHAIN_PROJECT=avansa-{env}`. LangChain/LangGraph auto-instrument, so
-   chat-agent runs appear with no code change.
-2. Small follow-up to make traces filterable by tenant: pass
-   `config={"metadata": {"business_id": …, "conversation_id": …}, "run_name": …}`
-   into `agent.ainvoke(...)` in [`graph.py`](../api/app/agents/graph.py).
-3. **Caveat:** voice runs *inside Vapi*, so LangSmith traces the **web-chat** runs
-   and the tool-call webhooks — not the spoken reasoning (that stays in Vapi).
+**What a trace is.** One web-chat turn (`chat_turn`) or one phone-call tool
+call (`vapi_tool:<tool name>`): the prompt, each model call, each tool call
+with its inputs and output, timings and token counts. Every trace carries
+`business_id` and `conversation_id` in its metadata. On a phone call, only
+the tool calls are traced; the spoken back-and-forth runs inside Vapi, so
+look at Vapi's call logs for that.
 
-**Alternatives** if data-ownership/cost matter more than convenience: **Langfuse**
-(open-source, self-hostable) is the strongest fallback; **Arize Phoenix** (OSS,
-local-first) is good for RAG/eval; **Helicone** is the lowest-effort proxy option.
+**Where tracing is on (as of 2026-10-22):**
+
+| Where | Traced? | LangSmith project |
+|---|---|---|
+| Local dev (`api/.env`) | Yes | `avansa-dev` |
+| GitHub evals workflow | Yes | Experiments under **Datasets & Experiments** (see [EVALS.md §7](EVALS.md)) |
+| Prod (`api.avansa.ai`: real calls and chats) | **No, on purpose** | none |
+
+Prod stays off until LangSmith is added to the privacy policy. The steps to
+turn it on, including draft policy wording, are BACKLOG Group A #9. Until
+then, debug a real call or chat with the dashboard's Inbox, the
+`tool_logs` SQL in §3, and Vapi's **Call Logs**.
+
+**See a dev trace:**
+1. Start the API (`cd api && make dev`) and the dashboard
+   (`cd web/app && pnpm dev`).
+2. Chat with the seed business (Mike's HVAC) at
+   `http://localhost:3000/widget?businessId=22222222-2222-2222-2222-222222222222`.
+3. Open [smith.langchain.com](https://smith.langchain.com) (sign in as
+   David; Workspace 1) → **Tracing** (older screens say **Tracing
+   Projects**) → `avansa-dev`. The newest `chat_turn` rows are your chat;
+   click one to see each step.
+4. To narrow it down, add a filter on **Metadata**: `conversation_id` =
+   the id from the dashboard Inbox URL, or `business_id` for one tenant.
+
+**Past data.** LangSmith keeps a trace for **14 days** by default ("base"
+retention). A trace that an online evaluator or automation rule touches is
+upgraded to **180 days** ("extended"); new evaluators and rules do this
+unless you turn it off when you set one up. Deletion isn't exact to the
+day: on 2026-10-22, `avansa-dev` still held `chat_turn` traces from
+2026-10-02. So expect roughly the last two weeks, and copy anything you
+need to keep (for example into a golden scenario, [EVALS.md](EVALS.md)).
+
+**Turning it on somewhere new:** set `LANGCHAIN_TRACING_V2=true`,
+`LANGCHAIN_API_KEY=<a LangSmith personal access token>` and
+`LANGCHAIN_PROJECT=avansa-<env>`. Which key lives where is in
+ARCHITECTURE §11.
+
+**Alternatives** if data ownership or cost matter more than convenience:
+**Langfuse** (open-source, self-hostable) is the strongest fallback;
+**Arize Phoenix** (OSS, local-first) is good for RAG/eval; **Helicone** is
+the lowest-effort proxy option.
 
 ### Manual test calls: use fake 555-01xx phone numbers
 
@@ -258,8 +295,8 @@ compare it against what the customer was told.
 Known things that aren't built yet, so nobody mistakes them for working:
 
 - **Tool-log viewer** — no UI/API; SQL only.
-- **LangSmith tracing** — opt-in via env vars, not wired in code.
-- **Agent evaluation harness** — nothing scores agent quality automatically.
+- **LangSmith tracing in prod** — on in dev and CI evals, off in prod until the
+  privacy policy lists LangSmith (BACKLOG Group A #9).
 - **7-day transcript purge** — policy only; transcripts kept indefinitely.
 - **Follow-up sending** — the `followups` table + review API exist, but nothing
   generates or sends them.
