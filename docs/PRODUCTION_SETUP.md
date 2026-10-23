@@ -235,7 +235,7 @@ right of the Variables tab to paste many at once.
 | Var | When to set | Value source |
 |---|---|---|
 | `VAPI_API_KEY`, `VAPI_WEBHOOK_SECRET`, `VAPI_PHONE_NUMBER` | Voice features | **Recommended:** run dev and prod in two separate Vapi **organizations** (`avansa-dev` and `avansa-prod`) — full isolation, no Allowed Assistants management, and the cheapest time to set up is **before** you have customer assistants. See `docs/vapi-setup.md` → "Splitting dev and prod into two Vapi organizations" for the runbook (creates the prod org, recreates the 3 landing demos via `make create-demo-assistants`, recreates the 3 prod business assistants via `make deploy-vapi-bootstrap`). `VAPI_API_KEY` is then the prod org's `Avansa-Prod` private key. Phone number in E.164 (`+1…`). |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Calendar sync | GCP Console → APIs & Services → Credentials |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Calendar sync | GCP project `avansa-ai-prod` → Google Auth Platform → Clients (see [Rotating server secrets](#rotating-server-secrets)) |
 | `GOOGLE_REDIRECT_URI` | Calendar sync | `https://api.avansa.ai/api/v1/integrations/google/callback` — must match the URI whitelisted in GCP |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` | SMS / missed-call recovery | Twilio dashboard |
 
@@ -592,6 +592,47 @@ open https://app.avansa.ai
 #  3. Sign out (sidebar) → returns to /login; direct visits to /overview
 #     redirect back to /login
 ```
+
+---
+
+## Rotating server secrets
+
+LLM, Vapi and Twilio keys are covered in `docs/LLM_KEYS_SETUP.md`. These
+three are the most powerful secrets Front Office holds. Prod and dev are
+separate everywhere: prod is Supabase project `pcdvndxlyfpnrmouyksb` and GCP
+project `avansa-ai-prod`; dev is Supabase `ugdajhafiuvrbneyzbdk` and GCP
+`avansa-ai-dev` (both GCP projects are under david@avansa.ai). Dev values
+live only in `api/.env`; local dev uses a localhost Postgres, so there is
+no dev DB password to rotate. Save each new value in Apple Passwords as
+`avansa-frontoffice-<provider>-<env>`.
+
+The dev Supabase project is on the free tier and **pauses when idle**:
+its hostname stops resolving and its API Keys page shows no keys. Resume
+it from the dashboard before rotating anything there.
+
+| Secret | Rotate | Downtime |
+|---|---|---|
+| `GOOGLE_CLIENT_SECRET` | Google Auth Platform → **Clients** → the Web Backend client → **Add secret** (the full value is shown only once, on that page). Update Railway / `api/.env`, then **Disable** and **Delete** the old secret. | None. Owners' saved Calendar connections keep working. |
+| `SUPABASE_SERVICE_ROLE_KEY` | **Settings → API Keys → New secret key** (names allow only letters, digits and `_`). Update Railway / `api/.env`, then delete the old key. | None. Users stay signed in. |
+| DB password (inside `DATABASE_URL`) | **Database → Settings → Reset database password**. Copy the generated password *before* confirming, then rebuild `DATABASE_URL` with only the password replaced (URL-encoded) and set it in Railway right away. | Yes, from the reset until the redeploy finishes (about 2–3 min). |
+
+How to check each one without touching real data:
+
+- **Google secret:** POST to `https://oauth2.googleapis.com/token` with
+  the client ID, the secret and a fake refresh token. `invalid_grant`
+  means Google accepted the secret; `invalid_client` means it's wrong.
+- **Supabase secret key:** `GET <SUPABASE_URL>/auth/v1/admin/users?per_page=1`
+  with the key in both `apikey` and `Authorization: Bearer`, the same way
+  `supabase_admin.py` sends it. Expect 200, or 401 for a deleted key.
+- **DB password:** open an asyncpg connection and run `select 1` with the
+  new URL before writing it to Railway. After the redeploy, check that
+  `/healthz` returns 200 and that a prod chat turn returns a
+  `conversation_id`, which proves database writes work.
+
+Legacy JWT-based API keys (`anon`, `service_role`) are **disabled** in
+both projects. The dashboard uses the `sb_publishable_` key and the API
+uses `sb_secret_`, so nothing needs them. If something old breaks with a
+401, **Settings → API Keys → Legacy** has a re-enable button.
 
 ---
 
