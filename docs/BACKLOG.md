@@ -960,6 +960,18 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     Revisit only with a concrete reason (e.g. the Personal AI Assistant
     needs an API on the same domain). Size ~0.5 day.
 
+39. **API returns 502 for up to a minute on every Railway deploy (found
+    2026-10-27, medium priority).** Changing a Railway variable redeploys the
+    API; during the 2026-10-27 domain move `/healthz` returned 502
+    "Application failed to respond" while the new deploy was starting. The
+    API service has no health check configured (no `railway.json`, none in
+    the dashboard), so Railway sends traffic to the new container before
+    uvicorn is listening. Every merge and every variable change drops calls
+    and chats in that window. Fix: set the service health check path to
+    `/healthz` (Railway then keeps the old deploy serving until the new one
+    answers), then confirm with a variable change while polling `/healthz`.
+    Size ~30 min.
+
 ### Found while building the prospect demos (2026-09-15)
 
 Not fixed yet — each is either a product decision or larger than a demo-day fix.
