@@ -77,6 +77,13 @@ showing no pre-deploy step at all), most likely because the service had
 never opted into Config as Code before Railway closed new opt-ins on
 2026-08-28. Don't reintroduce a `railway.json` here expecting it to work.
 
+**Health check (set 2026-10-27):** the same dashboard page has
+**Settings → Deploy → Healthcheck Path** = `/healthz` (timeout left at the
+300 s default). Railway keeps the old deploy serving until the new one
+answers `/healthz` with 200, so deploys and variable changes don't drop
+traffic. Without it, the API returned 502 for up to a minute on every deploy
+(BACKLOG #39).
+
 **Manual / break-glass — `make migrate-prod`.** Still the right tool for the
 very first migration on a brand-new environment (before the Railway service
 exists at all), or to apply a migration out-of-band without waiting on a

@@ -960,8 +960,11 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     Revisit only with a concrete reason (e.g. the Personal AI Assistant
     needs an API on the same domain). Size ~0.5 day.
 
-39. **API returns 502 for up to a minute on every Railway deploy (found
-    2026-10-27, medium priority).** Changing a Railway variable redeploys the
+39. ~~**API returns 502 for up to a minute on every Railway deploy**~~ —
+    **FIXED 2026-10-27**: Healthcheck Path set to `/healthz` in the Railway
+    dashboard (Settings → Deploy; this service ignores `railway.json`, see
+    tasks/todo.md). Verified: 204 `/healthz` polls across the next deploy,
+    all 200. Original write-up: (found 2026-10-27, medium priority). Changing a Railway variable redeploys the
     API; during the 2026-10-27 domain move `/healthz` returned 502
     "Application failed to respond" while the new deploy was starting. The
     API service has no health check configured (no `railway.json`, none in
@@ -971,6 +974,23 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     `/healthz` (Railway then keeps the old deploy serving until the new one
     answers), then confirm with a variable change while polling `/healthz`.
     Size ~30 min.
+
+40. **Google Calendar OAuth callback trusts an unsigned `state` (found
+    2026-10-27, HIGH priority, security / tenant isolation).**
+    `GET /integrations/google/callback` (`api/app/api/v1/integrations.py`)
+    takes the business ID straight from Google's `state` query parameter and
+    saves the returned tokens onto that business's integration. Nothing ties
+    the callback to the dashboard user who started the flow. Someone who
+    knows another business's ID can build their own Google consent URL with
+    that ID as `state`, approve with their own Google account, and the
+    victim business's bookings then sync to the attacker's calendar
+    (customer names, phones, times). Needs the target's business UUID, so
+    it's not trivially exploitable, but it breaks CLAUDE.md principle 4.
+    Fix: have `/google/auth-url` issue a signed, short-lived `state` (HMAC
+    of business_id + user_id + expiry with a server secret, or a nonce row)
+    and have the callback reject anything that doesn't verify; add a
+    regression test that a forged/unsigned `state` gets 400 and writes
+    nothing. Size ~0.5 day.
 
 ### Found while building the prospect demos (2026-09-15)
 
