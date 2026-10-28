@@ -10,8 +10,9 @@ Run:  cd api && make test
 
 from __future__ import annotations
 
+import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import httpx
@@ -213,3 +214,124 @@ async def test_disconnect_404_when_not_connected(
     resp = await client.delete("/api/v1/integrations/google")
     assert resp.status_code == 404
     assert transport.calls == []
+
+
+# ── Connect: signed OAuth state (BACKLOG #40) ────────────────────
+
+# The dev-auth fallback user's business (see CLAUDE.md "Dev auth fallback").
+_DEV_BUSINESS_ID = uuid.UUID("22222222-2222-2222-2222-222222222222")
+_OTHER_BUSINESS_ID = uuid.UUID("33333333-3333-3333-3333-333333333333")
+# What Google's token endpoint returns for a successful code exchange.
+_TOKEN_RESPONSE = (
+    '{"access_token": "ya29.new_access", "refresh_token": "1//new_refresh", "expires_in": 3600}'
+)
+
+
+@pytest.fixture
+def google_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pretend Google OAuth is configured, with push subscriptions off so the
+    callback doesn't try to call Google's watch API."""
+    monkeypatch.setattr(integrations_mod.settings, "google_client_id", "test-client-id")
+    monkeypatch.setattr(integrations_mod.settings, "google_client_secret", "test-client-secret")
+    monkeypatch.setattr(integrations_mod.settings, "webhook_url", None)
+
+
+async def _integrations_for(db: AsyncSession, business_id: uuid.UUID) -> list[Integration]:
+    rows = await db.scalars(select(Integration).where(Integration.business_id == business_id))
+    return list(rows)
+
+
+async def test_auth_url_state_is_signed_for_users_business(
+    client: AsyncClient, google_configured: None
+) -> None:
+    """GET /google/auth-url: the consent URL's `state` is not the bare business
+    ID, and it verifies back to the signed-in user's business."""
+    resp = await client.get("/api/v1/integrations/google/auth-url")
+    assert resp.status_code == 200
+    state = httpx.URL(resp.json()["url"]).params["state"]
+
+    assert state != str(_DEV_BUSINESS_ID)
+    assert integrations_mod._verify_oauth_state(state) == _DEV_BUSINESS_ID
+
+
+async def test_callback_with_signed_state_saves_tokens_and_redirects(
+    client: AsyncClient,
+    db: AsyncSession,
+    seed_business: Business,
+    google_configured: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Happy path: a state issued by /auth-url → the code is exchanged at
+    Google, the tokens are saved on that business's integration, and the
+    browser is sent back to the dashboard's settings page."""
+    transport = _install_recording_httpx(monkeypatch, status_code=200, body=_TOKEN_RESPONSE)
+    state = integrations_mod._sign_oauth_state(seed_business.id)
+
+    resp = await client.get(
+        "/api/v1/integrations/google/callback", params={"code": "auth-code", "state": state}
+    )
+
+    assert resp.status_code == 307
+    assert resp.headers["location"].endswith("/settings?tab=availability&connected=1")
+    assert [c["url"] for c in transport.calls] == [integrations_mod._GOOGLE_TOKEN_URI]
+    saved = await _integrations_for(db, seed_business.id)
+    assert len(saved) == 1
+    assert saved[0].access_token == "ya29.new_access"
+    assert saved[0].refresh_token == "1//new_refresh"
+
+
+def _tampered_state() -> str:
+    """A genuinely signed state with the business ID swapped for another one."""
+    _, expiry, signature = integrations_mod._sign_oauth_state(_DEV_BUSINESS_ID).split(".")
+    return f"{_OTHER_BUSINESS_ID}.{expiry}.{signature}"
+
+
+def _expired_state() -> str:
+    """A correctly signed state issued long enough ago that it has expired."""
+    issued = time.time() - integrations_mod._STATE_TTL_SECONDS - 60
+    return integrations_mod._sign_oauth_state(_OTHER_BUSINESS_ID, now=issued)
+
+
+@pytest.mark.parametrize(
+    "make_state",
+    [
+        pytest.param(lambda: str(_OTHER_BUSINESS_ID), id="forged-bare-business-id"),
+        pytest.param(_tampered_state, id="tampered-business-id"),
+        pytest.param(_expired_state, id="expired"),
+        pytest.param(lambda: "not-a-state", id="garbage"),
+        pytest.param(lambda: "", id="empty"),
+        pytest.param(lambda: "a.b.c.d", id="too-many-parts"),
+    ],
+)
+async def test_callback_rejects_unverified_state(
+    make_state: Callable[[], str],
+    client: AsyncClient,
+    db: AsyncSession,
+    google_configured: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Any state the server didn't sign (or that expired) → 400, Google's token
+    endpoint is never called, and no integration is written for any business.
+    Regression for BACKLOG #40: the callback used to accept a bare business ID
+    as `state`, so anyone could attach their own Google account to another
+    business ("forged-bare-business-id")."""
+    db.add(
+        Business(
+            id=_OTHER_BUSINESS_ID,
+            name="Other Biz",
+            timezone="America/Los_Angeles",
+            vertical="hvac",
+            plan="standard",
+        )
+    )
+    await db.flush()
+    transport = _install_recording_httpx(monkeypatch, status_code=200, body=_TOKEN_RESPONSE)
+
+    resp = await client.get(
+        "/api/v1/integrations/google/callback",
+        params={"code": "attacker-code", "state": make_state()},
+    )
+
+    assert resp.status_code == 400
+    assert transport.calls == []
+    assert await _integrations_for(db, _OTHER_BUSINESS_ID) == []
