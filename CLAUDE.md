@@ -108,8 +108,10 @@ Building toward an a16z application on May 17.
 - Seed data → `api/scripts/seed.py`
 - Dashboard pages → `web/app/app/<route>/page.tsx`
 - Voice assistant configs → `vapi/*.json`
-- Company page (avansa.ai/) → `web/landing/index.html`; business landing
-  page (avansa.ai/business) → `web/landing/business.html`. Don't edit
+- Company page (avansa.ai/) → `web/landing/index.html`; Front Office
+  landing page (frontoffice.avansa.ai/) → `web/app/public/landing.html`,
+  served at `/` of the dashboard app by a rewrite in `web/app/next.config.js`.
+  Don't edit
   `privacy.html`, `terms.html`, `widget.js` or the demo pages without
   checking `tasks/home-page.md` "Must not change" (Google/Twilio have them on file).
 

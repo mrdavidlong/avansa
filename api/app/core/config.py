@@ -155,7 +155,7 @@ class Settings(BaseSettings):
     # ── Frontend base URL ────────────────────────────────
     # Used to redirect the browser back to the dashboard after server-side
     # flows like OAuth callbacks complete. Must match the origin the user is
-    # actually browsing from — set to https://app.avansa.ai in production.
+    # actually browsing from — set to https://frontoffice.avansa.ai in production.
     # Local dev default matches the Next.js dev server.
     frontend_base_url: str = "http://localhost:3000"
 

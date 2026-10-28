@@ -1,3 +1,22 @@
+# Todo — move Front Office to frontoffice.avansa.ai (2026-10-27, "ship it")
+
+Plain migration, no redirects (no customers yet). `api.avansa.ai` unchanged
+(parked as BACKLOG #38).
+
+- [x] Landing page → `web/app/public/landing.html`, served at `/` via rewrite
+- [x] widget.js, privacy.html link, company page links → frontoffice
+- [x] CORS fix (list, not substring) + regression test; docs updated
+- [ ] PR + green CI + merge
+- [ ] DNS: `frontoffice` CNAME → `cname.vercel-dns.com` (Namecheap)
+- [ ] Vercel: add `frontoffice.avansa.ai` to `avansa-dashboard`
+- [ ] Railway: `FRONTEND_BASE_URL`, `CORS_ORIGINS` → frontoffice
+- [ ] Supabase Auth: Site URL + redirect allow-list → frontoffice
+- [ ] Verify in a fresh browser: `/`, sign-in, settings, widget on a demo page,
+      Google Calendar connect round-trip, avansa.ai links
+- [ ] Remove `app.avansa.ai` (Vercel domain, DNS record, Supabase/CORS entries)
+
+---
+
 # Todo — Eval harness overnight run (2026-09-29 → 08:00 2026-09-30)
 
 Plan: `docs/plans/eval-harness-overnight.md` (read fully first). Branch `eval-harness`, commit per item, no push.

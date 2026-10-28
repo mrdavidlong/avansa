@@ -9,8 +9,10 @@ before doing anything else if you're resuming.
 
 - **Landing**: `https://avansa.ai` — Vercel project `avansa`, deploys
   from `web/landing/` on push to `main`.
-- **Dashboard**: `https://app.avansa.ai` — Vercel project
-  `avansa-dashboard`, deploys from `web/app/` on push to `main`.
+- **Front Office (landing page + dashboard)**: `https://frontoffice.avansa.ai`
+  — Vercel project `avansa-dashboard`, deploys from `web/app/` on push to
+  `main`. Moved from `app.avansa.ai` on 2026-10-27 (no redirect; mentions of
+  `app.avansa.ai` further down are history).
 - **API**: `https://api.avansa.ai` — Railway service, deploys from
   `api/` on push to `main`.
 - **Database**: Supabase Postgres.

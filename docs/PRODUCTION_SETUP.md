@@ -222,7 +222,7 @@ right of the Variables tab to paste many at once.
 |---|---|---|
 | `ENV` | `prod` | **Critical.** In any non-prod value, `api/app/core/auth.py` falls back to returning a hardcoded user for unauthenticated requests — bypassing JWT verification entirely. `prod` enforces it. |
 | `DEBUG` | `false` | Tracebacks in responses + verbose logs. Don't ship `true`. |
-| `CORS_ORIGINS` | `https://app.avansa.ai` | Comma-separated allowed origins. Must include the frontend domain or browser blocks every API call. |
+| `CORS_ORIGINS` | `https://frontoffice.avansa.ai` | Comma-separated allowed origins. Must include the frontend domain or browser blocks every API call. |
 | `DATABASE_URL` | `postgresql+asyncpg://postgres.<ref>:<pw>@aws-<N>-us-west-2.pooler.supabase.com:5432/postgres` | Prod Supabase URI. Paste raw — Railway handles quoting. Use the **rotated** password if you reset it after Step 1c. |
 | `SUPABASE_URL` | `https://<ref>.supabase.co` | Used to fetch the JWKS public key for JWT verification (`/auth/v1/.well-known/jwks.json`). |
 | `SUPABASE_SERVICE_ROLE_KEY` | `sb_secret_…` from Supabase **Settings → API Keys → Secret keys → Reveal** | Used by admin/invite flows. Without it, invites silently stub instead of sending email. |
@@ -320,7 +320,7 @@ they don't belong on Railway:
 ```env
 ENV=prod
 DEBUG=false
-CORS_ORIGINS=https://app.avansa.ai
+CORS_ORIGINS=https://frontoffice.avansa.ai
 DATABASE_URL=postgresql+asyncpg://postgres.<ref>:<pw>@aws-<N>-us-west-2.pooler.supabase.com:5432/postgres
 SUPABASE_URL=https://<ref>.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=sb_secret_...
@@ -394,7 +394,7 @@ Then **Redeploy** (Deployments tab → ⋯ → Redeploy).
 
 ### 3c. Add Custom Domain
 
-1. **Settings** → **Domains** → **Add domain** → `app.avansa.ai`
+1. **Settings** → **Domains** → **Add domain** → `frontoffice.avansa.ai`
 2. Vercel shows a CNAME target — add it to DNS (Step 4 below)
 
 ### 3d. `www.avansa.ai` redirect
@@ -452,7 +452,7 @@ Three records for the API host, plus one CNAME for the dashboard:
 |---|---|---|---|
 | CNAME | `api` | `<id>.up.railway.app` — exact value Railway showed in Step 2e | API host |
 | TXT | `_railway-verify.api` | `railway-verify=<long-string>` — full value from Step 2e | Railway domain-ownership verification |
-| CNAME | `app` | `cname.vercel-dns.com` | Dashboard host (used by Step 3c) |
+| CNAME | `frontoffice` | `cname.vercel-dns.com` | Front Office host: landing page + dashboard (used by Step 3c). Replaced `app` on 2026-10-27. |
 | CNAME | `www` | `cname.vercel-dns.com` | `www.avansa.ai` → `avansa.ai` redirect (Step 3d) |
 
 TTL: **300 seconds** while setting up — faster feedback if you typo a target. Raise to 3600 once stable.
@@ -464,7 +464,7 @@ TTL: **300 seconds** while setting up — faster feedback if you typo a target. 
 3. Scroll to **Host Records**. Leave existing rows alone (the apex rows pointing at Vercel for the landing page).
 4. Click **ADD NEW RECORD** for each row in the table above. Per row:
    - **Type:** pick `CNAME Record` or `TXT Record` from the dropdown.
-   - **Host:** just the subdomain — `api`, `_railway-verify.api`, `app`. Don't include `.avansa.ai`; Namecheap appends the apex automatically. Hover preview should show the full FQDN ending in `.avansa.ai` exactly once.
+   - **Host:** just the subdomain — `api`, `_railway-verify.api`, `frontoffice`. Don't include `.avansa.ai`; Namecheap appends the apex automatically. Hover preview should show the full FQDN ending in `.avansa.ai` exactly once.
    - **Value:** paste raw — no quotes needed, even for the long TXT string.
    - **TTL:** `5 min`.
 5. **Click the green checkmark at the right edge of each row to save it.** Namecheap saves rows individually — leaving the page without checkmarks discards unsaved rows (they show a red X until saved).
@@ -472,7 +472,7 @@ TTL: **300 seconds** while setting up — faster feedback if you typo a target. 
 Namecheap-specific gotchas:
 
 - **Conflicting A record for `api`:** DNS forbids A and CNAME at the same host. If a stale `A` record exists for `api`, delete it first.
-- **Apex CNAME warning:** Namecheap may flag CNAMEs on apex domains. Ignore — that's for `@`, not `api`/`app`.
+- **Apex CNAME warning:** Namecheap may flag CNAMEs on apex domains. Ignore — that's for `@`, not `api`/`frontoffice`.
 - **TXT value length:** the railway-verify string is long but well under Namecheap's 255-char-per-segment limit. Paste raw.
 
 ### Verify
@@ -482,7 +482,7 @@ Propagation is usually 1–5 min:
 ```bash
 dig api.avansa.ai +short                     # expect <id>.up.railway.app then an IP
 dig _railway-verify.api.avansa.ai TXT +short # expect "railway-verify=..."
-dig app.avansa.ai +short                     # expect cname.vercel-dns.com then an IP
+dig frontoffice.avansa.ai +short             # expect cname.vercel-dns.com then an IP
 ```
 
 Once all three resolve, Railway flips the cert to **Active** within a minute and `curl https://api.avansa.ai/healthz` returns 200.
@@ -583,7 +583,7 @@ short-circuits the DB lookup. Existing sessions keep working via fallback.
 curl https://api.avansa.ai/healthz
 
 # Dashboard
-open https://app.avansa.ai
+open https://frontoffice.avansa.ai
 
 # Three things to confirm:
 #  1. Visiting / or /overview without a session → redirects to /login

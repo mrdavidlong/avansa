@@ -586,7 +586,7 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 24. **Vercel deploys (dashboard + landing) are not gated on CI.** Railway
     waits for `ci.yml` to go green before deploying the API; Vercel's git
     integration deploys on push to `main` regardless — a typecheck-breaking
-    push still ships to `app.avansa.ai`/`avansa.ai`. No repo-side config
+    push still ships to `frontoffice.avansa.ai`/`avansa.ai`. No repo-side config
     drives the Vercel deploy today (a project-level setting), so closing this
     means either using Vercel's own "Ignore Build Step" hook to check a CI
     status, or moving to a GitHub Actions-driven deploy. Documented as a
@@ -945,6 +945,20 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
       tokens more powerful than the keys they rotate.
     - **Size.** Script ~1 day for Front Office; shared core plus the
       assistant's list ~0.5 day more.
+
+38. **Maybe rename `api.avansa.ai` → `api.frontoffice.avansa.ai` (parked
+    2026-10-27, low priority).** The dashboard moved to
+    `frontoffice.avansa.ai` on 2026-10-27; the API kept its address on
+    purpose, as a separate later decision. Nobody sees the API address, so
+    the gain is only consistency. The cost is re-registering it everywhere:
+    Google OAuth's redirect URI (Google lists a redirect-URI change as one
+    that needs brand verification again; the approved setup keeps working
+    meanwhile), Twilio's SMS and STOP webhooks on every number, every live
+    Vapi assistant's tool-server URL, `NEXT_PUBLIC_API_BASE_URL` (baked in
+    at build time), `WEBHOOK_URL`, DNS and the docs. Do it with both
+    addresses served side by side, switching one registration at a time.
+    Revisit only with a concrete reason (e.g. the Personal AI Assistant
+    needs an API on the same domain). Size ~0.5 day.
 
 ### Found while building the prospect demos (2026-09-15)
 
@@ -1811,9 +1825,9 @@ PRD entry before any build work.
   also needs that country's sender registration.
 
 - **Landing-page voice demos are role-play, not the product** (found
-  2026-10-01). The three "Talk to Avansa" buttons on avansa.ai/business
-  (`web/landing/business.html`, `VAPI_ASSISTANTS`; moved from `index.html`
-  2026-10-20) start browser calls to Vapi
+  2026-10-01). The three "Talk to Avansa" buttons on frontoffice.avansa.ai
+  (`web/app/public/landing.html`, `VAPI_ASSISTANTS`; moved from `index.html`
+  2026-10-20, then from `web/landing/business.html` 2026-10-27) start browser calls to Vapi
   assistants created by `scripts/create_demo_assistants.py` from static
   `vapi/{hvac-mikes,medspa-glow,law-smith-partners}.json`, last changed
   2026-06-03. Compared with the real business assistants:

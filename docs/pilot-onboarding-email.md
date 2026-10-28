@@ -12,7 +12,7 @@ connect Avansa.
 > the wording). See `tasks/prod-setup-status.md`.
 
 Placeholders: `{{first_name}}`, `{{business_name}}`, `{{dashboard_url}}`
-(usually `https://app.avansa.ai`), `{{login_email}}`, `{{calendar_account}}`
+(usually `https://frontoffice.avansa.ai/login`), `{{login_email}}`, `{{calendar_account}}`
 (the Google account whose calendar the agent should book into).
 
 ---
