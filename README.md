@@ -5,7 +5,8 @@ qualifies leads, books appointments into the calendar you already use, and
 follows up on missed calls.
 
 Live site: <https://avansa.ai> is the company page for Avansa's two products;
-this product's landing page is <https://avansa.ai/business>.
+this product lives at <https://frontoffice.avansa.ai> (landing page at `/`,
+dashboard behind "Sign in").
 
 ---
 
@@ -16,8 +17,8 @@ avansa/
 ├── api/                  # FastAPI backend (Python 3.14 + SQLAlchemy 2.0 + Alembic)
 ├── docs/                 # PRD and architecture docs
 ├── web/
-│   ├── landing/          # Marketing site → Vercel as avansa.ai (company page) + /business
-│   └── app/              # Dashboard (Next.js 14) → deployed as app.avansa.ai
+│   ├── landing/          # Company site → Vercel as avansa.ai (company page, privacy, demos)
+│   └── app/              # Front Office (Next.js 14) → frontoffice.avansa.ai (landing + dashboard)
 ├── vapi/                 # Vapi assistant configs (HVAC, med spa, law)
 ├── .env.example
 ├── .gitignore
@@ -123,7 +124,7 @@ stop it with `brew services stop postgresql@18` if you need to free resources.
 | Vapi (voice AI) | [docs/vapi-setup.md](docs/vapi-setup.md) |
 | Google Calendar | [docs/google-calendar-setup.md](docs/google-calendar-setup.md) |
 
-The business landing page (`web/landing/business.html`) has working Vapi assistant IDs hardcoded
+The Front Office landing page (`web/app/public/landing.html`) has working Vapi assistant IDs hardcoded
 as fallbacks — no local env file needed. To override on Vercel, set
 `NEXT_PUBLIC_VAPI_*` vars in Vercel project settings.
 
@@ -139,7 +140,7 @@ as fallbacks — no local env file needed. To override on Vercel, set
 | Add a dashboard page               | `web/app/app/<route>/page.tsx`                    |
 | Configure voice assistant (Vapi)   | Settings → Concierge Agent; see [docs/vapi-setup.md](docs/vapi-setup.md) |
 | Update the company page            | `web/landing/index.html` (avansa.ai/)             |
-| Update the business landing page   | `web/landing/business.html` (avansa.ai/business)  |
+| Update the Front Office landing page | `web/app/public/landing.html` (frontoffice.avansa.ai/) |
 | Update product spec                | `docs/PRD.md`                                     |
 | Update architecture                | `docs/ARCHITECTURE.md`                            |
 
@@ -217,7 +218,9 @@ read this file via `env $(grep -v '^#' .env.prod | xargs) ...`.
 - **Landing** — Vercel project `avansa`, pushed from `web/landing/` on `main`,
   domain `avansa.ai` (`www.avansa.ai` 308-redirects to it; see
   [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md#3d-wwwavansaai-redirect))
-- **Dashboard** — Vercel, `web/app/`, domain `app.avansa.ai` (live)
+- **Front Office (landing page + dashboard)** — Vercel, `web/app/`, domain
+  `frontoffice.avansa.ai` (live; moved from `app.avansa.ai` on 2026-10-27,
+  which no longer serves anything)
 - **API** — Railway, `api/`, domain `api.avansa.ai` (live)
 - **Database** — Supabase (managed Postgres with pgvector) for prod;
   local Postgres for dev

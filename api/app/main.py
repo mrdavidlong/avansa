@@ -125,10 +125,11 @@ app = FastAPI(
 
 # ── CORS ────────────────────────────────────────────────────────────────────
 # Dashboard (Next.js) calls this API from another origin in dev and from
-# app.avansa.ai in prod. Configured via env (comma-separated).
+# frontoffice.avansa.ai in prod. Configured via env (comma-separated). Pass the
+# parsed list: given the raw string, Starlette matches origins by substring.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins,
+    allow_origins=settings.cors_origins_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

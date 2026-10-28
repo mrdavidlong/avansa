@@ -26,7 +26,7 @@ async def test_invite_sends_redirect_to_as_query_param() -> None:
     admin = SupabaseAdmin(url="https://proj.supabase.co", service_role_key="svc-key")
     result = await admin.invite_user(
         email="new@biz.com",
-        redirect_to="https://app.avansa.ai/auth/set-password",
+        redirect_to="https://frontoffice.avansa.ai/auth/set-password",
     )
 
     assert result.via_stub is False
@@ -35,7 +35,7 @@ async def test_invite_sends_redirect_to_as_query_param() -> None:
     # The redirect must be on the URL query string, not in the JSON body.
     request = route.calls.last.request
     query = parse_qs(urlsplit(str(request.url)).query)
-    assert query["redirect_to"] == ["https://app.avansa.ai/auth/set-password"]
+    assert query["redirect_to"] == ["https://frontoffice.avansa.ai/auth/set-password"]
     assert b"data" not in request.content
 
 
@@ -62,7 +62,7 @@ async def test_invite_existing_email_sends_recovery() -> None:
 
     admin = SupabaseAdmin(url="https://proj.supabase.co", service_role_key="svc-key")
     result = await admin.invite_user(
-        email="dup@biz.com", redirect_to="https://app.avansa.ai/auth/set-password"
+        email="dup@biz.com", redirect_to="https://frontoffice.avansa.ai/auth/set-password"
     )
 
     assert result.already_registered is True

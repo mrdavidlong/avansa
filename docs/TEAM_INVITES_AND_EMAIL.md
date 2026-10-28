@@ -139,7 +139,7 @@ rewrite. The only case for Workspace: you need invite email working in the next
    emails"** → raise it (locked low on the built-in sender; ~30/hour default
    once custom SMTP is on, configurable higher).
 5. **Authentication → URL Configuration → Redirect URLs:** add your real app
-   URLs (e.g. `https://app.avansa.ai/**`). See §5 — links currently fall back to
+   URLs (e.g. `https://frontoffice.avansa.ai/**`). See §5 — links currently fall back to
    `http://localhost:3000` because prod URLs aren't allow-listed yet.
 6. (Optional) **Authentication → Emails → Templates → "Invite user"** — brand
    the email.
