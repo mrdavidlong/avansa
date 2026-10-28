@@ -6,14 +6,16 @@ Plain migration, no redirects (no customers yet). `api.avansa.ai` unchanged
 - [x] Landing page → `web/app/public/landing.html`, served at `/` via rewrite
 - [x] widget.js, privacy.html link, company page links → frontoffice
 - [x] CORS fix (list, not substring) + regression test; docs updated
-- [ ] PR + green CI + merge
-- [ ] DNS: `frontoffice` CNAME → `cname.vercel-dns.com` (Namecheap)
-- [ ] Vercel: add `frontoffice.avansa.ai` to `avansa-dashboard`
-- [ ] Railway: `FRONTEND_BASE_URL`, `CORS_ORIGINS` → frontoffice
-- [ ] Supabase Auth: Site URL + redirect allow-list → frontoffice
-- [ ] Verify in a fresh browser: `/`, sign-in, settings, widget on a demo page,
-      Google Calendar connect round-trip, avansa.ai links
-- [ ] Remove `app.avansa.ai` (Vercel domain, DNS record, Supabase/CORS entries)
+- [x] PR #62 + green CI + merge
+- [x] DNS: `frontoffice` CNAME → `7b475d35bf8f9616.vercel-dns-017.com` (Namecheap)
+- [x] Vercel: add `frontoffice.avansa.ai` to `avansa-dashboard`
+- [x] Railway: `FRONTEND_BASE_URL`, `CORS_ORIGINS` → frontoffice
+- [x] Supabase Auth: Site URL + redirect allow-list → frontoffice
+- [x] Verify: `/` landing, `/login`, every avansa.ai link (200), widget chat on
+      avansa.ai/demo (iframe from frontoffice, API reply), CORS refuses others
+- [ ] Signed-in check by David: sign in, Settings, Google Calendar connect
+      round-trip (needs his password, so not done by Claude)
+- [x] Remove `app.avansa.ai` (Vercel domain, DNS record, Supabase/CORS entries)
 
 ---
 
