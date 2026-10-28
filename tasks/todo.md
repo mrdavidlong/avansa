@@ -13,8 +13,9 @@ Plain migration, no redirects (no customers yet). `api.avansa.ai` unchanged
 - [x] Supabase Auth: Site URL + redirect allow-list → frontoffice
 - [x] Verify: `/` landing, `/login`, every avansa.ai link (200), widget chat on
       avansa.ai/demo (iframe from frontoffice, API reply), CORS refuses others
-- [ ] Signed-in check by David: sign in, Settings, Google Calendar connect
-      round-trip (needs his password, so not done by Claude)
+- [x] Signed-in check: David signed in; Settings loads; Google Calendar
+      re-consent as avansa.biz1@gmail.com → token 200, new push channel,
+      back on frontoffice.avansa.ai/settings, still connected
 - [x] Remove `app.avansa.ai` (Vercel domain, DNS record, Supabase/CORS entries)
 
 ---
