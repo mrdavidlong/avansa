@@ -333,7 +333,7 @@ Add the path to the allow-list:
 1. Supabase dashboard → **Authentication** → **URL Configuration**.
 2. Under **Redirect URLs**, add:
    - Local: `http://localhost:3000/auth/set-password`
-   - Prod: `https://frontoffice.avansa.ai/auth/set-password`
+   - Prod: `https://business.avansa.ai/auth/set-password`
 3. Save. (You can use a wildcard like `http://localhost:3000/**` for local dev.)
 
 Set `FRONTEND_BASE_URL` in `api/.env` to the matching origin (defaults to

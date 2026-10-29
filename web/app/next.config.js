@@ -10,7 +10,7 @@ const nextConfig = {
   },
   async rewrites() {
     return {
-      // frontoffice.avansa.ai is both the product's public pitch page and its
+      // business.avansa.ai is both the product's public pitch page and its
       // dashboard. The pitch page is a hand-written static HTML file in
       // public/, so the home page serves it as-is (no dashboard sidebar);
       // owners reach the dashboard through its "Sign in" link (/login).
