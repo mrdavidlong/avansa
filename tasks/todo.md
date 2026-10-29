@@ -17,7 +17,8 @@ URLs, so neither needs re-registering. `api.avansa.ai` unchanged.
       (iframe from business); Vapi public key has no origin limit; CORS allows
       business only
 - [x] Remove `frontoffice.avansa.ai` (Vercel domain, DNS, Supabase, CORS); it now 404s
-- [ ] Signed-in check (needs David): sign in, Settings loads, Google Calendar still connected
+- [x] Signed-in check: David signed in on business.avansa.ai as avansa.biz1;
+      Settings loads; Google Calendar still connected (2026-10-28)
 
 ---
 
