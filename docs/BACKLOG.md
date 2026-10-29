@@ -981,7 +981,11 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     issues `<business_id>.<expiry>.<HMAC>` (10-minute TTL, keyed by the Google
     client secret) and the callback rejects anything that doesn't verify
     before calling Google or writing. Regression tests in
-    `tests/test_api_integrations.py`. Residual, not fixed: the state isn't
+    `tests/test_api_integrations.py`. Merged as PR #65; verified in prod
+    2026-10-28: a bare business ID as `state` got 400
+    (`gcal.oauth_callback.rejected_state`), and David's real reconnect on
+    business.avansa.ai got a signed state, token 200, back on Settings
+    connected. Residual, not fixed: the state isn't
     bound to the browser, so a victim tricked into opening another business's
     fresh consent link (within 10 minutes) and approving it would attach
     *their* Google account to *that* business. Closing that needs a
