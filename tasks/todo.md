@@ -1,3 +1,23 @@
+# Todo — move Front Office to business.avansa.ai (2026-10-28)
+
+Plain migration again, no redirects (no customers yet). "business" names the
+audience and leaves room for follow-up, marketing and sales features next to
+the receptionist. Twilio and Google list only `avansa.ai` and `api.avansa.ai`
+URLs, so neither needs re-registering. `api.avansa.ai` unchanged.
+
+- [x] Repo: every `frontoffice.avansa.ai` → `business.avansa.ai` (widget.js,
+      company page, privacy link, CORS docs/tests, docs); history notes kept
+- [x] Vercel: add `business.avansa.ai` to `avansa-dashboard`
+- [x] DNS: `business` CNAME → `7b475d35bf8f9616.vercel-dns-017.com` (Namecheap)
+- [x] Railway: `FRONTEND_BASE_URL` → business; `CORS_ORIGINS` has both while switching
+- [x] Supabase Auth (avansa-prod): Site URL → business; business redirect URLs added
+- [ ] PR + green CI + merge
+- [ ] Verify: landing, `/login`, avansa.ai links, widget chat on avansa.ai/demo, CORS
+- [ ] Remove `frontoffice.avansa.ai` (Vercel domain, DNS, Supabase, CORS)
+- [ ] Signed-in check (needs David): sign in, Settings loads, Google Calendar still connected
+
+---
+
 # Todo — move Front Office to frontoffice.avansa.ai (2026-10-27, "ship it")
 
 Plain migration, no redirects (no customers yet). `api.avansa.ai` unchanged

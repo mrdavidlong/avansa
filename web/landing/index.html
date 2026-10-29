@@ -13,14 +13,14 @@
   <link rel="icon" href="avansa-icon.svg" type="image/svg+xml" />
   <script>
     // This page used to be the front office landing page, which now lives at
-    // frontoffice.avansa.ai. Old links such as demo-sites.html's "/#pricing"
+    // business.avansa.ai. Old links such as demo-sites.html's "/#pricing"
     // still point at its sections; a server redirect never sees the "#...", so
     // forward them here.
     (function () {
       var FRONT_OFFICE_SECTIONS = ["problem", "watch", "demo", "demo-sites", "how", "pricing", "founder", "apply"];
       var section = location.hash.slice(1);
       if (FRONT_OFFICE_SECTIONS.indexOf(section) !== -1) {
-        location.replace("https://frontoffice.avansa.ai/#" + section);
+        location.replace("https://business.avansa.ai/#" + section);
       }
     })();
   </script>
@@ -29,7 +29,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <style>
     /* Company page for Avansa's two products. Design tokens, nav, buttons and
-       footer match frontoffice.avansa.ai and my.avansa.ai so all three read as one company. */
+       footer match business.avansa.ai and my.avansa.ai so all three read as one company. */
     :root {
       --bg: #ffffff;
       --bg-soft: #f8fbff;
@@ -270,7 +270,7 @@
       </a>
       <div class="nav-links">
         <a href="https://my.avansa.ai">Personal AI Assistant</a>
-        <a href="https://frontoffice.avansa.ai">Business Front Office</a>
+        <a href="https://business.avansa.ai">Business Front Office</a>
       </div>
     </div>
   </nav>
@@ -362,7 +362,7 @@
           <h2>Never miss another customer call or chat.</h2>
           <p>Avansa AI Assistant answers calls and website chats for service businesses, books appointments, and supports customers, 24/7.</p>
           <div class="card-cta">
-            <a href="https://frontoffice.avansa.ai" class="btn btn-secondary">Learn more &rarr;</a>
+            <a href="https://business.avansa.ai" class="btn btn-secondary">Learn more &rarr;</a>
           </div>
         </div>
       </article>
@@ -376,7 +376,7 @@
     <p>AI assistants that do the work</p>
     <nav class="footer-links" aria-label="Footer">
       <a href="https://my.avansa.ai">Personal AI Assistant</a>
-      <a href="https://frontoffice.avansa.ai">Business Front Office</a>
+      <a href="https://business.avansa.ai">Business Front Office</a>
       <a href="/privacy">Privacy</a>
       <a href="/terms">Terms</a>
     </nav>

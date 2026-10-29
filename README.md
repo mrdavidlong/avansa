@@ -5,7 +5,7 @@ qualifies leads, books appointments into the calendar you already use, and
 follows up on missed calls.
 
 Live site: <https://avansa.ai> is the company page for Avansa's two products;
-this product lives at <https://frontoffice.avansa.ai> (landing page at `/`,
+this product lives at <https://business.avansa.ai> (landing page at `/`,
 dashboard behind "Sign in").
 
 ---
@@ -18,7 +18,7 @@ avansa/
 ├── docs/                 # PRD and architecture docs
 ├── web/
 │   ├── landing/          # Company site → Vercel as avansa.ai (company page, privacy, demos)
-│   └── app/              # Front Office (Next.js 14) → frontoffice.avansa.ai (landing + dashboard)
+│   └── app/              # Front Office (Next.js 14) → business.avansa.ai (landing + dashboard)
 ├── vapi/                 # Vapi assistant configs (HVAC, med spa, law)
 ├── .env.example
 ├── .gitignore
@@ -140,7 +140,7 @@ as fallbacks — no local env file needed. To override on Vercel, set
 | Add a dashboard page               | `web/app/app/<route>/page.tsx`                    |
 | Configure voice assistant (Vapi)   | Settings → Concierge Agent; see [docs/vapi-setup.md](docs/vapi-setup.md) |
 | Update the company page            | `web/landing/index.html` (avansa.ai/)             |
-| Update the Front Office landing page | `web/app/public/landing.html` (frontoffice.avansa.ai/) |
+| Update the Front Office landing page | `web/app/public/landing.html` (business.avansa.ai/) |
 | Update product spec                | `docs/PRD.md`                                     |
 | Update architecture                | `docs/ARCHITECTURE.md`                            |
 
@@ -219,8 +219,9 @@ read this file via `env $(grep -v '^#' .env.prod | xargs) ...`.
   domain `avansa.ai` (`www.avansa.ai` 308-redirects to it; see
   [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md#3d-wwwavansaai-redirect))
 - **Front Office (landing page + dashboard)** — Vercel, `web/app/`, domain
-  `frontoffice.avansa.ai` (live; moved from `app.avansa.ai` on 2026-10-27,
-  which no longer serves anything)
+  `business.avansa.ai` (live; was `app.avansa.ai` until 2026-10-27, then
+  `frontoffice.avansa.ai` until 2026-10-28; neither old address serves
+  anything now)
 - **API** — Railway, `api/`, domain `api.avansa.ai` (live)
 - **Database** — Supabase (managed Postgres with pgvector) for prod;
   local Postgres for dev

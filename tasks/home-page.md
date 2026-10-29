@@ -56,13 +56,14 @@ YC reviewers and investors see when they type the company name.
   icons: business sites and demos load them by URL. Their *addresses* must
   stay; their content can change with care (on 2026-10-27 `widget.js` was
   pointed at `frontoffice.avansa.ai`, and the one `app.avansa.ai/settings`
-  link in `privacy.html` became `frontoffice.avansa.ai/settings`: a text edit
+  link in `privacy.html` became `frontoffice.avansa.ai/settings`; on
+  2026-10-28 both became `business.avansa.ai`: a text edit
   at the same URL, which Google and Twilio don't re-review).
 - `api.avansa.ai`: untouched (Google OAuth, Twilio and Vapi call it).
 
 **Update 2026-10-27:** the front office landing page and dashboard moved to
-`frontoffice.avansa.ai` (landing page at `/`, from
-`web/app/public/landing.html`). `avansa.ai/business` and `app.avansa.ai` were
+`frontoffice.avansa.ai`, and on 2026-10-28 to `business.avansa.ai` (landing page at `/`, from
+`web/app/public/landing.html`). `avansa.ai/business` and `app.avansa.ai` (later `frontoffice.avansa.ai`) were
 removed with no redirect (no customers yet). The rest of this brief is
 history.
 

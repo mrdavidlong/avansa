@@ -1,6 +1,6 @@
 """Tests for the API's CORS allow-list (which browser origins may call it).
 
-The dashboard (frontoffice.avansa.ai in prod) calls the API from another
+The dashboard (business.avansa.ai in prod) calls the API from another
 origin, so the API must say yes to exactly the origins in CORS_ORIGINS and no
 to everything else. The checks are browser preflight requests against
 /healthz, built from whatever CORS_ORIGINS this run has configured.
