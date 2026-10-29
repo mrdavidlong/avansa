@@ -109,7 +109,7 @@ Building toward an a16z application on May 17.
 - Dashboard pages → `web/app/app/<route>/page.tsx`
 - Voice assistant configs → `vapi/*.json`
 - Company page (avansa.ai/) → `web/landing/index.html`; Front Office
-  landing page (frontoffice.avansa.ai/) → `web/app/public/landing.html`,
+  landing page (business.avansa.ai/) → `web/app/public/landing.html`,
   served at `/` of the dashboard app by a rewrite in `web/app/next.config.js`.
   Don't edit
   `privacy.html`, `terms.html`, `widget.js` or the demo pages without

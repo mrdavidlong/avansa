@@ -8,7 +8,7 @@
   var isLocal = location.hostname === "localhost" || location.hostname === "127.0.0.1";
   var widgetUrl =
     s.getAttribute("data-widget-url") ||
-    (isLocal ? "http://localhost:3000" : "https://frontoffice.avansa.ai");
+    (isLocal ? "http://localhost:3000" : "https://business.avansa.ai");
 
   var iframe = document.createElement("iframe");
   iframe.src = widgetUrl + "/widget?businessId=" + encodeURIComponent(businessId);

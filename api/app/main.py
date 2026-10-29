@@ -125,7 +125,7 @@ app = FastAPI(
 
 # ── CORS ────────────────────────────────────────────────────────────────────
 # Dashboard (Next.js) calls this API from another origin in dev and from
-# frontoffice.avansa.ai in prod. Configured via env (comma-separated). Pass the
+# business.avansa.ai in prod. Configured via env (comma-separated). Pass the
 # parsed list: given the raw string, Starlette matches origins by substring.
 app.add_middleware(
     CORSMiddleware,
