@@ -11,9 +11,12 @@ URLs, so neither needs re-registering. `api.avansa.ai` unchanged.
 - [x] DNS: `business` CNAME → `7b475d35bf8f9616.vercel-dns-017.com` (Namecheap)
 - [x] Railway: `FRONTEND_BASE_URL` → business; `CORS_ORIGINS` has both while switching
 - [x] Supabase Auth (avansa-prod): Site URL → business; business redirect URLs added
-- [ ] PR + green CI + merge
-- [ ] Verify: landing, `/login`, avansa.ai links, widget chat on avansa.ai/demo, CORS
-- [ ] Remove `frontoffice.avansa.ai` (Vercel domain, DNS, Supabase, CORS)
+- [x] PR #66 + green CI + merge
+- [x] Verify: landing and `/login` 200; avansa.ai links, widget.js and the privacy
+      settings link point at business; widget chat on avansa.ai/demo answers
+      (iframe from business); Vapi public key has no origin limit; CORS allows
+      business only
+- [x] Remove `frontoffice.avansa.ai` (Vercel domain, DNS, Supabase, CORS); it now 404s
 - [ ] Signed-in check (needs David): sign in, Settings loads, Google Calendar still connected
 
 ---
