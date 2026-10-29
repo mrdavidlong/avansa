@@ -17,7 +17,7 @@ Avansa ↔ Google Calendar sync — two directions:
 
 Endpoint index:
   1. GET  /integrations/google/auth-url          → OAuth consent URL
-  2. GET  /integrations/google/callback          → exchange code, save tokens, subscribe
+  2. GET  /integrations/google/callback          → verify signed state, exchange code, save tokens, subscribe
   3. GET  /integrations                          → list active integrations
   4. DELETE /integrations/google                 → disconnect; re-label upcoming bookings
   5. POST /integrations/google/calendar-webhook  → inbound GCal push notifications (unauthed)
@@ -25,7 +25,10 @@ Endpoint index:
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
+import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
@@ -69,6 +72,84 @@ def _frontend_settings_url() -> str:
 _RENEW_BEFORE_SECONDS = 2 * 24 * 3600  # 2 days
 
 
+# How long a consent URL from /google/auth-url stays usable. Long enough to sign
+# in to Google and click through consent; short enough that a leaked or stale
+# URL is soon worthless.
+_STATE_TTL_SECONDS = 10 * 60
+# Prefix mixed into every state signature so this HMAC can never be confused
+# with some other value signed by the same key.
+_STATE_SIGNING_CONTEXT = b"avansa-gcal-oauth-state:"
+
+
+def _state_signature(payload: str) -> str:
+    """HMAC-SHA256 of `payload`, hex-encoded, keyed by the Google client secret.
+
+    The client secret is already a server-only secret that must be set before
+    Google Calendar works at all (`_require_google_config`), so no extra env
+    var is needed. Rotating it just invalidates consent URLs in flight.
+    """
+    key = (settings.google_client_secret or "").encode()
+    return hmac.new(key, _STATE_SIGNING_CONTEXT + payload.encode(), hashlib.sha256).hexdigest()
+
+
+def _sign_oauth_state(business_id: UUID, now: float | None = None) -> str:
+    """Build the OAuth `state` for a Connect click: `<business_id>.<expiry>.<sig>`.
+
+    Why: Google hands `state` back to our callback untouched, and the callback
+    has no dashboard login to check (it's a plain browser redirect from
+    Google). Signing it means only this server can say which business a new
+    Google connection belongs to, so nobody can attach their own Google
+    account to another business by putting that business's ID in `state`.
+
+    Args:
+        business_id: the signed-in user's business, from /google/auth-url.
+        now: Unix time in seconds; tests pass it to control expiry.
+
+    Returns:
+        The state string. Expires `_STATE_TTL_SECONDS` after `now`.
+    """
+    issued_at = time.time() if now is None else now
+    payload = f"{business_id}.{int(issued_at) + _STATE_TTL_SECONDS}"
+    return f"{payload}.{_state_signature(payload)}"
+
+
+def _verify_oauth_state(state: str, now: float | None = None) -> UUID:
+    """Check a `state` from Google's callback and return its business ID.
+
+    Args:
+        state: the value Google passed back, issued by `_sign_oauth_state`.
+        now: Unix time in seconds; tests pass it to control expiry.
+
+    Returns:
+        The business ID the state was issued for.
+
+    Raises:
+        HTTPException 400 if the state is malformed, its signature doesn't
+        match (forged or tampered), or it has expired. The caller must not
+        contact Google or write anything in that case.
+    """
+    invalid = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Invalid or expired connection link. Please click Connect Google Calendar again.",
+    )
+    parts = state.split(".")
+    if len(parts) != 3:
+        raise invalid
+    business_part, expiry_part, signature = parts
+    expected = _state_signature(f"{business_part}.{expiry_part}")
+    # Constant-time compare so the signature can't be guessed byte by byte.
+    if not hmac.compare_digest(signature, expected):
+        raise invalid
+    try:
+        business_id = UUID(business_part)
+        expires_at = int(expiry_part)
+    except ValueError:
+        raise invalid from None
+    if (time.time() if now is None else now) > expires_at:
+        raise invalid
+    return business_id
+
+
 def _require_google_config() -> None:
     if not settings.google_client_id or not settings.google_client_secret:
         raise HTTPException(
@@ -107,7 +188,8 @@ async def google_auth_url(
         "access_type": "offline",
         "prompt": "consent",
         "include_granted_scopes": "true",
-        "state": str(user.business_id),
+        # Signed so the callback can trust which business this is for.
+        "state": _sign_oauth_state(user.business_id),
     }
     return {"url": f"{_GOOGLE_AUTH_URI}?{urllib.parse.urlencode(params)}"}
 
@@ -118,15 +200,18 @@ async def google_auth_url(
 @router.get("/google/callback")
 async def google_callback(
     code: str = Query(...),
-    state: str = Query(...),  # business_id passed through OAuth state param
+    state: str = Query(...),  # signed by _sign_oauth_state in /google/auth-url
     db: AsyncSession = Depends(get_db),
 ) -> RedirectResponse:
     _require_google_config()
 
+    # Verify before anything else: an unverified state must never reach
+    # Google's token endpoint or write an Integration row.
     try:
-        business_id = UUID(state)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid state parameter.")
+        business_id = _verify_oauth_state(state)
+    except HTTPException:
+        log.warning("gcal.oauth_callback.rejected_state")
+        raise
 
     async with httpx.AsyncClient() as client:
         token_resp = await client.post(

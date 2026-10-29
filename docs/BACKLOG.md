@@ -976,8 +976,17 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     answers), then confirm with a variable change while polling `/healthz`.
     Size ~30 min.
 
-40. **Google Calendar OAuth callback trusts an unsigned `state` (found
-    2026-10-27, HIGH priority, security / tenant isolation).**
+40. ~~**Google Calendar OAuth callback trusts an unsigned `state`**~~ —
+    **FIXED 2026-10-27** (`fix/gcal-oauth-state`): `/google/auth-url` now
+    issues `<business_id>.<expiry>.<HMAC>` (10-minute TTL, keyed by the Google
+    client secret) and the callback rejects anything that doesn't verify
+    before calling Google or writing. Regression tests in
+    `tests/test_api_integrations.py`. Residual, not fixed: the state isn't
+    bound to the browser, so a victim tricked into opening another business's
+    fresh consent link (within 10 minutes) and approving it would attach
+    *their* Google account to *that* business. Closing that needs a
+    per-browser cookie or nonce; low risk, revisit if needed. Original
+    write-up: (found 2026-10-27, HIGH priority, security / tenant isolation).
     `GET /integrations/google/callback` (`api/app/api/v1/integrations.py`)
     takes the business ID straight from Google's `state` query parameter and
     saves the returned tokens onto that business's integration. Nothing ties
