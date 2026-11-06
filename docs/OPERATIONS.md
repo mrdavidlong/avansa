@@ -367,6 +367,12 @@ All commands run from `api/`.
    uv run python scripts/provision_phones.py --business-id <business_id> --area-code 425
    uv run python scripts/check_vapi_drift.py        # expect drifted=0
    ```
+   `provision_phones.py` buys a local number in the Avansa Front Office
+   Twilio subaccount (about $1.15/month) and imports it into Vapi, so
+   `.env.prod` needs that subaccount's `TWILIO_ACCOUNT_SID` /
+   `TWILIO_AUTH_TOKEN` as well as `VAPI_API_KEY`. Re-running never buys a
+   second number. To take a line away later (the business keeps web chat),
+   use **Release** in the admin page's "AI line" column.
    If a page fails to index (the Supabase pooler drops long connections),
    the script retries it once. If it still fails, the script exits 1 and
    names the page; re-run the same command to finish it.

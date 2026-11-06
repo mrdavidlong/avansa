@@ -1225,6 +1225,37 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   fact sheets in `api/scripts/businesses/*.toml`. If a prospect's details change,
   update both.
 
+### Found while moving business numbers to Twilio (2026-11-05, issue #72)
+
+- **P1 — Toll-free re-verification for +1 888 618 8356 is pending.** The
+  number moved into the Avansa Front Office subaccount on 2026-11-05;
+  verification records don't move with a number, so a new one was submitted
+  in the subaccount (`HH018e2c16d363f9816a990c23c53105d3`, PENDING_REVIEW,
+  same details as the approved June record). A test text still delivered
+  right after the move. If carriers start blocking it (Twilio error 30032)
+  or the review stalls, open a Twilio support ticket asking them to expedite
+  or carry over the old approval (`HH7b8e5f3c62ddfbdc0c7cf8c29f5a5080`, main
+  account). Twilio's own STOP list stayed in the main account; our
+  `sms_opt_outs` table still blocks those sends.
+- **P2 — Business numbers can't text yet.** They're imported with
+  `smsEnabled: false` and no texting webhook. Before V1.5 missed-call
+  text-back: register each number for A2P 10DLC (local numbers can't send
+  unregistered), point its texting webhook at `/api/v1/sms/inbound`, and make
+  `send_sms` send from the business's own number with the opt-out ledger keyed
+  on that number.
+- **P2 — Full business offboarding.** Only the phone step exists (admin page
+  → Release). Decide what happens to owners' logins, leads, transcripts, the
+  Google Calendar grant (revoke at Google, lesson L14), the Vapi assistant,
+  pending follow-ups and the chat widget, then build "Offboard business" on
+  the admin page calling `release_business_phone` first.
+- **P3 — Twilio auth-token rotation breaks every AI line.** Vapi stores the
+  subaccount token on each imported number. Add a script that PATCHes every
+  Vapi phone number with the new token, and link it from PRODUCTION_SETUP's
+  "Rotating server secrets".
+- **P3 — `VAPI_PHONE_NUMBER` env var is unused.** Listed in `.env.example`
+  and PRODUCTION_SETUP but read nowhere; each business's number lives in its
+  settings. Remove it from both.
+
 ## Feature requests (not yet scoped)
 
 Ideas from the founder that aren't in PRD V1 scope. Each needs sign-off and a

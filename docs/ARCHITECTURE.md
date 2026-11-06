@@ -81,6 +81,7 @@ the linked PRD/BACKLOG sections.
 | Agent framework | LangGraph (`create_react_agent`) over LangChain | Runs the "think → use a tool → read result → repeat" loop for us |
 | LLM (the agent's "brain") | **OpenAI `gpt-4o` by default**; Anthropic Claude as a drop-in alternative | Set `LLM_PROVIDER=openai\|anthropic`. **Three independently tunable surfaces**, because their pressures differ: `chat_model` (reasoning depth; latency invisible), `voice_model` (first-token latency, felt every turn on a call), `background_model` (cost per call — sentiment scoring, nobody waiting). Defaults: `gpt-4o` / `gpt-4o-mini` / `gpt-4o-mini` |
 | Voice | Vapi | Wraps the phone line + speech-to-text + the LLM + text-to-speech for phone calls |
+| Phone numbers | Twilio (Front Office subaccount) | Every business's AI line is a Twilio number we own, imported into Vapi (§9) |
 | SMS | Twilio (shared number) | Booking-link texts (outbound) and STOP opt-outs (inbound) |
 | Auth | Supabase (login) + a dev fallback user | Real logins in production; local dev auto-signs-in a seeded owner |
 | Background jobs (queue) | Inngest / Trigger.dev | **Chosen but not yet wired** — no worker runs today |
@@ -1320,7 +1321,8 @@ Vapi answers the phone, converts speech to text, runs the LLM, and speaks the
 reply — calling our webhook whenever the agent needs a tool.
 
 **How a business's existing number reaches the AI (V1).** Avansa provisions a
-Vapi phone number (the "AI line"). Businesses rarely want to change their number,
+phone number for each business (the "AI line"; see "Business phone numbers live in
+Twilio" below). Businesses rarely want to change their number,
 so the connection is done with **carrier call forwarding**, configured on the
 owner's side — not with app code (which is why there's no "forwarding" logic in
 the backend):
@@ -1332,10 +1334,62 @@ the backend):
 | **Missed-call recovery** | If a forwarded call is missed, auto-text the caller to win the lead back. | ⏳ V1.5 (not wired) |
 | **Human takeover mid-call** | Transfer a live call to the owner. | ⏳ V1.5 (not built) |
 
-V1 phone number: provisioned through Vapi
-([`POST /api/v1/agents/provision-phone`](../api/app/api/v1/agents.py#L114)),
-stored in the business settings and formatted for display. Full number port-in:
-V1.1.
+### Business phone numbers live in Twilio
+
+Each AI line is a local number **we buy in Twilio** and **import into Vapi**
+(`provider: "twilio"`); Vapi only answers it. We don't use Vapi's free numbers:
+
+- **Portability.** Free Vapi numbers sit on Vapi's own carrier accounts and can't
+  be ported out. Once a business prints its AI line on its website and cards, it
+  must be able to keep that number if we, or it, ever change provider.
+- **Outbound.** Free Vapi numbers are inbound only. V1.5 missed-call recovery
+  texts the caller back from the business's own number.
+- **Scale.** Vapi gives each org only a handful of free numbers and refuses the
+  next one, so onboarding would stop at the cap.
+- **One account.** Billing, porting and texting registration for every number
+  stay in one place we control. Cost: about $1.15 a month per local number,
+  plus Twilio's per-minute charge on top of Vapi's.
+
+**Where.** The **Avansa Front Office** Twilio subaccount holds the business
+numbers *and* the shared texting number (`TWILIO_FROM_NUMBER`). One pair of
+credentials (`TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN`) serves both. It's a
+subaccount of the main Avansa Twilio account, which also holds the personal
+Avansa Assistant's numbers; keeping them apart means the credentials Vapi
+holds can't touch the Assistant's numbers, and Front Office billing is its own
+line. Vapi stores the subaccount's auth token on every imported number, so
+**rotating that token breaks inbound calls** until each Vapi number is updated
+with the new one.
+
+**Provisioning** ([`POST /api/v1/agents/provision-phone`](../api/app/api/v1/agents.py),
+the Settings → "Get Your AI Phone Number" button, and `scripts/provision_phones.py`,
+all via [`app/services/phone_numbers.py`](../api/app/services/phone_numbers.py)):
+
+1. Search Twilio for a local number in the requested area code, else the
+   business phone's area code; if none is left, within 50 miles of the
+   business phone (neighbouring codes). Never an arbitrary US number — the
+   request fails with a 409 instead.
+2. Buy it, named `Avansa <business_id>` in Twilio.
+3. Import it into Vapi with `smsEnabled: false` (Vapi leaves the number's
+   texting webhook alone; inbound SMS must reach our `/sms/inbound` once these
+   numbers text) and link the business's assistant.
+4. Save `vapi_phone_number` (E.164), `vapi_phone_number_id` and
+   `twilio_phone_number_sid` in the business settings. Only all three
+   together count as provisioned.
+
+It's idempotent, so a retry never buys twice: the business row is locked for
+the request, Twilio is checked for a number already named for the business
+before buying (covers a purchase whose DB write was lost), and Vapi is checked
+for the number before importing.
+
+**Releasing** (admin page → "AI line" → Release; `POST /api/v1/admin/businesses/{id}/release-phone`):
+delete the number in Vapi (calls stop), release it at Twilio (billing stops),
+clear the three settings. The business keeps web chat and everything else.
+Deleting in Vapi alone doesn't reliably release a Twilio number, so both
+happen. A released number can be bought by anyone. Full business offboarding
+(data, logins, integrations) is a separate, not-yet-built flow that will call
+this as its phone step.
+
+Full number port-in (a business moving its existing number to us): V1.1.
 
 → Webhook flow + sequence diagrams:
 [ARCHITECTURE_DETAILS.md — Vapi Webhook Flow](ARCHITECTURE_DETAILS.md#vapi-webhook-flow)
@@ -1360,7 +1414,7 @@ V1.1.
 | SMS (Twilio) | `POST /sms/inbound` — STOP/HELP/START compliance keywords only (no agent conversation) |
 | Me | `GET /me` — the currently logged-in user + their business ("who am I / my session") |
 | Team | `GET /team/users` (list staff), `POST /team/users` (invite), `DELETE /team/users/{id}` (remove) |
-| Admin (Avansa platform staff) | `GET /admin/businesses` (list all), `POST /admin/businesses` (create), `POST /admin/businesses/{id}/invite-owner` — cross-tenant tools for us, not for business owners |
+| Admin (Avansa platform staff) | `GET /admin/businesses` (list all), `POST /admin/businesses` (create), `POST /admin/businesses/{id}/invite-owner`, `POST /admin/businesses/{id}/release-phone` (release the AI line; see §9) — cross-tenant tools for us, not for business owners |
 
 ## 11. Security, privacy, observability & evaluation
 
