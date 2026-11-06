@@ -533,6 +533,14 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
         body: JSON.stringify({ email, role: "owner" }),
       }),
 
+    /** Release a business's AI phone line (Vapi + Twilio). `released_number`
+     *  is null when the business had no line. */
+    releaseAdminBusinessPhone: (businessId: string) =>
+      request<{ released_number: string | null }>(
+        `/api/v1/admin/businesses/${businessId}/release-phone`,
+        { method: "POST" }
+      ),
+
     listTeamUsers: () =>
       request<
         Array<{

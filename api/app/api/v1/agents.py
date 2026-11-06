@@ -6,23 +6,22 @@ configured assistant to Vapi via the Vapi Management API.
 
 from __future__ import annotations
 
-import json
-import re
 from uuid import UUID
 
 import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel as _BaseModel
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.config import AgentConfigService, VapiDeployResult
 from app.core.auth import AuthUser, get_current_user
-from app.core.config import settings
 from app.core.database import get_db
-from app.models import Agent, Business
+from app.models import Agent, Business, ToolLog
 from app.schemas import AgentRead, AgentUpdate
+from app.services import phone_numbers
 
 log = structlog.get_logger()
 router = APIRouter()
@@ -31,7 +30,11 @@ _config_svc = AgentConfigService()
 
 
 class ProvisionPhoneRequest(_BaseModel):
-    area_code: str | None = None
+    """Body for POST /provision-phone."""
+
+    # Preferred 3-digit US area code, e.g. "206". Optional: defaults to the
+    # area code of the business's own phone number.
+    area_code: str | None = Field(default=None, pattern=r"^\d{3}$")
 
 
 @router.get("", response_model=list[AgentRead])
@@ -117,34 +120,36 @@ async def provision_phone(
     user: AuthUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Provision a VAPI phone number for this business and link it to the assistant.
+    """Give this business an AI phone line: a Twilio number imported into Vapi.
 
-    Idempotent — returns the existing number if one is already provisioned.
-    Deploys the assistant first if it has not been deployed yet.
-    Requires VAPI_API_KEY to be set in environment.
+    Buys a local number in our Twilio account (the requested area code, else
+    the business phone's, else nearby), imports it into Vapi and links the
+    business's assistant — see app.services.phone_numbers for why business
+    numbers live in Twilio. Deploys the assistant first if needed.
+
+    Idempotent: a provisioned business gets its existing number back, and a
+    retry after a partial failure reuses the number already bought. A business
+    still on a legacy free Vapi number also gets that number back — swapping
+    it is a deliberate migration (scripts/provision_phones.py --replace-free-vapi).
+
+    Errors: 400 credentials not configured; 409 no number available in or
+    near the area code; 502 Twilio/Vapi refused or the assistant deploy failed.
     """
-    business = await db.get(Business, user.business_id)
+    # Row lock so a double-clicked button can't run two purchases at once.
+    business = (
+        await db.execute(
+            select(Business).where(Business.id == user.business_id).with_for_update()
+        )
+    ).scalar_one_or_none()
     if business is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
 
-    # Idempotent: return existing number if already provisioned.
-    # "Provisioned" requires BOTH the number AND the Vapi id — a display
-    # string without an id is a stale placeholder (legacy seed value) and
-    # should not block a real provisioning attempt. Vapi returns both
-    # together, so missing id ⇒ never created through us.
-    existing_number = business.settings_json.get("vapi_phone_number")
-    existing_id = business.settings_json.get("vapi_phone_number_id")
-    if existing_number and existing_id:
-        return {"phone_number": existing_number}
-
-    if not settings.vapi_api_key:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="VAPI_API_KEY is not configured",
-        )
+    current = business.settings_json or {}
+    if phone_numbers.is_fully_provisioned(current) or phone_numbers.is_legacy_vapi_number(current):
+        return {"phone_number": current[phone_numbers.NUMBER_KEY]}
 
     # Ensure the assistant is deployed before provisioning a number.
-    vapi_assistant_id: str | None = business.settings_json.get("vapi_assistant_id")
+    vapi_assistant_id: str | None = current.get("vapi_assistant_id")
     if not vapi_assistant_id:
         try:
             result: VapiDeployResult = await _config_svc.deploy_to_vapi(
@@ -157,46 +162,49 @@ async def provision_phone(
                 detail=f"Could not deploy assistant before provisioning number: {exc}",
             )
 
-    headers = {
-        "Authorization": f"Bearer {settings.vapi_api_key}",
-        "Content-Type": "application/json",
-    }
-    payload: dict = {
-        "provider": "vapi",
-        "name": f"{business.name} AI Line",
-        "assistantId": vapi_assistant_id,
-    }
-    if body.area_code:
-        payload["numberDesiredAreaCode"] = body.area_code.strip().lstrip("+1").strip()
-    async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.post(
-            "https://api.vapi.ai/phone-number",
-            headers=headers,
-            content=json.dumps(payload),
-        )
-        if not resp.is_success:
-            log.error("provision_phone.vapi_error", status=resp.status_code, body=resp.text)
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Vapi error: {resp.text}",
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            provisioned = await phone_numbers.provision_business_phone(
+                business,
+                assistant_id=vapi_assistant_id,
+                area_code=body.area_code,
+                client=client,
             )
-        data = resp.json()
+    except phone_numbers.PhoneNumbersNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except phone_numbers.NoNumberAvailableError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except phone_numbers.ProviderRefusedError as exc:
+        log.error(
+            "provision_phone.provider_error",
+            provider=exc.provider,
+            status=exc.status_code,
+            body=exc.body,
+        )
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
-    # VAPI returns the number in the "number" field; normalize to E.164.
-    raw: str = data.get("number") or data.get("phoneNumber") or ""
-    digits = re.sub(r"\D", "", raw)
-    phone_number = f"+{digits}" if not raw.startswith("+") else f"+{digits}"
-    phone_number_id: str = data.get("id", "")
-
-    business.settings_json = {
-        **business.settings_json,
-        "vapi_phone_number": phone_number,
-        "vapi_phone_number_id": phone_number_id,
-    }
+    if provisioned.bought:
+        # Audit trail: a purchased number is billed every month until released.
+        db.add(
+            ToolLog(
+                business_id=business.id,
+                tool_name="phone_number_provision",
+                input_json={"actor_user_id": str(user.id), "area_code": body.area_code},
+                output_json={
+                    "phone_number": provisioned.phone_number,
+                    "twilio_phone_number_sid": business.settings_json[phone_numbers.TWILIO_SID_KEY],
+                },
+            )
+        )
     await db.flush()
 
-    log.info("provision_phone.success", business_id=str(user.business_id), phone=phone_number)
-    return {"phone_number": phone_number}
+    log.info(
+        "provision_phone.success",
+        business_id=str(user.business_id),
+        phone=provisioned.phone_number,
+        bought=provisioned.bought,
+    )
+    return {"phone_number": provisioned.phone_number}
 
 
 @router.get("/preview/system-prompt")

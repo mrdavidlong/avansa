@@ -9,6 +9,7 @@ read is intended to be paired with the per-request audit trail produced by
 
 from uuid import UUID
 
+import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
@@ -25,6 +26,7 @@ from app.schemas import (
     UserInviteResponse,
     UserRead,
 )
+from app.services import phone_numbers
 from app.services.supabase_admin import (
     SupabaseAdmin,
     SupabaseAdminError,
@@ -192,3 +194,64 @@ async def invite_owner_to_business(
         already_registered=invite.already_registered,
         recovery_sent=invite.recovery_sent,
     )
+
+
+@router.post("/businesses/{business_id}/release-phone")
+async def release_business_phone(
+    business_id: UUID,
+    user: AuthUser = Depends(require_platform_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str | None]:
+    """Release a business's AI phone line. Admin-only.
+
+    For a business leaving the phone channel (e.g. keeping only web chat) or
+    leaving Avansa. Removes the number from Vapi so calls stop, releases it at
+    Twilio so billing stops, and clears it from the business's settings. The
+    assistant, web chat, data and owners are untouched; the owner can get a
+    new number later from Settings. A released number can be bought by anyone,
+    so it can't be reliably got back.
+
+    Returns ``{"released_number": <E.164 or null>}`` — null when the business
+    had no line (a repeat click is a no-op). Errors: 404 unknown business;
+    400 credentials missing; 502 Twilio/Vapi refused (nothing is cleared, so
+    the release can be retried).
+    """
+    biz = (
+        await db.execute(select(Business).where(Business.id == business_id).with_for_update())
+    ).scalar_one_or_none()
+    if biz is None:
+        raise HTTPException(status_code=404, detail="Business not found")
+
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            released = await phone_numbers.release_business_phone(biz, client=client)
+    except phone_numbers.PhoneNumbersNotConfiguredError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except phone_numbers.ProviderRefusedError as e:
+        log.error(
+            "admin.phone.release_failed",
+            business_id=str(business_id),
+            provider=e.provider,
+            status=e.status_code,
+            body=e.body,
+        )
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
+
+    if released:
+        # Audit trail: who took a business's phone line away, and when.
+        db.add(
+            ToolLog(
+                business_id=biz.id,
+                tool_name="admin_phone_release",
+                input_json={"actor_user_id": str(user.id), "actor_email": user.email},
+                output_json={"released_number": released},
+            )
+        )
+        log.info(
+            "admin.phone.released",
+            business_id=str(business_id),
+            number=released,
+            actor_email=user.email,
+        )
+    await db.flush()
+    return {"released_number": released}

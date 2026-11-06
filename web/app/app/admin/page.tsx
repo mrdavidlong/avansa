@@ -6,10 +6,20 @@ import { serverApi } from "@/lib/server-api";
 
 import { CreateBusinessForm } from "./create-business-form";
 import { InviteOwnerForm, type InviteResult } from "./invite-owner-form";
+import { ReleasePhoneButton, type ReleasePhoneResult } from "./release-phone-button";
+
+/** The business's AI phone line (E.164), or null when it has none. Only a
+ *  line with a Vapi id is real — a display-only value is a stale placeholder. */
+function aiLine(b: { settings_json: Record<string, unknown> }): string | null {
+  const number = b.settings_json?.vapi_phone_number;
+  const vapiId = b.settings_json?.vapi_phone_number_id;
+  return typeof number === "string" && vapiId ? number : null;
+}
 
 /**
  * Admin console: list every business in the system, create new ones,
- * invite the initial owner for each. Routes are gated by the backend's
+ * invite the initial owner for each, and release a business's AI phone line.
+ * Routes are gated by the backend's
  * ``require_platform_admin`` guard; this page also redirects non-admins
  * to /overview so the URL isn't an obvious target.
  */
@@ -81,11 +91,30 @@ export default async function AdminPage() {
     }
   }
 
+  async function releasePhone(formData: FormData): Promise<ReleasePhoneResult> {
+    "use server";
+    const business_id = String(formData.get("business_id") ?? "");
+    if (!business_id) {
+      return { ok: false, error: "Missing business." };
+    }
+    try {
+      const sapi2 = await serverApi();
+      const res = await sapi2.releaseAdminBusinessPhone(business_id);
+      revalidatePath("/admin");
+      return { ok: true, releasedNumber: res.released_number };
+    } catch (e) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : "Couldn't release the number.",
+      };
+    }
+  }
+
   return (
     <div className="space-y-8">
       <PageHeader
         title="Admin"
-        description="Create tenants and invite their initial owner. Platform-admin only."
+        description="Create tenants, invite their initial owner, and release AI phone lines. Platform-admin only."
       />
 
       {!live && (
@@ -113,26 +142,44 @@ export default async function AdminPage() {
                 <th className="px-4 py-2">Vertical</th>
                 <th className="px-4 py-2">Plan</th>
                 <th className="px-4 py-2">Phone</th>
+                <th className="px-4 py-2">AI line</th>
                 <th className="px-4 py-2">Invite owner</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {businesses.map((b) => (
-                <tr key={b.id}>
-                  <td className="px-4 py-3 font-medium text-slate-900">{b.name}</td>
-                  <td className="px-4 py-3 text-slate-700">{b.vertical}</td>
-                  <td className="px-4 py-3 text-slate-700">{b.plan}</td>
-                  <td className="px-4 py-3 text-slate-700">
-                    {b.business_phone ?? <span className="text-slate-400">—</span>}
-                  </td>
-                  <td className="px-4 py-3">
-                    <InviteOwnerForm businessId={b.id} action={inviteOwner} />
-                  </td>
-                </tr>
-              ))}
+              {businesses.map((b) => {
+                const line = aiLine(b);
+                return (
+                  <tr key={b.id}>
+                    <td className="px-4 py-3 font-medium text-slate-900">{b.name}</td>
+                    <td className="px-4 py-3 text-slate-700">{b.vertical}</td>
+                    <td className="px-4 py-3 text-slate-700">{b.plan}</td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {b.business_phone ?? <span className="text-slate-400">—</span>}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {line ? (
+                        <div className="space-y-1.5">
+                          <span className="font-mono text-xs">{line}</span>
+                          <ReleasePhoneButton
+                            businessId={b.id}
+                            phoneNumber={line}
+                            action={releasePhone}
+                          />
+                        </div>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <InviteOwnerForm businessId={b.id} action={inviteOwner} />
+                    </td>
+                  </tr>
+                );
+              })}
               {businesses.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                  <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                     No businesses yet — create one above.
                   </td>
                 </tr>
