@@ -2236,12 +2236,24 @@ function VoiceAgentTab({
 
               {/* Display existing number if provisioned */}
               {phoneNumber && (
-                <div className="flex items-center gap-3">
-                  <span className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-slate-800">
-                    {formatPhone(phoneNumber)}
-                  </span>
-                  <span className="text-xs text-slate-400">Share this number with customers or forward your main line to it.</span>
-                </div>
+                <>
+                  <div className="flex items-center gap-3">
+                    <span className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-slate-800">
+                      {formatPhone(phoneNumber)}
+                    </span>
+                    <span className="text-xs text-slate-400">Share this number with customers or forward your main line to it.</span>
+                  </div>
+                  {/* No self-serve release: giving the number up can't be undone, and a
+                      business that leaves usually wants it ported to them instead. */}
+                  <p className="text-xs text-slate-500">
+                    To stop phone calls, turn off Voice Agent above. To give up this number or move it to another
+                    provider, contact{" "}
+                    <a href="mailto:support@avansa.ai" className="underline hover:text-slate-700">
+                      support@avansa.ai
+                    </a>
+                    .
+                  </p>
+                </>
               )}
 
               {confirmPhone && !phoneNumber ? (

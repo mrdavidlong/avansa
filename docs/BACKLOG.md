@@ -1248,6 +1248,12 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   Google Calendar grant (revoke at Google, lesson L14), the Vapi assistant,
   pending follow-ups and the chat widget, then build "Offboard business" on
   the admin page calling `release_business_phone` first.
+- **P3 — Owner self-serve number release.** Release is admin-only on purpose:
+  it can't be undone, and a leaving business usually wants the number ported
+  to them. Settings tells owners to turn off Voice Agent to stop calls and to
+  email support to give up or port the number. If pilots ask for self-serve,
+  add an owner-only (not staff) endpoint reusing `release_business_phone`,
+  with type-the-number confirmation that points to porting first.
 - **P3 — Twilio auth-token rotation breaks every AI line.** Vapi stores the
   subaccount token on each imported number. Add a script that PATCHes every
   Vapi phone number with the new token, and link it from PRODUCTION_SETUP's
