@@ -10,7 +10,7 @@ This guide explains how Vapi voice calling works in Avansa and how to configure 
 Incoming call
       │
       ▼
-Vapi phone number (provisioned per business)
+Twilio number imported into Vapi (one per business)
       │
       ▼
 Vapi AI assistant (configured per business)
@@ -136,7 +136,10 @@ Once the API is running and `WEBHOOK_URL` is set, connect a business through the
 3. Enter the **Greeting** (what the AI says when it picks up), **Tone**, and any custom **Instructions**
 4. Click **Save** — this automatically pushes the assistant config (system prompt, tools, voice, webhook URL) to Vapi
 5. Under **AI Phone Number**, enter an area code and click **Get Your AI Phone Number**
-   - Vapi provisions a real phone number linked to the assistant
+   - Avansa buys a local number in its Twilio account (that area code, else the
+     business phone's, else nearby) and imports it into Vapi, linked to the assistant.
+     Business numbers live in Twilio, not as free Vapi numbers — see
+     ARCHITECTURE.md §9 for why
    - The number appears in Settings once provisioned
 
 Any time you save Concierge Agent settings while the voice agent is enabled, the updated config is pushed to Vapi automatically. No manual deploy step needed.
@@ -160,30 +163,32 @@ env $(grep -v '^#' .env.prod | xargs) .venv/bin/python scripts/provision_phones.
 # Just one business
 .venv/bin/python scripts/provision_phones.py --business-id 22222222-2222-2222-2222-222222222226
 
-# Constrain area code (Vapi's inventory is sparse; expect 400s on rare codes)
+# Preferred area code (default: each business phone's area code, then nearby)
 .venv/bin/python scripts/provision_phones.py --area-code 425
+
+# Move businesses still on legacy free Vapi numbers onto Twilio numbers
+# (their number changes; the free one is deleted only after the new one works)
+.venv/bin/python scripts/provision_phones.py --replace-free-vapi
 
 # Dry-run before spending money
 .venv/bin/python scripts/provision_phones.py --dry-run
 ```
 
-**Idempotency:** a business is "already provisioned" only when **both**
-`settings_json.vapi_phone_number` AND `settings_json.vapi_phone_number_id`
-are present. A display-formatted number without an id is treated as a stale
-placeholder (e.g. legacy seed values like `"(425) 555-1234"`) and the script
-re-provisions it. This is the post-L5 lesson rule — truthiness alone is too
-permissive for idempotency.
+**Idempotency:** a business is "already provisioned" only when all three of
+`settings_json.vapi_phone_number`, `vapi_phone_number_id` and
+`twilio_phone_number_sid` are present. A display-formatted number without ids
+is treated as a stale placeholder and gets a real number (lesson L5). Re-running
+never buys twice: Twilio is checked for a number already named
+`Avansa <business_id>` before buying, and Vapi for the number before importing.
 
 **Per-business work:** if `vapi_assistant_id` is missing, the script first
-runs `AgentConfigService.deploy_to_vapi()` so the new number can be attached
-in a single Vapi API call. The same `name` + `phone_number` + `phone_number_id`
-shape gets persisted back to `business.settings_json` so the dashboard
-picks it up immediately.
+runs `AgentConfigService.deploy_to_vapi()`, then buys the Twilio number,
+imports it into Vapi linked to that assistant, and saves the three keys so
+the dashboard picks it up immediately.
 
-**Common Vapi inventory failures:** area code 206 (Seattle) was unavailable
-during the May 2026 prod bootstrap; we fell back to 425. Vapi's 400 response
-typically lists nearby available codes in the error body — read it before
-guessing again.
+**No number available:** if the area code and everything within 50 miles of
+the business phone are sold out, the business fails with "No local numbers
+available" and nothing is bought. Pass a different `--area-code`.
 
 ---
 
@@ -571,4 +576,7 @@ VAPI_WEBHOOK_SECRET=<your-secret>
 | "Unknown tool" in logs | Tool name mismatch | Verify tool names in `render_vapi_assistant` match handler in `vapi.py` |
 | No available slots offered | DB not seeded or no availability set | Run `make seed`; check Availability tab in Settings |
 | 401 on webhook | Signature mismatch in non-dev env | Set `VAPI_WEBHOOK_SECRET` to match Vapi dashboard |
-| Phone number not provisioning | Vapi account balance or plan limit | Check Vapi dashboard → Billing |
+| Phone number not provisioning: 409 "No local numbers available" | Area code and everything nearby sold out in Twilio | Pass a different area code |
+| Phone number not provisioning: 400 "…not configured" | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `VAPI_API_KEY` unset | Set the Front Office subaccount's Twilio creds (PRODUCTION_SETUP.md) |
+| Phone number not provisioning: 502 "Twilio error …" / "Vapi error …" | Provider refused (balance, suspended account, bad creds) | Read the error body; check Twilio Console → Billing or Vapi dashboard. Retrying is safe — it never buys twice |
+| Calls to a business number stopped after a Twilio token rotation | Vapi still holds the old auth token on each imported number | Update each Vapi phone number with the new token |

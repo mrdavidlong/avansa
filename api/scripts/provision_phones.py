@@ -1,34 +1,38 @@
-"""Provision Vapi phone numbers for businesses that don't have one yet.
+"""Give businesses an AI phone line: a Twilio number imported into Vapi.
 
-Mirrors the runtime ``POST /api/v1/agents/provision-phone`` endpoint, but
-runs across every business in the DB so a fresh Vapi workspace can be
-bootstrapped in one command.
+Runs the same code as ``POST /api/v1/agents/provision-phone``
+(``app.services.phone_numbers``) across every business in the DB, or one.
+Why business numbers live in Twilio: docs/ARCHITECTURE.md §9.
 
-For each business missing ``settings_json.vapi_phone_number`` this script:
+For each business without a Twilio-backed line this script:
 
-  1. Deploys the assistant first if no ``vapi_assistant_id`` is recorded
-     (reuses ``AgentConfigService.deploy_to_vapi`` for parity with the API).
-  2. POSTs to ``https://api.vapi.ai/phone-number`` with ``assistantId`` so
-     Vapi creates the number AND binds it to that assistant in one shot.
-  3. Persists ``vapi_phone_number`` (E.164) and ``vapi_phone_number_id``
-     back into ``business.settings_json``.
+  1. Deploys the assistant first if no ``vapi_assistant_id`` is recorded.
+  2. Buys a local Twilio number (``--area-code``, else the business phone's
+     area code, else within 50 miles of the business phone) — or reuses one
+     already bought for it, so re-running never buys twice.
+  3. Imports it into Vapi linked to the assistant, and saves
+     ``vapi_phone_number`` / ``vapi_phone_number_id`` / ``twilio_phone_number_sid``.
+
+Businesses still on a legacy free Vapi number are skipped unless
+``--replace-free-vapi`` is passed: then each gets a Twilio number first and its
+free Vapi number is deleted last, so the line never goes dead. The phone number
+changes — update anything that shows the old one (demo pages, docs).
 
 Usage:
     cd api
     python scripts/provision_phones.py
     python scripts/provision_phones.py --business-id 22222222-2222-2222-2222-222222222226
     python scripts/provision_phones.py --area-code 425
+    python scripts/provision_phones.py --replace-free-vapi
     python scripts/provision_phones.py --dry-run
 
-Requires VAPI_API_KEY and WEBHOOK_URL in your .env.
+Requires VAPI_API_KEY, WEBHOOK_URL, TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
-import json
-import re
 import sys
 from uuid import UUID
 
@@ -42,85 +46,38 @@ from app.agents.config import AgentConfigService  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.core.database import AsyncSessionLocal  # noqa: E402
 from app.models import Business  # noqa: E402
+from app.services import phone_numbers  # noqa: E402
 
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Provision Vapi phone numbers for businesses that lack one."
+        description="Give businesses a Twilio-backed AI phone line, imported into Vapi."
     )
     parser.add_argument(
         "--business-id",
-        help="Provision for only this business. Defaults to every business missing a number.",
+        help="Provision for only this business. Defaults to every business missing a line.",
     )
     parser.add_argument(
         "--area-code",
         help=(
-            "Desired US area code (e.g. 425). Vapi inventory is sparse and the "
-            "request will 400 with hints if the code is unavailable — omit to let "
-            "Vapi pick."
+            "Preferred 3-digit US area code (e.g. 425). Defaults to each business's "
+            "own phone area code; nearby numbers are used if it has none left."
+        ),
+    )
+    parser.add_argument(
+        "--replace-free-vapi",
+        action="store_true",
+        help=(
+            "Also move businesses off legacy free Vapi numbers: buy a Twilio number, "
+            "then delete the free one. Their phone number changes."
         ),
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="List what would be provisioned without calling Vapi or writing to the DB.",
+        help="List what would be provisioned without calling Twilio/Vapi or writing to the DB.",
     )
     return parser.parse_args()
-
-
-async def _provision_one(
-    business: Business,
-    *,
-    svc: AgentConfigService,
-    client: httpx.AsyncClient,
-    headers: dict[str, str],
-    area_code: str | None,
-    db,
-) -> tuple[str, str]:
-    """Provision a number for one business. Returns (phone_number, phone_number_id).
-
-    Mirrors ``api/app/api/v1/agents.py::provision_phone`` so the script and the
-    runtime endpoint stay behaviourally identical.
-    """
-    # 1) Ensure the assistant exists in Vapi — same prerequisite as the endpoint.
-    assistant_id: str | None = (business.settings_json or {}).get("vapi_assistant_id")
-    if not assistant_id:
-        deploy_result = await svc.deploy_to_vapi(str(business.id), db)
-        assistant_id = deploy_result.vapi_assistant_id
-
-    # 2) Create + attach the number in a single Vapi call.
-    payload: dict = {
-        "provider": "vapi",
-        "name": f"{business.name} AI Line",
-        "assistantId": assistant_id,
-    }
-    if area_code:
-        # Vapi expects the bare 3-digit code; strip a leading +1 if the user
-        # passed an E.164-prefixed value.
-        payload["numberDesiredAreaCode"] = area_code.strip().lstrip("+1").strip()
-
-    resp = await client.post(
-        "https://api.vapi.ai/phone-number",
-        headers=headers,
-        content=json.dumps(payload),
-    )
-    if not resp.is_success:
-        raise RuntimeError(f"Vapi {resp.status_code}: {resp.text}")
-    data = resp.json()
-
-    raw: str = data.get("number") or data.get("phoneNumber") or ""
-    digits = re.sub(r"\D", "", raw)
-    phone_number = raw if raw.startswith("+") else f"+{digits}"
-    phone_number_id: str = data.get("id", "")
-
-    # 3) Persist — same shape as the API endpoint so the UI picks it up.
-    business.settings_json = {
-        **business.settings_json,
-        "vapi_phone_number": phone_number,
-        "vapi_phone_number_id": phone_number_id,
-    }
-    await db.flush()
-    return phone_number, phone_number_id
 
 
 async def main() -> None:
@@ -132,16 +89,14 @@ async def main() -> None:
     if not settings.webhook_url:
         print("ERROR: WEBHOOK_URL is not set in your .env (e.g. https://abc.ngrok.io)")
         sys.exit(1)
+    if not args.dry_run and not (settings.twilio_account_sid and settings.twilio_auth_token):
+        print("ERROR: TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN are not set in your .env")
+        sys.exit(1)
 
     svc = AgentConfigService()
-    provisioned: list[tuple[str, str, str]] = []
-    skipped: list[tuple[str, str, str]] = []
-    failed: list[tuple[str, str, str]] = []
-
-    headers = {
-        "Authorization": f"Bearer {settings.vapi_api_key}",
-        "Content-Type": "application/json",
-    }
+    provisioned: list[tuple[str, str, str]] = []  # (business name, business id, E.164)
+    skipped: list[tuple[str, str, str]] = []  # (business name, business id, reason)
+    failed: list[tuple[str, str, str]] = []  # (business name, business id, error)
 
     async with AsyncSessionLocal() as db:
         if args.business_id:
@@ -172,41 +127,44 @@ async def main() -> None:
                 # block keeps the log/error paths cheap and crash-free.
                 biz_name = biz.name
                 biz_id = str(biz.id)
-
-                # "Provisioned" means BOTH the number AND the Vapi id are
-                # present. A display string without an id is a stale
-                # placeholder (e.g. legacy seed values) and should not block
-                # a real provisioning run — Vapi returns both together, so a
-                # missing id means the number was never created through us.
                 business_settings = biz.settings_json or {}
-                existing_number = business_settings.get("vapi_phone_number")
-                existing_id = business_settings.get("vapi_phone_number_id")
-                if existing_number and existing_id:
+                existing_number = business_settings.get(phone_numbers.NUMBER_KEY)
+
+                if phone_numbers.is_fully_provisioned(business_settings):
                     skipped.append((biz_name, biz_id, f"already has {existing_number}"))
                     print(f"Skipped: {biz_name} ({biz_id}) already has {existing_number}")
                     continue
-                if existing_number and not existing_id:
+                legacy = phone_numbers.is_legacy_vapi_number(business_settings)
+                if legacy and not args.replace_free_vapi:
+                    skipped.append((biz_name, biz_id, f"free Vapi number {existing_number}"))
                     print(
-                        f"Note: {biz_name} ({biz_id}) has a stale "
-                        f"vapi_phone_number ({existing_number}) with no id — "
-                        "treating as unprovisioned."
+                        f"Skipped: {biz_name} ({biz_id}) is on free Vapi number "
+                        f"{existing_number} (pass --replace-free-vapi to move it to Twilio)"
                     )
+                    continue
 
                 if args.dry_run:
                     skipped.append((biz_name, biz_id, "dry-run"))
-                    print(f"Would provision: {biz_name} ({biz_id})")
+                    action = (
+                        f"replace free Vapi number {existing_number}" if legacy else "provision"
+                    )
+                    print(f"Would {action}: {biz_name} ({biz_id})")
                     continue
 
                 try:
                     async with db.begin_nested():
-                        number, number_id = await _provision_one(
+                        assistant_id = business_settings.get("vapi_assistant_id")
+                        if not assistant_id:
+                            deployed = await svc.deploy_to_vapi(biz_id, db)
+                            assistant_id = deployed.vapi_assistant_id
+                        outcome = await phone_numbers.provision_business_phone(
                             biz,
-                            svc=svc,
-                            client=client,
-                            headers=headers,
+                            assistant_id=assistant_id,
                             area_code=args.area_code,
-                            db=db,
+                            client=client,
+                            replace_legacy=args.replace_free_vapi,
                         )
+                        await db.flush()
                     await db.commit()
                 except Exception as exc:  # noqa: BLE001 - script should report every failure.
                     await db.rollback()
@@ -214,12 +172,11 @@ async def main() -> None:
                     print(f"FAILED: {biz_name} ({biz_id}): {exc}")
                     continue
 
-                provisioned.append((biz_name, biz_id, number))
-                print(f"Provisioned: {biz_name} ({biz_id}) → {number} (id={number_id})")
+                provisioned.append((biz_name, biz_id, outcome.phone_number))
+                replaced = f" (replaced {existing_number})" if legacy else ""
+                print(f"Provisioned: {biz_name} ({biz_id}) → {outcome.phone_number}{replaced}")
 
-    print(
-        f"Done. provisioned={len(provisioned)} skipped={len(skipped)} failed={len(failed)}"
-    )
+    print(f"Done. provisioned={len(provisioned)} skipped={len(skipped)} failed={len(failed)}")
     if failed:
         sys.exit(1)
 
