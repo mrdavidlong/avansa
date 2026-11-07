@@ -15,9 +15,10 @@ A line is fully provisioned only when `settings_json` holds all three of
 Number + Vapi id without a Twilio sid is a legacy free Vapi number.
 
 Retries never buy twice. Each Twilio number we buy is named
-`Avansa <business_id>`, and Twilio is checked for that name before buying, so a
-purchase whose DB write was lost (crash, or a later step failing and the request
-rolling back) is found and reused. On the Vapi side the number is looked up by
+`Avansa <env> <business_id>` (e.g. `Avansa prod 2222…`), and Twilio is
+checked for that name before buying, so a purchase whose DB write was lost
+(crash, or a later step failing and the request rolling back) is found and
+reused. On the Vapi side the number is looked up by
 its digits before importing, so a lost import is adopted rather than repeated.
 """
 
@@ -116,9 +117,12 @@ def twilio_friendly_name(business: Business) -> str:
     """The Twilio FriendlyName that ties a purchased number to its business.
 
     Unique per business and stable across retries, so it doubles as the
-    "did we already buy one?" lookup key.
+    "did we already buy one?" lookup key. It includes the environment because
+    dev and prod share the Front Office subaccount and the seeded demo
+    businesses have the same ids in both: without it, a prod retry would find
+    and try to adopt the number bought for the dev copy of that business.
     """
-    return f"Avansa {business.id}"
+    return f"Avansa {settings.env} {business.id}"
 
 
 def area_code_of(phone: str | None) -> str | None:

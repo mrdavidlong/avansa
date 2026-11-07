@@ -1368,7 +1368,9 @@ all via [`app/services/phone_numbers.py`](../api/app/services/phone_numbers.py))
    business phone's area code; if none is left, within 50 miles of the
    business phone (neighbouring codes). Never an arbitrary US number — the
    request fails with a 409 instead.
-2. Buy it, named `Avansa <business_id>` in Twilio.
+2. Buy it, named `Avansa <env> <business_id>` in Twilio (e.g. `Avansa prod
+   2222…`). The environment is in the name because dev and prod share the
+   subaccount and the seeded demo businesses have the same ids in both.
 3. Import it into Vapi with `smsEnabled: false` (Vapi leaves the number's
    texting webhook alone; inbound SMS must reach our `/sms/inbound` once these
    numbers text) and link the business's assistant.
