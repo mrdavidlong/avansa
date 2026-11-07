@@ -35,6 +35,7 @@ def creds(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "twilio_account_sid", ACCOUNT)
     monkeypatch.setattr(settings, "twilio_auth_token", "tw-token")
     monkeypatch.setattr(settings, "vapi_api_key", "vapi-key")
+    monkeypatch.setattr(settings, "env", "dev")
 
 
 @pytest.fixture
@@ -132,7 +133,7 @@ async def test_first_purchase_buys_in_business_area_code_and_imports_into_vapi(
     assert result == pn.ProvisionResult(phone_number="+14255550111", bought=True)
     assert routes["search"].calls.last.request.url.params["AreaCode"] == "425"
     bought = dict(httpx.QueryParams(routes["buy"].calls.last.request.content.decode()))
-    assert bought == {"PhoneNumber": "+14255550111", "FriendlyName": f"Avansa {BIZ_ID}"}
+    assert bought == {"PhoneNumber": "+14255550111", "FriendlyName": f"Avansa dev {BIZ_ID}"}
     sent = json.loads(routes["vapi_import"].calls.last.request.content)
     assert sent == {
         "provider": "twilio",
@@ -268,10 +269,29 @@ async def test_retry_after_failure_reuses_number_already_bought(mock: respx.Mock
     result = await provision(business)
 
     assert result == pn.ProvisionResult(phone_number="+14255550333", bought=False)
-    assert routes["lookup"].calls.last.request.url.params["FriendlyName"] == f"Avansa {BIZ_ID}"
+    assert routes["lookup"].calls.last.request.url.params["FriendlyName"] == f"Avansa dev {BIZ_ID}"
     assert not routes["search"].called
     assert not routes["buy"].called
     assert business.settings_json[pn.TWILIO_SID_KEY] == "PNold"
+
+
+@pytest.mark.parametrize("env", ["dev", "prod"], ids=["dev-lookup", "prod-lookup"])
+async def test_lookup_name_includes_environment(
+    mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch, env: str
+) -> None:
+    """Dev and prod share the Twilio subaccount and the seeded business ids. Each environment
+    looks up and buys under its own name ("Avansa dev <id>" / "Avansa prod <id>"), so prod never
+    adopts the number bought for the dev copy of the same business (Vapi then refuses it as
+    "already in use by another org")."""
+    monkeypatch.setattr(settings, "env", env)
+    routes = stub_happy_path(mock)
+
+    await provision(make_business())
+
+    expected = f"Avansa {env} {BIZ_ID}"
+    assert routes["lookup"].calls.last.request.url.params["FriendlyName"] == expected
+    bought = dict(httpx.QueryParams(routes["buy"].calls.last.request.content.decode()))
+    assert bought["FriendlyName"] == expected
 
 
 async def test_retry_with_saved_twilio_sid_fetches_it_instead_of_buying(

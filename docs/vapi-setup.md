@@ -179,7 +179,9 @@ env $(grep -v '^#' .env.prod | xargs) .venv/bin/python scripts/provision_phones.
 `twilio_phone_number_sid` are present. A display-formatted number without ids
 is treated as a stale placeholder and gets a real number (lesson L5). Re-running
 never buys twice: Twilio is checked for a number already named
-`Avansa <business_id>` before buying, and Vapi for the number before importing.
+`Avansa <env> <business_id>` (`ENV` from the environment, so dev and prod,
+which share the subaccount and the seeded ids, never adopt each other's
+numbers) before buying, and Vapi for the number before importing.
 
 **Per-business work:** if `vapi_assistant_id` is missing, the script first
 runs `AgentConfigService.deploy_to_vapi()`, then buys the Twilio number,
