@@ -510,7 +510,7 @@
 
   <!-- Top Banner -->
   <div class="top-banner">
-    New patients · complimentary consultation — <a href="#book">Schedule today</a> · (425) 380-7216
+    New patients · complimentary consultation — <a href="#book">Schedule today</a> · (425) 657-3037
   </div>
 
   <!-- Nav -->
@@ -852,11 +852,11 @@
         <button class="btn-rose" onclick="window.__avansaChat && window.__avansaChat.open()">
           💬 Chat with AI Receptionist
         </button>
-        <a href="tel:+14253807216" class="btn-outline-dark">
+        <a href="tel:+14256573037" class="btn-outline-dark">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
             <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 12 19.79 19.79 0 0 1 1.63 3.42a2 2 0 0 1 1.995-2.18h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L7.91 8.07a16 16 0 0 0 6 6l.92-.92a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 21.73 16l.19.92z"/>
           </svg>
-          (425) 380-7216
+          (425) 657-3037
         </a>
       </div>
     </div>
@@ -892,7 +892,7 @@
             </div>
             <div class="contact-row-body">
               <strong>Phone</strong>
-              <a href="tel:+14253807216">(425) 380-7216</a>
+              <a href="tel:+14256573037">(425) 657-3037</a>
             </div>
           </div>
 
@@ -935,7 +935,7 @@
       <a href="#providers">Our Team</a>
       <a href="#contact">Visit</a>
     </div>
-    <p style="margin:0 0 8px;">© 2026 NuMe Aesthetics · Seattle, WA · (425) 380-7216</p>
+    <p style="margin:0 0 8px;">© 2026 NuMe Aesthetics · Seattle, WA · (425) 657-3037</p>
     <p style="margin:0;font-size:11px;opacity:0.6;">
       AI receptionist powered by <a href="index.html">Avansa</a>
     </p>
@@ -951,19 +951,19 @@
 
   <!-- ──────────────────────────────────────────────
        Dev/prod phone number swap.
-       Markup defaults to the local-dev Vapi number so the landing works
+       Markup defaults to the local-dev AI line so the landing works
        on `python -m http.server` with zero JS dependency. On prod hosts
-       we swap in the avansa-prod Vapi-provisioned number. Mirrors the
+       we swap in the prod AI line (a Twilio number). Mirrors the
        isLocal pattern used for assistant IDs in landing/index.html.
        ────────────────────────────────────────────── -->
   <script>
     (function () {
       var isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
       if (isLocal) return;
-      var DEV_DISPLAY  = '(425) 380-7216';
-      var DEV_TEL      = '+14253807216';
-      var PROD_DISPLAY = '(425) 380-7145';
-      var PROD_TEL     = '+14253807145';
+      var DEV_DISPLAY  = '(425) 657-3037';
+      var DEV_TEL      = '+14256573037';
+      var PROD_DISPLAY = '(425) 842-7163';
+      var PROD_TEL     = '+14258427163';
       document.querySelectorAll('a[href="tel:' + DEV_TEL + '"]').forEach(function (a) {
         a.href = 'tel:' + PROD_TEL;
       });
