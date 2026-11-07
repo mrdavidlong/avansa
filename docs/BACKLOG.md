@@ -1227,6 +1227,23 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
 
 ### Found while moving business numbers to Twilio (2026-11-05, issue #72)
 
+**Status (2026-11-07): the migration is done.** All 8 prod demo businesses and
+the 3 dev ones are on Twilio numbers named `Avansa <env> <business_id>` in the
+Front Office subaccount (PRs #73–#75). Each one was checked: Twilio sends its
+calls to Vapi, and it's linked to its business's assistant. The free Vapi
+numbers are deleted, the demo pages show the new numbers, and a test call to
+prod Mike's HVAC booked a calendar slot. Sam Income Tax first got a 360 number
+(its business phone is 206 and Twilio had none) and was moved to
+(425) 474-3562 at the founder's request.
+
+- **P2 — Prod Mike's HVAC's `business_phone` is its old, deleted AI number**
+  (+1 425-832-8394). Anything that calls or texts the business phone (a
+  transfer, an owner alert) reaches nothing. Set it to the real shop number,
+  or clear it.
+- **P3 — `--replace-free-vapi` should fall back to the old number's area
+  code.** Prod NuMe has no `business_phone`, so the run failed with "No area
+  code to search" until `--area-code 425` was passed. When replacing a
+  number, use its area code if the business phone has none.
 - **P1 — Toll-free re-verification for +1 888 618 8356 is pending.** The
   number moved into the Avansa Front Office subaccount on 2026-11-05;
   verification records don't move with a number, so a new one was submitted
