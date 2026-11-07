@@ -288,7 +288,7 @@
       <a href="#services">Services</a>
       <a href="#reviews">Reviews</a>
       <a href="#contact">Contact</a>
-      <a href="tel:+12068289680" class="nav-cta">Call (206) 828 9680</a>
+      <a href="tel:+14254747769" class="nav-cta">Call (425) 474 7769</a>
     </div>
   </nav>
 
@@ -424,9 +424,9 @@
   <div class="contact-section" id="contact">
     <h2>Ready to book a service call?</h2>
     <p>Chat with our AI receptionist below, or call us directly.</p>
-    <a href="tel:+12068289680" class="contact-phone">
+    <a href="tel:+14254747769" class="contact-phone">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 12 19.79 19.79 0 0 1 1.63 3.42a2 2 0 0 1 1.995-2.18h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L7.91 8.07a16 16 0 0 0 6 6l.92-.92a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 21.73 16l.19.92z"/></svg>
-      (206) 828 9680
+      (425) 474 7769
     </a>
     <div class="contact-note">Or chat with us using the button in the corner ↘</div>
   </div>
@@ -447,19 +447,19 @@
 
   <!-- ──────────────────────────────────────────────
        Dev/prod phone number swap.
-       Markup defaults to the local-dev Vapi number so the landing works
+       Markup defaults to the local-dev AI line so the landing works
        on `python -m http.server` with zero JS dependency. On prod hosts
-       we swap in the avansa-prod Vapi-provisioned number. Mirrors the
+       we swap in the prod AI line (a Twilio number). Mirrors the
        isLocal pattern used for assistant IDs in landing/index.html.
        ────────────────────────────────────────────── -->
   <script>
     (function () {
       var isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
       if (isLocal) return;
-      var DEV_DISPLAY  = '(206) 828 9680';
-      var DEV_TEL      = '+12068289680';
-      var PROD_DISPLAY = '(425) 832-8394';
-      var PROD_TEL     = '+14258328394';
+      var DEV_DISPLAY  = '(425) 474 7769';
+      var DEV_TEL      = '+14254747769';
+      var PROD_DISPLAY = '(425) 534-5024';
+      var PROD_TEL     = '+14255345024';
       document.querySelectorAll('a[href="tel:' + DEV_TEL + '"]').forEach(function (a) {
         a.href = 'tel:' + PROD_TEL;
       });

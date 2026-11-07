@@ -411,7 +411,7 @@
 
   <!-- Top Banner -->
   <div class="top-banner">
-    New patients welcome — <a href="#book">Schedule your exam today</a> · (425) 279-6580 
+    New patients welcome — <a href="#book">Schedule your exam today</a> · (425) 472-1675 
   </div>
 
   <!-- Nav -->
@@ -723,11 +723,11 @@
         <button class="btn-gold" onclick="window.__avansaChat && window.__avansaChat.open()">
           💬 Chat with Our AI Receptionist
         </button>
-        <a href="tel:+14252796580" class="btn-navy" style="display:inline-flex;align-items:center;gap:8px;">
+        <a href="tel:+14254721675" class="btn-navy" style="display:inline-flex;align-items:center;gap:8px;">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
             <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 12 19.79 19.79 0 0 1 1.63 3.42a2 2 0 0 1 1.995-2.18h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L7.91 8.07a16 16 0 0 0 6 6l.92-.92a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 21.73 16l.19.92z"/>
           </svg>
-          (425) 279-6580
+          (425) 472-1675
         </a>
       </div>
     </div>
@@ -751,7 +751,7 @@
             </div>
             <div class="contact-row-body">
               <strong>Phone</strong>
-              <span>(425) 279-6580</span>
+              <span>(425) 472-1675</span>
             </div>
           </div>
 
@@ -796,7 +796,7 @@
       <a href="#insurance">Insurance</a>
       <a href="#contact">Contact</a>
     </div>
-    <p style="margin:0 0 8px;">© 2026 Vision Plus Optometry · (425) 279-6580</p>
+    <p style="margin:0 0 8px;">© 2026 Vision Plus Optometry · (425) 472-1675</p>
     <p style="margin:0;font-size:11px;">
       AI receptionist powered by <a href="index.html">Avansa</a>
     </p>
@@ -814,19 +814,19 @@
 
   <!-- ──────────────────────────────────────────────
        Dev/prod phone number swap.
-       Markup defaults to the local-dev Vapi number so the landing works
+       Markup defaults to the local-dev AI line so the landing works
        on `python -m http.server` with zero JS dependency. On prod hosts
-       we swap in the avansa-prod Vapi-provisioned number. Mirrors the
+       we swap in the prod AI line (a Twilio number). Mirrors the
        isLocal pattern used for assistant IDs in landing/index.html.
        ────────────────────────────────────────────── -->
   <script>
     (function () {
       var isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
       if (isLocal) return;
-      var DEV_DISPLAY  = '(425) 279-6580';
-      var DEV_TEL      = '+14252796580';
-      var PROD_DISPLAY = '(425) 832-8420';
-      var PROD_TEL     = '+14258328420';
+      var DEV_DISPLAY  = '(425) 472-1675';
+      var DEV_TEL      = '+14254721675';
+      var PROD_DISPLAY = '(425) 546-2680';
+      var PROD_TEL     = '+14255462680';
       document.querySelectorAll('a[href="tel:' + DEV_TEL + '"]').forEach(function (a) {
         a.href = 'tel:' + PROD_TEL;
       });
