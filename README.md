@@ -6,7 +6,9 @@ follows up on missed calls.
 
 Live site: <https://avansa.ai> is the company page for Avansa's two products;
 this product lives at <https://business.avansa.ai> (landing page at `/`,
-dashboard behind "Sign in").
+dashboard behind "Sign in"). Admin page (platform admins only: create
+businesses, invite owners, release AI phone lines):
+<https://business.avansa.ai/admin>.
 
 ---
 
