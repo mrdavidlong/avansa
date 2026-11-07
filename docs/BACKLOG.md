@@ -1235,6 +1235,10 @@ numbers are deleted, the demo pages show the new numbers, and a test call to
 prod Mike's HVAC booked a calendar slot. Sam Income Tax first got a 360 number
 (its business phone is 206 and Twilio had none) and was moved to
 (425) 474-3562 at the founder's request.
+Later that day the NuMe and Vision Plus dev lines were released to save
+$2.30 a month: local testing only needs dev Mike's HVAC (+1 425-474-7769).
+Their demo pages now show the prod line on localhost too. To test calls for
+another dev business, provision it a line again from the admin page.
 
 - **P2 — Prod Mike's HVAC's `business_phone` is its old, deleted AI number**
   (+1 425-832-8394). Anything that calls or texts the business phone (a
