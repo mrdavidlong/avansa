@@ -139,6 +139,11 @@ class Settings(BaseSettings):
     # Disable the in-process follow-up dispatcher in tests / one-off scripts.
     followup_dispatcher_enabled: bool = True
     followup_dispatcher_interval_seconds: int = 60
+    # Run the in-process scheduler loop (app.services.scheduler). Leave on in
+    # the one API process that serves traffic; turn off in tests, one-off
+    # scripts, and any extra replica (its startup would mark the first
+    # process's running jobs as lost).
+    scheduler_enabled: bool = True
 
     # ── Webhooks ─────────────────────────────────────────
     # Public base URL of this API server, no trailing slash.

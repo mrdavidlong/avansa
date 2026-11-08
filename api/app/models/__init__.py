@@ -18,6 +18,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -599,6 +600,61 @@ class Followup(Base, UUIDPKMixin, TimestampMixin):
     message_template_id: Mapped[str | None] = mapped_column(String(128))
     payload_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# ── Scheduled jobs ──────────────────────────────────────────────
+
+# Lifecycle of a ScheduledTask row, written by app.services.scheduler:
+#   pending → running → done | skipped | failed
+#   running → lost      (cut off by a restart and not safe to run again)
+#   running → pending   (cut off before it did anything, kind marked safe to rerun)
+SCHEDULED_TASK_STATUSES: tuple[str, ...] = (
+    "pending",
+    "running",
+    "done",
+    "skipped",
+    "failed",
+    "lost",
+)
+
+
+class ScheduledTask(Base, UUIDPKMixin, TimestampMixin):
+    """One job to run at a set time, such as "re-alert the team if nobody claimed Jane's escalation".
+
+    Why: some work can't happen inside the request that asks for it. A
+    re-alert is due 10 minutes after an escalation, a reminder 24 hours
+    before a booking, a transcript purge 7 days after a call. The row is the
+    schedule, so a redeploy loses nothing: `app.services.scheduler` runs
+    whatever came due while the API was down on its next check. Each job's
+    handler checks at run time that the job still applies (the escalation may
+    already be claimed), so nothing has to cancel a task when things change.
+    Ported from the Avansa assistant's scheduler (docs/ARCHITECTURE.md,
+    "Scheduled jobs").
+    """
+
+    __tablename__ = "scheduled_tasks"
+
+    # The business the job is for; None for a job across all businesses
+    # (e.g. the 7-day transcript purge). Deleting a business deletes its jobs.
+    business_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    # Which registered handler runs it, e.g. "escalation_realert".
+    kind: Mapped[str] = mapped_column(String(40), nullable=False)
+    # When it's due, stored as UTC; it runs on the first check at or after this.
+    run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # What the handler needs to find its subject and re-check it, e.g.
+    # {"conversation_id": "<uuid>"}. JSON-serializable.
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # One of SCHEDULED_TASK_STATUSES.
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="pending")
+    # What the handler reported ("re-alert sent", "already claimed"), the
+    # error if it raised, or "committed" while a running job has saved an effect.
+    outcome: Mapped[str | None] = mapped_column(Text)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # The scheduler's one hot query: pending rows by due time.
+    __table_args__ = (Index("ix_scheduled_tasks_due", "status", "run_at"),)
 
 
 # ── Agents ──────────────────────────────────────────────────────

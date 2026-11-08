@@ -84,7 +84,7 @@ the linked PRD/BACKLOG sections.
 | Phone numbers | Twilio (Front Office subaccount) | Every business's AI line is a Twilio number we own, imported into Vapi (§9) |
 | SMS | Twilio (shared number) | Booking-link texts (outbound) and STOP opt-outs (inbound) |
 | Auth | Supabase (login) + a dev fallback user | Real logins in production; local dev auto-signs-in a seeded owner |
-| Background jobs (queue) | Inngest / Trigger.dev | **Chosen but not yet wired** — no worker runs today |
+| Background jobs | In-process scheduler (`app/services/scheduler.py`) + `scheduled_tasks` table | ✅ Shipped 2026-11-08, no jobs registered yet. See [Scheduled jobs](#scheduled-jobs) |
 | Hosting | **Supabase** (Postgres + Auth) · **Railway** (API) · **Vercel** (dashboard + landing) | Deploy-from-GitHub; see [PRODUCTION_SETUP.md](PRODUCTION_SETUP.md) |
 | Package managers | `uv` (Python) + `pnpm` (Node) | Fast installs |
 | Repo | Single repo (`web/`, `api/`, `vapi/`, `docs/`) | Easier solo development |
@@ -173,6 +173,7 @@ completely separate.
 | `provider_availability` | Each provider's weekly working hours. |
 | `bookings` | A scheduled appointment — a lead that got a real time on the calendar. |
 | `followups` | A planned outreach (reminder, missed-call recovery). Table + review API exist; automatic sending is not built (V1.5). |
+| `scheduled_tasks` | Jobs set to run later (a `kind`, a due time, a payload), run by the in-process scheduler. `business_id` is null for jobs across all businesses. See [Scheduled jobs](#scheduled-jobs). |
 | `agents` | The AI's configuration for a business (personality, instructions, intake questions). One row per agent type; only `concierge` runs today. |
 | `knowledge_sources` | Documents/URLs the owner added for the agent to reference. |
 | `knowledge_chunks` | Those documents split into small searchable pieces, each with an embedding (a numeric fingerprint used for similarity search). |
@@ -1527,6 +1528,35 @@ calling the tool — goes unflagged. A post-hoc reviewer pass (one more field on
 the existing sentiment call) is queued in [BACKLOG.md](BACKLOG.md) to catch
 these; it is also what would restore the signal the removed `frustrated`
 sentiment label used to carry.
+
+### Scheduled jobs
+
+*Work that has to happen later than the request that causes it:* re-alerting
+an unclaimed escalation, holding an after-hours text until opening, appointment
+reminders, the 7-day transcript purge.
+
+- **How it runs.** `app/services/scheduler.py`: each job is a `scheduled_tasks`
+  row (`kind`, `run_at` in UTC, `payload`, `status`). `run_forever`, started by
+  the app's lifespan, wakes every 30s and runs due rows oldest first, at most
+  20 per wake-up. A row is claimed (`running`) and committed before its handler
+  runs, with `FOR UPDATE SKIP LOCKED`, so it never runs twice.
+- **Adding a job.** The owning module calls `scheduler.register(kind, handler)`
+  at import, and `scheduler.schedule(db, kind, run_at, payload, business_id)`
+  in the same transaction as whatever causes it. The handler re-checks at run
+  time that the job still applies (the escalation may be claimed by then) and
+  returns `Outcome("done" | "skipped", note)`, so nothing needs cancelling.
+- **Restarts.** Jobs that came due while the API was down run on the next
+  check. A job cut off mid-run is marked `lost` (logged as an error) and never
+  retried, because a text may already have gone out. A kind registered
+  `rerun_if_cut_off=True`, which calls `note_committed` with its first
+  effect, runs again instead if it hadn't done anything yet.
+- **One process.** Only the API process serving traffic runs the loop
+  (`SCHEDULER_ENABLED`; off in tests). A second process's startup would mark
+  the first one's running job as lost.
+- **Why this and not Inngest, Railway cron or pg_cron** (decided 2026-11-08):
+  no new service, account or database extension, it runs the same in prod,
+  local dev and the SQLite test suite, and it's the same code the Avansa
+  assistant already runs in production.
 
 ### Tracing — LangSmith, shipped 2026-09-27
 Three environment variables (`LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`,

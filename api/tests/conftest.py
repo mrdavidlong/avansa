@@ -24,6 +24,9 @@ import uuid
 # hermetic. Both spellings: the SDK accepts either.
 os.environ["LANGCHAIN_TRACING_V2"] = "false"
 os.environ["LANGSMITH_TRACING"] = "false"
+# A test that starts the app's lifespan must not start the scheduler loop: it
+# would settle "running" tasks in whatever database api/.env points at.
+os.environ["SCHEDULER_ENABLED"] = "false"
 
 from collections.abc import AsyncIterator
 

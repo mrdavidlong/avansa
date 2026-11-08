@@ -27,7 +27,7 @@ Building toward an a16z application on May 17.
 | Database    | Postgres + pgvector (Supabase in prod, local PG in dev)    |
 | Voice       | Vapi (ElevenLabs voices, model follows LLM_PROVIDER)       |
 | Auth        | Supabase JWT (dev fallback in `api/app/core/auth.py`)      |
-| Queue       | Inngest or Trigger.dev (not yet wired)                     |
+| Jobs        | In-process scheduler + `scheduled_tasks` table (`app/services/scheduler.py`) |
 | LLM         | OpenAI gpt-4o (default) or Anthropic Claude — set `LLM_PROVIDER=openai\|anthropic` in `.env` |
 
 ## Working principles for this project
