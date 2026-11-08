@@ -76,7 +76,8 @@ by Tom." The existing Handled toggle closes it.
    details and an **urgent alert** goes to the whole list.
 
 The setting for when transfer is on: **off** (default), **after hours only**,
-or **24/7**.
+or **24/7**. When transfer is off for the current time, an emergency gets
+safety instructions and an urgent alert to everyone, the same as web chat.
 
 ## Decisions (recommendation and reason)
 
@@ -89,9 +90,9 @@ or **24/7**.
 | D5 | Email: separate sender | **A separate Resend team, "Avansa Front Office," sending from `business.avansa.ai`** | Alert emails carry our customers' customers' names and numbers, so they stay out of the assistant product's Resend team and logs. Owners recognize the sender because it matches the dashboard address. DNS works the same way as `my.avansa.ai`: records go under `send.` and `resend._domainkey.`, not on the Vercel CNAME. | One more Resend team to manage. |
 | D6 | Claimed-but-not-handled reminder | **Not in V1** | Needs the scheduler, and adds noise. The Inbox already shows "Claimed by Tom, not handled." Add it later if claimed items get forgotten. | — |
 
-This replaces #34's D4 (send only to owner login emails) and its
-`notify.avansa.ai` sender: the list owns recipients, and `business.avansa.ai`
-is the sender.
+#34's sender changes from `notify.avansa.ai` to `business.avansa.ai`. #34's
+D4 (email the owner's login addresses) **stays for Phase 1**, because the
+list doesn't exist until Phase 2. Phase 2 then replaces it with the list.
 
 ## Requirements found in review
 
@@ -102,9 +103,24 @@ is the sender.
 - **Contact card.** The consent text includes a vCard ("Avansa – Mike's HVAC
   Emergency"). A transfer shows our Twilio number, and an unknown number at
   2am usually goes unanswered.
-- **Duplicate calls.** A new escalation from the same customer number within
-  about 30 minutes attaches to the open escalation. The team gets "Jane called
-  again," not a second round of alerts.
+- **Duplicate calls.** A new escalation from a customer who already has an
+  **open** (not handled) escalation attaches to it, however long ago it was
+  opened. The team gets "Jane called again," not a second round of alerts.
+  Once handled, a new call opens a fresh escalation (today's reopen
+  behaviour). Customers are matched by phone number, or by customer record
+  in web chat.
+- **One alert per emergency.** Today an emergency sends a "New lead
+  (URGENT)" text. Once it becomes an escalation, it sends the escalation
+  alert *instead*, never both.
+- **Fixed safety wording.** Safety instructions are exact text stored with
+  the vertical defaults, which the owner can review. The model reads them
+  out; it never makes them up. Advice the LLM improvises in a gas emergency
+  is a liability.
+- **No transfer loops.** Many businesses forward their main line to Avansa
+  when nobody answers. If that main line were on the ✅ list, a transfer
+  would ring it, go unanswered, forward back to Avansa, and the AI would
+  answer its own transfer. Transfer numbers must be personal cells: reject
+  the business's own forwarding numbers and Avansa numbers in Settings.
 - **Claim link security.** A long random token (not a short code). It expires
   when the escalation is handled or after 7 days, matching transcript
   retention. Claiming is atomic (`UPDATE … WHERE claimed_by IS NULL`): if two
@@ -119,16 +135,37 @@ is the sender.
   scoped by `business_id`. A token resolves to exactly one business's
   escalation.
 
+## How we'll know it works
+
+Measured from the audit trail, per business and overall:
+
+- **Time to claim:** median minutes from alert to claim. Target under 15
+  minutes in business hours.
+- **Unclaimed escalations:** count still open after 1 hour. Target zero.
+- **Transfer answer rate:** share of live transfers a human picks up.
+- **False emergencies:** share of emergencies the claimer marks "not
+  urgent." This shows whether the symptom lists need tuning.
+
 ## Phases
 
 | Phase | Scope | Depends on |
 |---|---|---|
 | **1** | Emergency symptoms become escalations (per-vertical defaults in the service catalog or intake config, not code branches), with safety instructions and the confirming question. Duplicate-call merging. Email sender plus fallback when the SMS fails (#34's implementation, sender changed to `business.avansa.ai`). | Prompt change, so evals plus a Vapi redeploy to every live assistant. Resend team, domain and key (setup below). |
-| **2** | The ordered list (#26) with per-person channels, staff consent and the vCard. Claim link and page. Re-alert to everyone if unclaimed after about 10 minutes. After-hours text holding (D2). | **A scheduler**, which doesn't exist yet. The same one unblocks #28 (appointment reminders). Business hours and timezone already exist on `Business`. |
+| **2** | The ordered list (#26) with per-person channels, staff consent and the vCard. Claim link and page. Re-alert to everyone if unclaimed after about 10 minutes. After-hours text holding (D2). For a held alert, the 10-minute clock starts when the texts actually go out at opening, not when the call came in. | **A scheduler**, which doesn't exist yet. The same one unblocks #28 (appointment reminders). Business hours and timezone already exist on `Business`. |
 | **3** | Live transfer: Vapi warm transfer, AI briefing, in order through the ✅ people, fallback to an urgent alert. Settings: off / after hours / 24/7. | PRD scope sign-off. Real-call testing. |
 | **4** | Paging phone calls for alerts nobody claims. | Phase 2. Only if pilots ask. |
 
 Each phase is useful on its own, and each ships as its own PR(s).
+
+## Build now vs later
+
+| When | What | Why |
+|---|---|---|
+| **Now** | **Phase 1**, in this order: (a) emergencies become escalations, with fixed safety wording and the confirming question; (b) duplicate-call merging; (c) email fallback once the Resend team exists | It closes the trust gaps already seen live (a missed 30044 alert, a gas smell treated like a tune-up). No new infrastructure. (a) and (b) aren't blocked; (c) waits only on Resend setup. |
+| **Now, small** | **Transfer spike**: about half a day testing Vapi warm transfer against David's phone (answer, no answer, voicemail, caller hangs up). Throwaway config, no product code. | The riskiest unknown in the plan, per the Vapi forum reports. Learning early whether it's reliable decides whether Phase 3 is worth building. |
+| **Next** | **Phase 2** | Multiple people and claiming matter once a real crew pilots, not for one-person demo tenants. Its scheduler also unblocks appointment reminders (#28), so it pays twice. |
+| **Later** | **Phase 3** | Build after Phase 2 (it needs the list) and only if the spike shows transfer is reliable. Needs PRD sign-off. |
+| **Only if asked** | **Phase 4** | Paging calls are a fix for unclaimed alerts. Phase 2's re-alerts may be enough, so wait for pilot evidence. |
 
 ## Risks
 
