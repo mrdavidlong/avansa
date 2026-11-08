@@ -3,7 +3,10 @@
 **Status: planned, not started.** Designed with David over 2026-11-07/08.
 The decisions below are Claude's recommendations, and David can override any
 of them. Phase 3 (live transfer) also needs a PRD scope sign-off before it's
-built. This plan supersedes the recipient part of
+built. Live transfer is listed in ARCHITECTURE.md as V1.5, so the sign-off
+is to pull it forward. It also answers the 2026-10-01 feature request
+"Transfer the call to a person when the caller asks for one" (BACKLOG,
+Feature requests). This plan supersedes the recipient part of
 `docs/plans/34-owner-alert-email-fallback.md` (#34's email *sender* and
 *fallback trigger* still stand) and folds in backlog #26.
 
@@ -62,14 +65,23 @@ and "I'll take it." The first person to tap it owns the escalation.
 Everyone else gets "Tom is handling Jane Doe," and the Inbox shows "Claimed
 by Tom." The existing Handled toggle closes it.
 
-### Live transfer flow (phone, emergencies, when turned on)
+### Live transfer flow (phone calls, when turned on)
+
+Two triggers, both only during the hours transfer is on:
+- **An emergency**, after the confirming question.
+- **The caller asks for a person.** This is the 2026-10-01 request. Upset
+  callers usually ask for a person, so this covers them too.
 
 1. The AI confirms the emergency and gives safety instructions where they
-   apply.
+   apply, or acknowledges the request for a person.
 2. "I'm connecting you to the on-call tech now. This can take a minute or
    two."
-3. The AI rings tech 1. When they pick up, the AI briefs them first ("Jane
-   Doe, 12 Elm St, no heat, two kids at home"), then connects the customer.
+3. The AI rings tech 1. At the same moment, tech 1 gets a heads-up text
+   ("Incoming Avansa transfer: Jane Doe, 12 Elm St, no heat"). If the
+   transfer spike shows Vapi's warm transfer is reliable, the AI also briefs
+   the tech by voice before connecting. If not, ship a cold transfer: the
+   text already does the briefing, and cold transfers are simpler and more
+   reliable.
 4. If there's no answer or it reaches voicemail, the AI tries the next ✅
    person, telling the customer it's still trying.
 5. If nobody answers, or the customer hangs up mid-transfer, the AI takes the
@@ -130,7 +142,9 @@ list doesn't exist until Phase 2. Phase 2 then replaces it with the list.
   Alerts" trace. Example: "rang Mike at 2:14am, no answer; rang Tom, connected
   after 18s." Time-to-claim and transfer answer rate fall out of the same data.
 - **Web chat.** There's no call to transfer, so: safety instructions, an
-  urgent alert to everyone, and "the team has been notified."
+  urgent alert to everyone, and "the team has been notified." The chat
+  equivalent of a transfer is the separate "Human takeover" feature request
+  (BACKLOG). Once it exists, the claim page can offer "Reply in chat."
 - **Tenant isolation.** The list, claim tokens and the claim page are all
   scoped by `business_id`. A token resolves to exactly one business's
   escalation.
@@ -152,8 +166,12 @@ Measured from the audit trail, per business and overall:
 |---|---|---|
 | **1** | Emergency symptoms become escalations (per-vertical defaults in the service catalog or intake config, not code branches), with safety instructions and the confirming question. Duplicate-call merging. Email sender plus fallback when the SMS fails (#34's implementation, sender changed to `business.avansa.ai`). | Prompt change, so evals plus a Vapi redeploy to every live assistant. Resend team, domain and key (setup below). |
 | **2** | The ordered list (#26) with per-person channels, staff consent and the vCard. Claim link and page. Re-alert to everyone if unclaimed after about 10 minutes. After-hours text holding (D2). For a held alert, the 10-minute clock starts when the texts actually go out at opening, not when the call came in. | **A scheduler**, which doesn't exist yet. The same one unblocks #28 (appointment reminders). Business hours and timezone already exist on `Business`. |
-| **3** | Live transfer: Vapi warm transfer, AI briefing, in order through the ✅ people, fallback to an urgent alert. Settings: off / after hours / 24/7. | PRD scope sign-off. Real-call testing. |
-| **4** | Paging phone calls for alerts nobody claims. | Phase 2. Only if pilots ask. |
+| **3** | Live transfer for emergencies and "I want a person": a heads-up text to the tech, warm or cold per the spike, in order through the ✅ people, fallback to an urgent alert. Settings: off / after hours / 24/7. | PRD sign-off (pulling V1.5 forward). The transfer spike. |
+
+Paging calls (Avansa phoning a team member until someone claims an urgent
+alert) were Phase 4. They moved to BACKLOG → Feature requests on 2026-11-08,
+to be built only if the "unclaimed after 1 hour" metric shows Phase 2's
+re-alerts aren't enough.
 
 Each phase is useful on its own, and each ships as its own PR(s).
 
@@ -162,10 +180,10 @@ Each phase is useful on its own, and each ships as its own PR(s).
 | When | What | Why |
 |---|---|---|
 | **Now** | **Phase 1**, in this order: (a) emergencies become escalations, with fixed safety wording and the confirming question; (b) duplicate-call merging; (c) email fallback once the Resend team exists | It closes the trust gaps already seen live (a missed 30044 alert, a gas smell treated like a tune-up). No new infrastructure. (a) and (b) aren't blocked; (c) waits only on Resend setup. |
-| **Now, small** | **Transfer spike**: about half a day testing Vapi warm transfer against David's phone (answer, no answer, voicemail, caller hangs up). Throwaway config, no product code. | The riskiest unknown in the plan, per the Vapi forum reports. Learning early whether it's reliable decides whether Phase 3 is worth building. |
+| **Now, small** | **Transfer spike**: about half a day testing Vapi warm *and* cold transfer against David's phone (answer, no answer, voicemail, caller hangs up). Throwaway config, no product code. | The riskiest unknown in the plan, per the Vapi forum reports. Learning early whether it's reliable decides whether Phase 3 is worth building. |
 | **Next** | **Phase 2** | Multiple people and claiming matter once a real crew pilots, not for one-person demo tenants. Its scheduler also unblocks appointment reminders (#28), so it pays twice. |
 | **Later** | **Phase 3** | Build after Phase 2 (it needs the list) and only if the spike shows transfer is reliable. Needs PRD sign-off. |
-| **Only if asked** | **Phase 4** | Paging calls are a fix for unclaimed alerts. Phase 2's re-alerts may be enough, so wait for pilot evidence. |
+| **Backlog** | **Paging calls** | They fix unclaimed alerts. Phase 2's re-alerts may be enough, so wait for pilot evidence. |
 
 ## Risks
 
@@ -176,6 +194,9 @@ Each phase is useful on its own, and each ships as its own PR(s).
 - **False emergencies.** These are mitigated by the confirming question,
   editable symptom lists and the audit trail. Watch the first pilots' transfer
   logs.
+- **Cost.** Vapi and the carrier keep billing for every minute of a
+  transferred call, including the rings. The audit trail records transfer
+  minutes, so per-business cost is visible before pricing decisions.
 - **Hold time.** Three rings plus briefings can approach 90s. The AI says so
   up front, and a hang-up still triggers the alert.
 - **Texts to numbers in test setups.** Consent texts go to numbers the owner
