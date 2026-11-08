@@ -3,11 +3,24 @@ name: CI
 # Gates Railway's "Wait for CI" (docs/BACKLOG.md, deploy-pipeline plan): once
 # this workflow exists and has run at least once, Railway can be told to wait
 # for it to go green before deploying a push to main.
+#
+# Docs-only changes skip CI entirely: Markdown and docs/ can't break the tests
+# or the typecheck, and docs PRs merge without waiting on CI anyway, so a run
+# would only burn minutes. A change touching any other file still runs the full
+# workflow, even if it also edits docs. Safe because main has no required status
+# checks (a skipped required check would leave the PR pending forever), and
+# Railway's "Wait for CI" deploys normally when no workflow is triggered.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
 
 jobs:
   api:
