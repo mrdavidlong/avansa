@@ -25,6 +25,7 @@ from app.api.v1 import api_v1
 from app.core.config import get_settings
 from app.schemas import Health
 from app.services import scheduler
+from app.services.email import email_creds_loaded
 from app.services.sms import sms_creds_loaded
 
 settings = get_settings()
@@ -111,6 +112,7 @@ async def lifespan(_app: FastAPI):
         env=settings.env,
         debug=settings.debug,
         sms_creds_loaded=sms_creds_loaded(),
+        email_creds_loaded=email_creds_loaded(),
         scheduler_enabled=settings.scheduler_enabled,
     )
     # Runs the jobs set for later (re-alerts, reminders, purges), including

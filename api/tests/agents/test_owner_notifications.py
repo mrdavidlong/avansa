@@ -330,21 +330,30 @@ async def test_handoff_records_owner_alert_on_the_conversation(
 
 
 @pytest.mark.parametrize(
-    "settings_overrides",
-    [{"notification_phone": ""}, {"notify_on_escalation": False}],
-    ids=["no_owner_phone", "opted_out_of_event"],
+    ("event", "settings_overrides"),
+    [
+        ("lead", {"notification_phone": ""}),
+        ("escalation", {"notify_on_escalation": False}),
+    ],
+    ids=["lead_with_no_owner_phone", "escalation_owner_opted_out_of_event"],
 )
 async def test_no_trace_when_no_alert_is_attempted(
-    db: AsyncSession, monkeypatch, settings_overrides: dict
+    db: AsyncSession, monkeypatch, event: str, settings_overrides: dict
 ) -> None:
-    """The trace records attempts only — a gated-off alert leaves no entry."""
+    """The trace records attempts only — a gated-off alert leaves no entry.
+
+    A lead alert with no owner phone is skipped outright. An escalation with
+    no phone is NOT skipped (it falls back to email; see
+    test_email_fallback.py), but an owner who turned escalation alerts off
+    gets nothing on any channel.
+    """
     _stub_sms(monkeypatch, "app.services.owner_notifications.send_sms")
     biz = _business(**settings_overrides)
     conv = Conversation(business_id=biz.id, channel="chat", status="open")
     db.add_all([biz, conv])
     await db.flush()
 
-    await notify_owner(db, biz, "escalation", "body", conversation_id=str(conv.id))
+    await notify_owner(db, biz, event, "body", conversation_id=str(conv.id))
 
     assert conv.owner_notifications == []
 

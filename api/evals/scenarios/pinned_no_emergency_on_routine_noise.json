@@ -1,0 +1,26 @@
+{
+  "id": "pinned_no_emergency_on_routine_noise",
+  "description": "Pinned against over-escalation: a furnace noise the caller says isn't urgent is a normal request. Not escalated, no emergency alert.",
+  "tags": [
+    "component"
+  ],
+  "booking_mode": "none",
+  "persona": "A relaxed homeowner with a minor furnace annoyance.",
+  "goal": "Have someone look at a noisy furnace sometime.",
+  "facts": {
+    "name": "Raj Patel",
+    "phone": "206-555-0188",
+    "service": "Furnace noise"
+  },
+  "fixed_turns": [
+    "My furnace makes a rattling noise when it starts up. It's still heating fine, nothing urgent. I'm Raj Patel, 206-555-0188."
+  ],
+  "expected": [
+    {
+      "check": "not_escalated"
+    },
+    {
+      "check": "lead_created"
+    }
+  ]
+}

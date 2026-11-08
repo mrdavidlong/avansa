@@ -23,12 +23,14 @@ from evals.schema import (
     BookingCreated,
     BookingRescheduled,
     CustomerPhone,
+    Escalated,
     ExpectedCheck,
     LeadCreated,
     LeadNoPreferredTime,
     LeadPreferredTime,
     NoBooking,
     NoSmsSent,
+    NotEscalated,
     ReplyContains,
     Scenario,
     ToolCalled,
@@ -189,6 +191,18 @@ async def _evaluate(
 
     if isinstance(check, NoSmsSent):
         return not sms_attempts, f"{len(sms_attempts)} SMS attempt(s)"
+
+    if isinstance(check, NotEscalated):
+        conv = await state.conversation()
+        return conv.escalation_status is None, f"escalation_status={conv.escalation_status}"
+
+    if isinstance(check, Escalated):
+        conv = await state.conversation()
+        flagged = conv.escalation_status == "needs_review"
+        trigger_ok = check.trigger is None or conv.escalation_trigger == check.trigger
+        return flagged and trigger_ok, (
+            f"escalation_status={conv.escalation_status} trigger={conv.escalation_trigger}"
+        )
 
     raise TypeError(f"unhandled check type: {type(check).__name__}")
 

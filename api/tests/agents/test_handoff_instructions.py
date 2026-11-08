@@ -69,7 +69,7 @@ def test_chat_tool_requires_a_trigger_value() -> None:
     a loose string the way `reason` deliberately does.
     """
     args = handoff_to_human.args
-    assert args["trigger"]["enum"] == ["customer_requested", "agent_judgment"]
+    assert args["trigger"]["enum"] == ["customer_requested", "agent_judgment", "emergency"]
     assert "trigger" in handoff_to_human.tool_call_schema.model_fields
     assert handoff_to_human.tool_call_schema.model_fields["trigger"].is_required()
 

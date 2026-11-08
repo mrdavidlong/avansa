@@ -195,7 +195,7 @@ class ConversationRead(ORMSchema):
     external_thread_id: str | None
     sentiment: ConversationSentimentRead | None = None
     escalation_status: str | None = None  # None | needs_review | handled
-    escalation_trigger: str | None = None  # customer_requested | agent_judgment
+    escalation_trigger: str | None = None  # customer_requested | agent_judgment | emergency
     escalation_reason: str | None = None  # the agent's own sentence; display only
     escalation_handled_at: datetime | None = None
     created_at: datetime
@@ -213,6 +213,7 @@ class OwnerNotificationRead(BaseModel):
     to: str | None = None  # owner's notification phone, as configured
     # send_sms result at send time: sent | skipped_no_creds | opted_out |
     # invalid_number | error. "sent" means Twilio accepted it, not delivered.
+    # "no_phone" means no alert phone was set, so only the email fallback ran.
     status: str | None = None
     sid: str | None = None  # Twilio message SID, when accepted
     error: str | None = None
@@ -223,6 +224,13 @@ class OwnerNotificationRead(BaseModel):
     delivery_status: str | None = None
     delivery_error_code: str | None = None  # Twilio ErrorCode, e.g. "30044"
     delivery_status_at: datetime | None = None
+    # Email fallback, when the text didn't reach the owner (escalations only).
+    fallback_channel: str | None = None  # "email"
+    fallback_to: list[str] = Field(default_factory=list)  # owner login emails it went to
+    # sent | skipped_no_creds | no_recipient | error (app.services.email.EmailResult)
+    fallback_status: str | None = None
+    fallback_error: str | None = None
+    fallback_at: datetime | None = None
 
 
 class ConversationWithMessages(ConversationRead):

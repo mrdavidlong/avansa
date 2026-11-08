@@ -151,6 +151,10 @@ DEFAULT_NOTIFY_ON_BOOKING = True
 DEFAULT_NOTIFY_ON_LEAD = True
 DEFAULT_NOTIFY_ON_EVERY_CONVERSATION = False
 NOTIFY_EVENTS: tuple[str, ...] = ("escalation", "booking", "lead", "every_conversation")
+# Events whose alert falls back to email when the text can't reach the owner.
+# Only escalations: someone is waiting on a callback. A missed lead or booking
+# text still shows in the dashboard (docs/plans/34-owner-alert-email-fallback.md, D3).
+FALLBACK_EVENTS: frozenset[str] = frozenset({"escalation"})
 # conversations.state_json key holding the trace of owner alerts that
 # conversation triggered — written by app.services.owner_notifications.
 OWNER_NOTIFICATIONS_KEY = "owner_notifications"

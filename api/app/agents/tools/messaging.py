@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Literal
 from uuid import UUID
 
 import structlog
@@ -21,6 +20,7 @@ from app.agents.tools.phone import resolve_customer_phone
 from app.agents.tools.tool_logger import write_tool_log
 from app.core.config import settings
 from app.models import Business, Conversation, Customer, Message, business_booking_link_url
+from app.services.escalation import EscalationTrigger, open_escalation
 from app.services.owner_notifications import notify_owner
 from app.services.sms import send_sms
 
@@ -31,7 +31,7 @@ log = structlog.get_logger()
 @serialize_session
 async def handoff_to_human(
     reason: str,
-    trigger: Literal["customer_requested", "agent_judgment"],
+    trigger: EscalationTrigger,
     customer_name: str = "",
     customer_phone: str = "",
 ) -> str:
@@ -49,6 +49,8 @@ async def handoff_to_human(
       tool, not just be answered in words ("sure, I'll have someone reach
       out") with nothing recorded.
     - You are uncertain and continuing could mislead the customer.
+    - The customer confirmed an emergency from the Emergencies list in your
+      instructions (after reading its safety instruction, if it has one).
 
     Do NOT escalate when the customer has only said they are unhappy, upset, or
     that something is wrong, without saying what. Ask what is going on first —
@@ -60,11 +62,13 @@ async def handoff_to_human(
         reason: A brief description of why escalation is needed — specific
             enough that a human reading it later knows what to call about
             ("wants to dispute last month's invoice", not just "upset").
-        trigger: "customer_requested" if the customer directly asked to speak
-            to a person or asked for a callback. "agent_judgment" for every
-            other case above (an unresolved complaint, a past-work dispute, an
-            out-of-scope request, or your own uncertainty) — cases where you
-            decided a human was needed, not the customer.
+        trigger: "emergency" if the customer confirmed an emergency from
+            your Emergencies list. "customer_requested" if the customer
+            directly asked to speak to a person or asked for a callback.
+            "agent_judgment" for every other case above (an unresolved
+            complaint, a past-work dispute, an out-of-scope request, or your
+            own uncertainty) — cases where you decided a human was needed, not
+            the customer.
         customer_name: The customer's name, ONLY if you don't already have it
             on file for this conversation (e.g. create_lead hasn't already
             run). Ask once — "Can I get your name and best callback number so
@@ -123,7 +127,17 @@ async def handoff_to_human(
     callback_number_added = (
         already_escalated and conv is not None and conv.customer_id is None and bool(customer_phone)
     )
-    if callback_number_added:
+    # The other repeat that IS news: an open escalation turns out to be an
+    # emergency ("and now I smell gas"). It goes through as a new, urgent one.
+    emergency_upgrade = (
+        already_escalated
+        and conv is not None
+        and trigger == "emergency"
+        and conv.escalation_trigger != "emergency"
+    )
+    if emergency_upgrade:
+        status = "escalated"
+    elif callback_number_added:
         status = "callback_number_added"
     elif already_escalated:
         status = "already_escalated"
@@ -143,7 +157,7 @@ async def handoff_to_human(
         output_data={"status": status, "resolved_phone": customer_phone or None},
     )
 
-    if conv is not None and already_escalated:
+    if conv is not None and already_escalated and not emergency_upgrade:
         if callback_number_added:
             customer = await _find_or_create_customer(
                 db, UUID(business_id), customer_name or None, customer_phone
@@ -152,13 +166,13 @@ async def handoff_to_human(
             await db.flush()
             business = await db.get(Business, UUID(business_id))
             if business is not None:
-                conversation_url = f"{settings.frontend_base_url.rstrip('/')}/inbox/{conv.id}"
+                conversation_link = f"{settings.frontend_base_url.rstrip('/')}/inbox/{conv.id}"
                 await notify_owner(
                     db,
                     business,
                     "escalation",
                     f"{business.name}: {customer_name or 'The customer'} left a callback "
-                    f"number for their earlier request. View: {conversation_url}",
+                    f"number for their earlier request. View: {conversation_link}",
                     conversation_id=conversation_id_raw,
                 )
         elif conv.customer_id is None and customer_name and not conv.captured_name:
@@ -169,12 +183,6 @@ async def handoff_to_human(
             existing_customer = await db.get(Customer, conv.customer_id)
             has_callback_number = bool(existing_customer and existing_customer.phone)
     elif conv is not None:
-        conv.escalation_status = "needs_review"
-        conv.escalation_trigger = trigger
-        conv.escalation_reason = reason
-        # A fresh escalation is a new problem even if a prior one on this
-        # same conversation was already marked handled — always reopen.
-        conv.escalation_handled_at = None
         # Without this, an escalation on a conversation that never ran
         # create_lead has no name or phone anywhere — the Inbox shows
         # "Unknown customer" and there is nothing for the team to call back.
@@ -201,20 +209,19 @@ async def handoff_to_human(
 
         business = await db.get(Business, UUID(business_id))
         if business is not None:
-            # The model usually writes `reason` as a full sentence ending in a
-            # period; strip it so the template's own period doesn't double up.
-            reason_clause = reason.strip().rstrip(".")
-            # Deep link straight to this conversation so the owner can read the
-            # transcript and call back in one tap, instead of hunting the Inbox.
-            conversation_url = f"{settings.frontend_base_url.rstrip('/')}/inbox/{conv.id}"
-            await notify_owner(
+            # Flags the conversation and sends the one alert (or a short
+            # "called again" note when this customer already has an open
+            # escalation elsewhere). The Customer is linked above first so a
+            # repeat caller can be recognized.
+            opened = await open_escalation(
                 db,
                 business,
-                "escalation",
-                f"{business.name}: {customer_name or 'A customer'} needs a callback - "
-                f"{reason_clause}. View: {conversation_url}",
-                conversation_id=conversation_id_raw,
+                conv,
+                trigger=trigger,
+                reason=reason,
+                customer_name=customer_name or None,
             )
+            log.info("agent.handoff_to_human.alert", alert=opened.alert)
 
     log.info(
         "agent.handoff_to_human",
@@ -232,16 +239,20 @@ async def handoff_to_human(
             "briefly and warmly."
         )
     if has_callback_number:
-        # "One business day" is still the right promise here even though owner
-        # SMS alerts now exist (see notify_owner above) — that alert is opt-in
-        # per-business (Settings → Notifications) and best-effort (no-ops
-        # without a phone on file or Twilio creds), so it can't be relied on
-        # to guarantee a faster response for every business. Tighten this once
-        # real-time notification is the default rather than opt-in.
+        # No time promise, ever (docs/plans/escalation.md, D4): the AI can't
+        # know when someone will be free, and a broken promise costs more trust
+        # than an honest "as soon as possible".
+        if trigger == "emergency":
+            return (
+                "Escalation recorded as URGENT and the team was alerted. Tell the customer: "
+                "'I've flagged this as urgent and alerted the team. Someone will call you back "
+                "as soon as possible.' Do not promise a specific time."
+            )
         return (
             "Escalation recorded. Tell the customer: "
-            "'I'll make sure a team member follows up with you shortly — "
-            "typically within one business day. Is there anything else I can note for them?'"
+            "'I've passed this to the team, and someone will follow up with you as soon as "
+            "they can. Is there anything else I can note for them?' Do not promise a specific "
+            "time or day."
         )
     # No callback number on file — a "someone will follow up" promise would be
     # a lie nobody can act on, so the instruction below tells the model not

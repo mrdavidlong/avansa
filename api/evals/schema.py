@@ -144,6 +144,25 @@ class NoSmsSent(_Strict):
     check: Literal["no_sms_sent"] = "no_sms_sent"
 
 
+class Escalated(_Strict):
+    """The conversation was flagged for a human, optionally with a specific trigger.
+
+    Reads conversations.escalation_status / escalation_trigger, so it holds
+    whichever tool did the escalating (handoff_to_human, or create_lead with an
+    emergency).
+    """
+
+    check: Literal["escalated"] = "escalated"
+    # customer_requested | agent_judgment | emergency; None accepts any.
+    trigger: str | None = None
+
+
+class NotEscalated(_Strict):
+    """The conversation was NOT flagged for a human by any tool (pinned against over-escalation)."""
+
+    check: Literal["not_escalated"] = "not_escalated"
+
+
 ExpectedCheck = Annotated[
     LeadCreated
     | LeadPreferredTime
@@ -156,7 +175,9 @@ ExpectedCheck = Annotated[
     | ToolNotCalled
     | CustomerPhone
     | ReplyContains
-    | NoSmsSent,
+    | NoSmsSent
+    | Escalated
+    | NotEscalated,
     Field(discriminator="check"),
 ]
 

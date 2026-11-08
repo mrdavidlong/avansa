@@ -21,6 +21,7 @@ const statusBadgeClass: Record<string, string> = {
 const escalationTriggerLabel: Record<string, string> = {
   customer_requested: "Customer asked for a person",
   agent_judgment: "The AI flagged this one",
+  emergency: "Emergency",
 };
 
 const ownerAlertEventLabel: Record<string, string> = {
@@ -37,6 +38,16 @@ const ownerAlertStatus: Record<string, { label: string; className: string }> = {
   opted_out: { label: "Not sent — number opted out", className: "text-amber-700" },
   invalid_number: { label: "Not sent — invalid number", className: "text-red-700" },
   error: { label: "Failed", className: "text-red-700" },
+  no_phone: { label: "Not texted — no alert phone set", className: "text-amber-700" },
+};
+
+// Keyed by the email fallback's status (sent when the alert text didn't reach
+// the owner). Only rendered when a fallback was attempted.
+const ownerAlertFallbackStatus: Record<string, { label: string; className: string }> = {
+  sent: { label: "Emailed", className: "text-emerald-700" },
+  skipped_no_creds: { label: "Email not configured", className: "text-amber-700" },
+  no_recipient: { label: "No owner email on file", className: "text-red-700" },
+  error: { label: "Email failed", className: "text-red-700" },
 };
 
 // Keyed by Twilio's MessageStatus, reported later via the status callback
@@ -345,6 +356,22 @@ export default async function InboxConversationPage({
                               <div className="text-slate-400">
                                 Delivery: <span className={delivery.className}>{delivery.label}</span>
                                 {alert.delivery_error_code && ` (${alert.delivery_error_code})`}
+                              </div>
+                            )}
+                            {alert.fallback_status && (
+                              <div className="text-slate-400">
+                                Fallback:{" "}
+                                <span
+                                  className={
+                                    ownerAlertFallbackStatus[alert.fallback_status]?.className ??
+                                    "text-slate-500"
+                                  }
+                                >
+                                  {ownerAlertFallbackStatus[alert.fallback_status]?.label ??
+                                    alert.fallback_status}
+                                </span>
+                                {(alert.fallback_to ?? []).length > 0 &&
+                                  ` to ${(alert.fallback_to ?? []).join(", ")}`}
                               </div>
                             )}
                           </li>

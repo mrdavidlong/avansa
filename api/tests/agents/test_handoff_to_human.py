@@ -236,7 +236,7 @@ async def test_handoff_without_contact_info_does_not_promise_a_followup(
 
     result = await _invoke_handoff(db, conv, "Wants to speak to someone.", "customer_requested")
 
-    assert "follows up with you shortly" not in result
+    assert "follow up with you as soon as they can" not in result
     assert "no callback number" in result
     # Asking comes first; "we can't reach you" is only for a customer who
     # already declined (the eval showed gpt-4o skipping straight to it).
@@ -259,7 +259,7 @@ async def test_handoff_with_contact_info_promises_a_followup(db: AsyncSession) -
         customer_phone="206-555-0199",
     )
 
-    assert "follows up with you shortly" in result
+    assert "follow up with you as soon as they can" in result
 
 
 async def test_handoff_with_already_linked_customer_promises_a_followup(
@@ -278,7 +278,7 @@ async def test_handoff_with_already_linked_customer_promises_a_followup(
 
     result = await _invoke_handoff(db, conv, "Wants to speak to someone.", "customer_requested")
 
-    assert "follows up with you shortly" in result
+    assert "follow up with you as soon as they can" in result
 
 
 async def test_handoff_with_name_only_keeps_the_name_on_the_conversation(
@@ -404,7 +404,11 @@ def owner_alerts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     async def _record(db, business, kind, message, **kwargs) -> None:  # noqa: ANN001
         sent.append(message)
 
+    # Both places an escalation alert can come from: a first escalation goes
+    # through the shared escalation service, the "left a callback number"
+    # note straight from the tool.
     monkeypatch.setattr("app.agents.tools.messaging.notify_owner", _record)
+    monkeypatch.setattr("app.services.escalation.notify_owner", _record)
     return sent
 
 
@@ -455,7 +459,7 @@ async def test_number_given_after_escalating_alerts_the_owner_once_more(
 
     assert len(owner_alerts) == 2
     assert "left a callback number" in owner_alerts[1]
-    assert "follows up with you shortly" in with_number
+    assert "follow up with you as soon as they can" in with_number
     assert "Already escalated" in repeat
     await db.refresh(conv)
     assert conv.customer_id is not None

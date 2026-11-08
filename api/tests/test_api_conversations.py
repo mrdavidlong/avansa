@@ -246,6 +246,12 @@ async def test_get_conversation_returns_owner_notifications(
         "delivery_status": None,
         "delivery_error_code": None,
         "delivery_status_at": None,
+        # Email fallback fields: absent on an old entry, so empty defaults.
+        "fallback_channel": None,
+        "fallback_to": [],
+        "fallback_status": None,
+        "fallback_error": None,
+        "fallback_at": None,
     }
 
 
