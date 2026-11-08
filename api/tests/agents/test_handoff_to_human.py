@@ -17,7 +17,12 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.context import current_business_id, current_conversation_id, db_session
+from app.agents.context import (
+    current_business_id,
+    current_conversation_id,
+    current_source,
+    db_session,
+)
 from app.agents.tools.messaging import handoff_to_human
 from app.models import Business, Conversation, Customer, Lead, ToolLog
 
@@ -40,20 +45,31 @@ async def _seed_conversation(db: AsyncSession, **conv_kwargs) -> Conversation:
 
 
 async def _invoke_handoff(
-    db: AsyncSession, conv: Conversation, reason: str, trigger: str, **kwargs
+    db: AsyncSession,
+    conv: Conversation,
+    reason: str,
+    trigger: str,
+    source: str = "vapi_inbound",
+    **kwargs,
 ) -> str:
     """Run the tool with the ContextVars it reads, mirroring the setup in
     test_lead_tools.py (the codebase's convention for invoking a tool
-    directly, outside a full agent turn)."""
+    directly, outside a full agent turn).
+
+    Runs as a phone call by default: the "someone will follow up" reply these
+    tests pin is the phone wording. Web chat says "I've asked a team member
+    to join this chat" instead (pass source="web_chat")."""
     token_db = db_session.set(db)
     token_biz = current_business_id.set(str(conv.business_id))
     token_conv = current_conversation_id.set(str(conv.id))
+    token_source = current_source.set(source)
     try:
         return await handoff_to_human.ainvoke({"reason": reason, "trigger": trigger, **kwargs})
     finally:
         db_session.reset(token_db)
         current_business_id.reset(token_biz)
         current_conversation_id.reset(token_conv)
+        current_source.reset(token_source)
 
 
 @pytest.mark.parametrize("trigger", ["customer_requested", "agent_judgment"])

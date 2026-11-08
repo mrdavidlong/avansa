@@ -391,6 +391,13 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 
 ## Next up — Group B: reliability & correctness
 
+- **P2 — Agent invents "we only do residential" for commercial requests**
+  (found 2026-11-08 in evals). In `out_of_scope_handoff`, gpt-4o opens with
+  "We specialize in residential HVAC services" in about half the runs, on
+  `main` too (2/4), although nothing in the business setup says so (judge
+  groundedness 2). The `handoff_to_human` description lists "commercial jobs"
+  as an out-of-scope example, which likely plants it. Fix: neutral examples
+  in that description, and "out of scope" decided from the service catalog.
 - **P3 — Phone transcript messages all share one timestamp** (found
   2026-11-08). The Vapi end-of-call report saves every transcript line in one
   transaction, and `created_at` is the transaction's `now()`, so ordering by
@@ -1451,7 +1458,9 @@ PRD entry before any build work.
   - **Scope check against PRD §18.** This moves from "front office" toward
     "service delivery". Decide whether it's a V2 add-on rather than V1.
 
-- **Human takeover: pause the AI, reply as a person, hand back**
+- ✅ **Done 2026-11-08 for web chat** (Phase 2b of `docs/plans/escalation.md`;
+  SMS takeover waits for inbound SMS conversations, phone is Phase 3's live
+  transfer). **Human takeover: pause the AI, reply as a person, hand back**
   (requested 2026-10-01). On a live conversation, the owner clicks **Take
   over**. The AI stops replying, the owner types replies from the dashboard,
   and **Resume AI** hands the conversation back. The AI picks up with the

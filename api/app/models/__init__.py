@@ -411,6 +411,21 @@ class Conversation(Base, UUIDPKMixin, TimestampMixin):
     # The EscalationClaimLink used, so a second tap by the same person is
     # recognized even when two people share a name. No FK: display history only.
     escalation_claimed_via: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    # When the current escalation opened (or was upgraded to an emergency).
+    # The web chat uses it to tell the customer, after a few minutes with no
+    # one joining, that the team will call back instead.
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Web chat takeover: the person who joined the chat ("Tom"). While set,
+    # the AI stays silent and their replies reach the customer's widget.
+    # Cleared by "Hand back to AI".
+    taken_over_by: Mapped[str | None] = mapped_column(String(120))
+    taken_over_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The claim link the person joined through (None when joined from the
+    # Inbox while signed in); only that link may reply. No FK: it's a check.
+    taken_over_via: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    # Last time the customer's chat widget checked for new messages, so the
+    # team can see whether the customer is still on the page.
+    visitor_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     system_prompt: Mapped[str | None] = mapped_column(Text)
     state_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
 
@@ -469,6 +484,9 @@ class Message(Base, UUIDPKMixin, TimestampMixin):
     )
     direction: Mapped[str] = mapped_column(String(8), nullable=False)  # in | out
     sender_type: Mapped[str] = mapped_column(String(16), nullable=False)  # customer | ai | owner
+    # For a person's reply in a taken-over chat, their name ("Tom"), shown in
+    # the widget. None for customer and AI messages.
+    sender_name: Mapped[str | None] = mapped_column(String(120))
     body: Mapped[str] = mapped_column(Text, nullable=False)
     tool_calls_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 

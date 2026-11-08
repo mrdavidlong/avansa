@@ -178,6 +178,7 @@ async def open_escalation(
     # A fresh escalation is a new problem even if an earlier one on this
     # conversation was marked handled, so it always reopens.
     conversation.escalation_handled_at = None
+    conversation.escalated_at = datetime.now(UTC)
     if not upgraded_to_emergency:
         # Whoever claimed an earlier, handled escalation hasn't claimed this one.
         conversation.escalation_claimed_by = None

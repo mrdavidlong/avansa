@@ -23,6 +23,7 @@ from app.models import Business, Conversation, Customer, Message, business_booki
 from app.services.escalation import EscalationTrigger, open_escalation
 from app.services.owner_notifications import notify_owner
 from app.services.sms import send_sms
+from app.services.takeover import AWAITING_KEY
 
 log = structlog.get_logger()
 
@@ -237,6 +238,20 @@ async def handoff_to_human(
             "handoff_to_human again in this conversation unless the customer raises "
             "a new problem. If the customer is just saying thanks or goodbye, reply "
             "briefly and warmly."
+        )
+    if has_callback_number and current_source.get() == "web_chat" and conv is not None:
+        # Web chat: someone may be able to join the chat live (takeover,
+        # Phase 2b). If nobody joins within a few minutes, the widget's next
+        # check posts "the team will call you back" (app.services.takeover).
+        state = dict(conv.state_json or {})
+        state[AWAITING_KEY] = True
+        conv.state_json = state
+        await db.flush()
+        urgent = "I've flagged this as urgent and " if trigger == "emergency" else "I've "
+        return (
+            "Escalation recorded. Tell the customer: "
+            f"'{urgent}asked a team member to join this chat. If nobody can join in a few "
+            "minutes, they'll call you back as soon as they can.' Do not promise a specific time."
         )
     if has_callback_number:
         # No time promise, ever (docs/plans/escalation.md, D4): the AI can't

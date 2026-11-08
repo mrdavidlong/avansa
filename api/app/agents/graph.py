@@ -178,7 +178,9 @@ def _format_near_time_availability_reply(user_message: str, availability_result:
     return "\n".join(lines)
 
 
-def _format_near_time_reply_from_state(user_message: str, conversation: Conversation | None) -> str | None:
+def _format_near_time_reply_from_state(
+    user_message: str, conversation: Conversation | None
+) -> str | None:
     """Build a near-time reply from slots saved by a get_availability tool call."""
     if conversation is None:
         return None
@@ -257,8 +259,14 @@ def _db_messages_to_langchain(db_messages: list[Message]) -> list[BaseMessage]:
     for msg in db_messages:
         if msg.sender_type == "customer":
             result.append(HumanMessage(content=msg.body))
-        elif msg.sender_type in ("ai", "owner"):
+        elif msg.sender_type == "ai":
             result.append(AIMessage(content=msg.body))
+        elif msg.sender_type == "owner":
+            # A person on the team wrote this while they had taken over the
+            # chat. Labeled so that, once handed back, the AI knows a human
+            # said it and doesn't contradict what they promised.
+            who = f"{msg.sender_name} from the team" if msg.sender_name else "A team member"
+            result.append(AIMessage(content=f"[{who} wrote:] {msg.body}"))
         # Skip tool/system messages — they're in tool_logs.
     return result
 
@@ -425,7 +433,9 @@ async def run_chat_turn(
         lc_messages = _db_messages_to_langchain(prior_messages)
         availability_refinement = None
         if mode == "calendar":
-            availability_refinement = _availability_refinement_from_message(user_message, conversation)
+            availability_refinement = _availability_refinement_from_message(
+                user_message, conversation
+            )
         if availability_refinement is not None:
             from app.agents.tools import get_availability
 
@@ -436,7 +446,9 @@ async def run_chat_turn(
                     "date_preference": date_preference,
                 }
             )
-            deterministic_reply = _format_near_time_availability_reply(user_message, availability_result)
+            deterministic_reply = _format_near_time_availability_reply(
+                user_message, availability_result
+            )
             if deterministic_reply is not None:
                 log.info(
                     "agent.chat_turn_near_time_deterministic_reply",

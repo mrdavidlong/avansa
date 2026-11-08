@@ -13,14 +13,16 @@ from sqlalchemy.orm import selectinload
 from app.agents.sentiment import ensure_conversation_sentiment
 from app.core.auth import AuthUser, get_current_user
 from app.core.database import get_db
-from app.models import Conversation, Message
+from app.models import AlertRecipient, Conversation, Message
 from app.schemas import (
+    ChatReplyCreate,
     ConversationRead,
     ConversationUpdate,
     ConversationWithMessages,
     MessageCreate,
     MessageRead,
 )
+from app.services.takeover import hand_back, human_reply, join
 
 log = structlog.get_logger()
 
@@ -168,3 +170,102 @@ async def update_conversation(
     # also touch `customer` (lazy="raise") and trade this bug for that one.
     await db.refresh(conversation, attribute_names=["updated_at"])
     return conversation
+
+
+# Shown to the customer when a signed-in user who isn't on the alert list
+# takes over ("A team member from Mike's HVAC joined the chat").
+DEFAULT_TEAM_NAME = "A team member"
+
+
+async def _chat_conversation(
+    db: AsyncSession, user: AuthUser, conversation_id: UUID
+) -> Conversation:
+    """The caller's business's web chat conversation, or 404; 409 if it isn't a web chat."""
+    conversation = await db.get(Conversation, conversation_id)
+    if conversation is None or conversation.business_id != user.business_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+    if conversation.channel != "chat":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Only a web chat can be taken over."
+        )
+    return conversation
+
+
+async def _display_name(db: AsyncSession, user: AuthUser) -> str:
+    """The name the customer sees: the user's name on the alert list (matched by email), else DEFAULT_TEAM_NAME."""
+    name = await db.scalar(
+        select(AlertRecipient.name).where(
+            AlertRecipient.business_id == user.business_id,
+            AlertRecipient.email == (user.email or "").lower(),
+        )
+    )
+    return name or DEFAULT_TEAM_NAME
+
+
+@router.post("/{conversation_id}/takeover", response_model=ConversationRead)
+async def take_over_chat(
+    conversation_id: UUID,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Conversation:
+    """Join a web chat from the Inbox; the AI stays silent until handed back.
+
+    Errors: 404 for another business's conversation; 409 when it isn't a web
+    chat or someone else is already in it.
+    """
+    conversation = await _chat_conversation(db, user, conversation_id)
+    result = await join(db, conversation, await _display_name(db, user))
+    if not result.joined:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{result.taken_over_by} is already in the chat.",
+        )
+    log.info("chat.taken_over", conversation_id=str(conversation.id), via="inbox")
+    await db.refresh(conversation)
+    return conversation
+
+
+@router.post("/{conversation_id}/handback", response_model=ConversationRead)
+async def hand_back_chat(
+    conversation_id: UUID,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Conversation:
+    """Hand the chat back to the AI. Any signed-in user of the business may, so a forgotten takeover can always be ended."""
+    conversation = await _chat_conversation(db, user, conversation_id)
+    await hand_back(db, conversation)
+    log.info("chat.handed_back", conversation_id=str(conversation.id), via="inbox")
+    await db.refresh(conversation)
+    return conversation
+
+
+@router.post(
+    "/{conversation_id}/reply", response_model=MessageRead, status_code=status.HTTP_201_CREATED
+)
+async def reply_to_chat(
+    conversation_id: UUID,
+    payload: ChatReplyCreate,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Message:
+    """The Inbox's quick reply into a web chat. Takes the chat over first, so the AI and the person never both answer.
+
+    Errors: 404/409 as for takeover (someone else in the chat is a 409);
+    422 for an empty or too-long reply.
+    """
+    conversation = await _chat_conversation(db, user, conversation_id)
+    name = await _display_name(db, user)
+    if conversation.taken_over_by is None:
+        await join(db, conversation, name)
+    elif conversation.taken_over_via is not None:
+        # Someone joined through their claim link; the Inbox doesn't talk over them.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{conversation.taken_over_by} is already in the chat.",
+        )
+    try:
+        return await human_reply(db, conversation, conversation.taken_over_by or name, payload.body)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
