@@ -1524,6 +1524,27 @@ PRD entry before any build work.
     carrier.
   - **Prompt + redeploy.** It's a prompt and tool-schema change, so it needs
     review and a redeploy of every live Vapi assistant.
+  - **Planned 2026-11-08** as Phase 3 of `docs/plans/escalation.md`, which
+    answers the questions above: personal cells only, ring up to 3 people in
+    order, fall back to an urgent alert, off / after hours / 24/7, and a
+    heads-up text to the tech, with warm vs cold decided by a test spike.
+
+- **Paging calls for unclaimed urgent alerts** (requested 2026-11-08; moved
+  out of `docs/plans/escalation.md`, where it was Phase 4). When an urgent
+  escalation alert stays unclaimed after Phase 2's text re-alert, Avansa
+  phones people on the list one at a time: "Avansa for Mike's HVAC: Jane Doe
+  needs a callback about a burst pipe. Press 1 to take it, 2 to pass." Press
+  1 claims it, the same as the claim link. It keeps calling through the list
+  (e.g. every 5 minutes) until someone does. Unlike live transfer, the
+  customer isn't on the line, so it can keep trying, and it works for web
+  chat escalations too.
+  - **When to build:** only if the plan's "unclaimed after 1 hour" metric
+    shows urgent alerts still sit unclaimed, especially at night, once
+    Phase 2 is live.
+  - **Depends on:** Phase 2 (list, claiming, the scheduler).
+  - **Open questions:** an outbound Vapi assistant or plain Twilio
+    `<Gather>` (probably Twilio: no LLM needed for "press 1"); retry cadence
+    and when to stop; whether it applies to non-emergencies at all.
 
 - **Customer list the owner can view and edit** (requested 2026-10-01).
   **Same ask as #30 (Customers tab), treat as one item.** This entry adds
