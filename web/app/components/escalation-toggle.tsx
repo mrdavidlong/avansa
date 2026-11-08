@@ -7,6 +7,7 @@ import { api, type EscalationStatus, type EscalationTrigger } from "@/lib/api";
 const TRIGGER_LABELS: Record<string, string> = {
   customer_requested: "Customer asked for a person",
   agent_judgment: "AI flagged this one",
+  emergency: "Emergency",
 };
 
 /**

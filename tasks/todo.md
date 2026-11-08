@@ -1,3 +1,21 @@
+# Todo — escalation build, full run-through (2026-11-08)
+
+Plan: `docs/plans/escalation.md`. David chose a full run-through: merge each
+phase only on passing tests (happy path + edge cases). Paging calls excluded.
+
+- [x] Scheduler (PR #83): table + loop, deployed, prod startup verified
+- [x] Phase 1a: emergency symptoms → escalation, fixed safety wording, confirming question
+- [x] Phase 1b: repeat calls attach to the open escalation; one alert per emergency
+- [x] Phase 1c: email sender + fallback when the alert SMS fails (code; live send waits on Resend team)
+- [x] Phase 1: evals (component all 3/3 except a pre-existing create_lead skip, e2e handoff 3/3)
+- [ ] Phase 1: merge + Vapi redeploy of every live assistant + drift check
+- [ ] Phase 2: people list, staff consent + vCard, claim link/page, re-alerts, after-hours holding
+- [ ] Phase 2b: web chat takeover (claim page "Reply in chat", Inbox take over, widget polling)
+- [ ] Phase 3: live transfer (in order, ≤3, 15s rings, heads-up text, fallback alert)
+- [ ] Docs: PRD §11/§13, ARCHITECTURE status, BACKLOG
+
+---
+
 # Todo — move Front Office to business.avansa.ai (2026-10-28)
 
 Plain migration again, no redirects (no customers yet). "business" names the

@@ -21,6 +21,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.emergency import business_emergency_rules
 from app.core.config import settings
 from app.models import (
     DEFAULT_BUSINESS_HOURS,
@@ -291,6 +292,10 @@ class AgentConfigService:
             # booking_link branch shares the booking link differently per channel —
             # texted on a call, shown inline in chat.
             is_voice=for_vapi,
+            # What counts as an emergency here, each with its fixed safety
+            # words (app.agents.emergency): universal rules plus the
+            # business's own list or its vertical's defaults.
+            emergency_rules=business_emergency_rules(business),
         )
 
     async def render_vapi_assistant(self, business_id: str, db: AsyncSession) -> dict[str, Any]:
@@ -347,7 +352,16 @@ class AgentConfigService:
             "customer_name": {"type": "string"},
             "customer_phone": {"type": "string"},
             "service_type": {"type": "string"},
-            "urgency": {"type": "string", "enum": ["normal", "emergency"]},
+            "urgency": {
+                "type": "string",
+                "enum": ["normal", "emergency"],
+                # Keep in step with create_lead's docstring (tools/lead_tools.py).
+                "description": (
+                    "'emergency' only when the caller confirmed a situation from the "
+                    "Emergencies list in your instructions (this alerts the team right away "
+                    "as urgent); otherwise 'normal'."
+                ),
+            },
             "address": {"type": "string"},
         }
         if collect_preferred_time:
@@ -703,7 +717,9 @@ class AgentConfigService:
                             "Escalate to a human when the customer is upset about something you "
                             "already tried and failed to resolve, has a complaint about past work, "
                             "asks to speak to a person or asks for a callback / to be contacted "
-                            "later, or the request is out of scope. A request like 'can someone "
+                            "later, the request is out of scope, or the caller confirmed an "
+                            "emergency from the Emergencies list (after reading its safety "
+                            "instruction, if it has one). A request like 'can someone "
                             "call me back about this' must call this tool, even if you already "
                             "booked or handled everything else on the call — do not just answer "
                             "in words with nothing recorded. Do NOT escalate when the customer has "
@@ -718,8 +734,10 @@ class AgentConfigService:
                                 "reason": {"type": "string"},
                                 "trigger": {
                                     "type": "string",
-                                    "enum": ["customer_requested", "agent_judgment"],
+                                    "enum": ["customer_requested", "agent_judgment", "emergency"],
                                     "description": (
+                                        "'emergency' if the caller confirmed a situation from "
+                                        "the Emergencies list in your instructions. "
                                         "'customer_requested' if the customer directly asked to "
                                         "speak to a person or asked for a callback. "
                                         "'agent_judgment' for every other case above — an "

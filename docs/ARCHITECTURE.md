@@ -52,7 +52,7 @@ the linked PRD/BACKLOG sections.
 | Owner dashboard (inbox, leads, bookings) | ✅ V1 | Review / edit / cancel |
 | Conversation sentiment scoring | ✅ V1 | How the *customer* felt (`positive`/`neutral`/`negative`), scored per conversation with a 0–100 score and a one-line reason. Shown on the conversation detail page. Scored eagerly at end-of-call for phone, lazily on open for chat; cached in `conversations.state_json`. Not yet filterable or aggregated — see §11 and BACKLOG |
 | Conversation escalation ("Needs human") | ✅ V1 | Whether a human needs to call the customer back — a separate question from sentiment. Set by the `handoff_to_human` agent tool, live during the conversation. Real columns on `conversations` (filterable/countable from day one); Inbox badge + filter + "Mark handled" action. See §11 |
-| Owner SMS notifications | ✅ V1 | Texts the owner on escalation, new booking, and new lead; an off-by-default "every conversation" toggle is also available. Configured in Settings → Notifications (`settings_json.notification_phone` + `notify_on_*` flags, single source of truth via `app.models.business_notify_on()`). Best-effort and non-blocking — `notify_owner()` never raises, so a notification failure can't break the underlying booking/lead/escalation. Sends through the same shared-number `send_sms()` used for booking links, so it also respects the STOP opt-out ledger. Each attempted alert is recorded on the triggering conversation (`state_json.owner_notifications`) and shown as "Owner Alerts" on the conversation page; the escalation alert deep-links to that page. Templates stay plain ASCII so alerts don't fall into UCS-2 and double their SMS segment count |
+| Owner SMS notifications | ✅ V1 | Texts the owner on escalation, new booking, and new lead; an off-by-default "every conversation" toggle is also available. Configured in Settings → Notifications (`settings_json.notification_phone` + `notify_on_*` flags, single source of truth via `app.models.business_notify_on()`). Best-effort and non-blocking — `notify_owner()` never raises, so a notification failure can't break the underlying booking/lead/escalation. Sends through the same shared-number `send_sms()` used for booking links, so it also respects the STOP opt-out ledger. Each attempted alert is recorded on the triggering conversation (`state_json.owner_notifications`) and shown as "Owner Alerts" on the conversation page; the escalation alert deep-links to that page. Templates stay plain ASCII so alerts don't fall into UCS-2 and double their SMS segment count. Escalation alerts fall back to email when the text can't reach the owner (see [Conversation escalation](#conversation-escalation-v1)) |
 | LangSmith tracing wired into code | ✅ V1 | Traces tagged with `business_id`/`conversation_id`; on in local dev and the CI evals; **off in prod** until LangSmith is added to the privacy policy — see §11 |
 | Lead scoring | ⏳ V1.5 | Rank **leads** (likelihood-to-book / urgency / value) so owners work the hottest first. The `leads.score` column exists but **nothing computes it** yet. Distinct from conversation sentiment above: that scores *how a conversation went*, this would score *how promising a lead is*. (PRD §9) |
 | Dynamic intake per service | ⏳ V1.5 | Ask different intake questions depending on the service, driven by each service's `intake_schema_json` (e.g. Botox asks "pregnant or nursing?"). The column is **seeded but not read** yet — intake is a fixed set today. |
@@ -1496,10 +1496,12 @@ it can be tuned for cost without touching either.
 Answers a different question from sentiment: *does a human need to get back to
 this customer.* Four columns on `conversations` — `escalation_status`
 (`None | needs_review | handled`), `escalation_trigger`
-(`customer_requested | agent_judgment`), `escalation_reason` (free text, display
-only), `escalation_handled_at` — written by the `handoff_to_human` agent tool
-the moment it decides a handoff is needed, live during the conversation, not
-inferred after the fact.
+(`customer_requested | agent_judgment | emergency`), `escalation_reason` (free
+text, display only), `escalation_handled_at` — written live during the
+conversation, not inferred after the fact, by `handoff_to_human` or by
+`create_lead` when the job is an emergency. Both go through one service,
+`app/services/escalation.py` (`open_escalation`), which owns the fields and the
+alert.
 
 Real columns, not `state_json`, from day one — unlike sentiment, this needed to
 be filterable and countable immediately: the Inbox's "Needs human" filter and
@@ -1521,7 +1523,31 @@ the Inbox shows "Tom" rather than "Unknown customer". A linked Customer's name
 always wins. And with no phone at all, the tool tells the agent not to promise a
 follow-up, since nobody could make one.
 
-**Deliberate V1 limit:** only the live tool sets this. A conversation the agent
+**Emergencies** (shipped 2026-11-08, `docs/plans/escalation.md` Phase 1). What
+counts as one comes from `app/agents/emergency.py`: universal rules ("someone is
+in danger: call 911") plus the business's own `settings_json.emergency_rules`
+or, without that key, its vertical's defaults (data keyed by `Business.vertical`,
+matched ignoring case and underscores). Each rule can carry fixed safety words
+the agent reads verbatim; the model never improvises safety advice. They render
+into the prompt's **Emergencies** section: confirm with one question, read the
+safety words, get a callback number, escalate with trigger `emergency` (or
+`create_lead` with urgency `emergency`, which escalates instead of sending the
+lead alert). The alert starts `URGENT -`. The customer is never promised a time.
+
+**One alert per open escalation.** `open_escalation` sends nothing when the
+conversation is already open, except when it's upgraded to an emergency. A
+customer (matched by their linked `Customer`) who already has an open
+escalation on another conversation gets a short "called again" note instead of
+a full alert.
+
+**Email fallback** (backlog #34). For escalations only (`FALLBACK_EVENTS`), when
+the text can't reach the owner (no alert phone set, a send-time failure, or a
+Twilio `failed`/`undelivered` callback), `owner_notifications` emails the same
+alert to the business's `role="owner"` logins through `app/services/email.py`
+(Resend over httpx; a no-op until `RESEND_API_KEY` and `EMAIL_FROM` are set) and
+records `fallback_*` fields on the trace entry, shown on the conversation page.
+
+**Deliberate V1 limit:** only the live tools set this. A conversation the agent
 should have escalated but didn't — it judged wrong over the whole arc, the
 customer abandoned mid-call, or it promised a follow-up in prose without
 calling the tool — goes unflagged. A post-hoc reviewer pass (one more field on

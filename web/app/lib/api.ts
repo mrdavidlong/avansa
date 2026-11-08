@@ -178,7 +178,8 @@ export type EscalationStatus = "needs_review" | "handled";
 // customer_requested — the customer asked for a person.
 // agent_judgment — the agent decided one was needed (complaint, out of
 // scope, unresolved upset, or its own uncertainty).
-export type EscalationTrigger = "customer_requested" | "agent_judgment";
+// emergency — the customer confirmed an emergency (gas smell, flooding, ...).
+export type EscalationTrigger = "customer_requested" | "agent_judgment" | "emergency";
 
 export interface Conversation {
   id: string;
@@ -230,6 +231,13 @@ export interface OwnerNotification {
   delivery_status: string | null;
   delivery_error_code: string | null; // Twilio ErrorCode, e.g. "30044"
   delivery_status_at: string | null;
+  // Email fallback when the text didn't reach the owner (escalations only).
+  fallback_channel?: string | null; // "email"
+  fallback_to?: string[]; // owner login emails it went to
+  // sent | skipped_no_creds | no_recipient | error
+  fallback_status?: string | null;
+  fallback_error?: string | null;
+  fallback_at?: string | null;
 }
 
 export interface ConversationWithMessages extends Conversation {

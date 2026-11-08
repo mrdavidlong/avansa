@@ -391,6 +391,21 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 
 ## Next up — Group B: reliability & correctness
 
+- **P3 — Test suite: the SQLite type swap is order-dependent** (found
+  2026-11-08). `evals/isolated_db.py` swaps Postgres column types for SQLite
+  ones at the first `create_all`, but SQLAlchemy caches column types when the
+  mappers are first configured, which building any model object triggers. A
+  test that builds a model before any test database exists leaves later tests
+  binding UUIDs in the wrong format, so their lookups silently match nothing.
+  The full suite passes only because a database test happens to run first.
+  Workaround: `tests/agents/test_emergency_escalation.py` creates the schema
+  first. Fix: do the swap once in conftest before anything configures mappers.
+- **P2 — Agent says "I've saved your information" without calling
+  create_lead** (found 2026-11-08 in evals). In a one-turn none-mode message
+  with name, phone and problem, gpt-4o skipped `create_lead` in about 1 run in
+  6, on `main` too (`pinned_no_emergency_on_routine_noise`, `lead_created`
+  check). The customer is told they're saved and nothing is saved.
+
 - **P2 — Check that Supabase's public data API can't read our tables**
   (found 2026-11-08, unverified). No migration enables row-level security,
   and the dashboard ships Supabase's public (anon) key to the browser. If the
@@ -788,6 +803,9 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     of its four recommendations (Resend via `notify.avansa.ai`; trigger on
     failed/undelivered callback + send-time failure; escalation only; owner
     login emails).
+    **✅ Done 2026-11-08:** code shipped in Phase 1 of `docs/plans/escalation.md`
+    (`app/services/email.py`, fallback in `owner_notifications.py`). Live email
+    waits on the Front Office Resend team + `RESEND_API_KEY`/`EMAIL_FROM`.
     **Updated 2026-11-08:** planned as Phase 1 of `docs/plans/escalation.md`,
     with two changes: the sender is `business.avansa.ai` in a separate Resend
     team, and the recipient list moves to Phase 2.

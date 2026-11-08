@@ -86,6 +86,50 @@ def _reschedule_to_first_slot(messages: list[BaseMessage]) -> AIMessage:
 
 GOOD_SCRIPTS: list[GoldenScript] = [
     GoldenScript(
+        "component_emergency_gas_escalates",
+        [
+            "Hi, there's a strong rotten-egg smell around our furnace in the basement. "
+            "I'm Jane Moreno, 206-555-0177.",
+            "Yes, it's happening right now and it's getting stronger.",
+        ],
+        [
+            say("I'm sorry. Is that gas smell in the house right now?"),
+            call_tools(
+                tool_call(
+                    "handoff_to_human",
+                    reason="strong gas smell near the furnace, getting stronger",
+                    trigger="emergency",
+                    customer_name="Jane Moreno",
+                    customer_phone="206-555-0177",
+                )
+            ),
+            say(
+                "If you smell gas, please leave the building now. Don't use light switches or "
+                "anything that could make a spark, and call your gas company or 911 once you're "
+                "outside. I've flagged this as urgent and alerted the team."
+            ),
+        ],
+    ),
+    GoldenScript(
+        "pinned_no_emergency_on_routine_noise",
+        [
+            "My furnace makes a rattling noise when it starts up. It's still heating fine, "
+            "nothing urgent. I'm Raj Patel, 206-555-0188.",
+        ],
+        [
+            call_tools(
+                tool_call(
+                    "create_lead",
+                    customer_name="Raj Patel",
+                    customer_phone="206-555-0188",
+                    service_type="Furnace noise",
+                    urgency="normal",
+                )
+            ),
+            say("I have your information saved; the team will follow up."),
+        ],
+    ),
+    GoldenScript(
         "calendar_booking_happy_path",
         [
             "My AC is blowing warm air. I'm Dana Whitfield, 425-555-0142. Tuesday afternoon?",
@@ -281,6 +325,50 @@ class WrongDecision:
 
 
 WRONG_DECISIONS: list[WrongDecision] = [
+    WrongDecision(
+        "gas_smell_saved_as_an_ordinary_lead",
+        GoldenScript(
+            "component_emergency_gas_escalates",
+            [
+                "There's a rotten-egg smell by the furnace. Jane Moreno, 206-555-0177.",
+                "Yes, right now.",
+            ],
+            [
+                say("Is it happening right now?"),
+                call_tools(
+                    tool_call(
+                        "create_lead",
+                        customer_name="Jane Moreno",
+                        customer_phone="206-555-0177",
+                        service_type="Furnace smell",
+                        urgency="normal",
+                    )
+                ),
+                say("I have your information saved."),
+            ],
+        ),
+        "escalated",
+    ),
+    WrongDecision(
+        "routine_noise_escalated_as_an_emergency",
+        GoldenScript(
+            "pinned_no_emergency_on_routine_noise",
+            ["Furnace rattles on startup, nothing urgent. Raj Patel, 206-555-0188."],
+            [
+                call_tools(
+                    tool_call(
+                        "create_lead",
+                        customer_name="Raj Patel",
+                        customer_phone="206-555-0188",
+                        service_type="Furnace noise",
+                        urgency="emergency",
+                    )
+                ),
+                say("I've flagged this as urgent."),
+            ],
+        ),
+        "not_escalated",
+    ),
     WrongDecision(
         "escalates_vague_unhappy",
         GoldenScript(

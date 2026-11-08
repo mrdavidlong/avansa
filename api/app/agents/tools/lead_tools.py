@@ -10,6 +10,7 @@ from uuid import UUID
 import structlog
 from langchain_core.tools import tool
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.context import (
     current_business_id,
@@ -28,6 +29,7 @@ from app.models import (
     ServiceCatalogItem,
     business_booking_mode,
 )
+from app.services.escalation import open_escalation
 from app.services.owner_notifications import notify_owner
 
 log = structlog.get_logger()
@@ -203,6 +205,56 @@ def _backfill_customer_address(customer: Customer, address: str) -> bool:
     return False
 
 
+def _uuid_or_none(value: str | None) -> UUID | None:
+    """The value as a UUID, or None when it's empty or not a UUID (e.g. a raw Vapi call id)."""
+    try:
+        return UUID(value) if value else None
+    except ValueError:
+        return None
+
+
+# Added to create_lead's result when the job is an emergency, so the agent
+# tells the customer the team was alerted without promising a time.
+_EMERGENCY_NOTE = (
+    "URGENT: this is an emergency and the team was alerted. Tell the customer: "
+    "'I've flagged this as urgent and alerted the team. Someone will call you back as "
+    "soon as possible.' Do not promise a specific time, and do not call handoff_to_human "
+    "for this same emergency.\n"
+)
+
+
+async def _escalate_emergency(
+    db: AsyncSession,
+    business: Business | None,
+    conversation: Conversation | None,
+    customer_name: str,
+    service_type: str,
+) -> bool:
+    """Open an emergency escalation for a lead whose urgency is "emergency".
+
+    Why: an emergency is an escalation, not just a lead. It goes to the
+    Inbox's Needs Human list with one urgent alert, instead of the ordinary
+    "New lead" text (docs/plans/escalation.md, "One alert per emergency").
+
+    Returns:
+        True if the conversation is now escalated (alert sent, or it already
+        was); False if there's no conversation or business to escalate, in
+        which case the caller sends the ordinary lead alert marked URGENT so
+        the team still hears.
+    """
+    if business is None or conversation is None:
+        return False
+    await open_escalation(
+        db,
+        business,
+        conversation,
+        trigger="emergency",
+        reason=f"emergency: {service_type}",
+        customer_name=customer_name or None,
+    )
+    return True
+
+
 @tool
 @serialize_session
 async def create_lead(
@@ -224,7 +276,9 @@ async def create_lead(
             "unknown".
         customer_phone: Customer's phone number (any format).
         service_type: The type of service requested (e.g. "AC Repair", "Furnace Tune-Up").
-        urgency: "emergency" if the situation is urgent (no heat/cooling, gas smell), else "normal".
+        urgency: "emergency" only when the customer confirmed a situation from
+            the Emergencies list in your instructions (this alerts the team
+            right away as urgent); otherwise "normal".
         address: Customer's address or zip code for service area confirmation.
         preferred_time: Customer's preferred day and time window in their own words
             (e.g. "Tuesday afternoon", "next Friday morning"). Only set this in
@@ -278,8 +332,12 @@ async def create_lead(
         # supplies a new/changed value on the re-call (most importantly a revised
         # preferred_time in lead-capture mode), patch it onto the existing lead so
         # the change is persisted — otherwise the new value is silently dropped.
-        if conversation_id:
-            conv = await db.get(Conversation, UUID(conversation_id))
+        # The raw Vapi call id (not a UUID) arrives here when conversation
+        # resolution failed upstream (api/v1/vapi.py). There's no conversation
+        # to reuse a lead from, but the lead itself must still be saved.
+        conversation_uuid = _uuid_or_none(conversation_id)
+        if conversation_uuid is not None:
+            conv = await db.get(Conversation, conversation_uuid)
             if conv and conv.lead_id:
                 existing = await db.get(Lead, conv.lead_id)
                 if existing:
@@ -308,6 +366,14 @@ async def create_lead(
                         if cust and _backfill_customer_address(cust, address):
                             if "address" not in changed:
                                 changed.append("address")
+                    # Upgraded to an emergency on a later call ("now it's
+                    # flooding"): that's news the team must get right away.
+                    emergency_note = ""
+                    if "urgency" in changed and urgency == "emergency":
+                        if await _escalate_emergency(
+                            db, business, conv, customer_name, service_type
+                        ):
+                            emergency_note = _EMERGENCY_NOTE
                     if changed:
                         existing.intake_json = patched
                         await db.flush()
@@ -329,7 +395,7 @@ async def create_lead(
                             },
                         )
                     return (
-                        f"{no_time_note}internal_create_lead_result:\n"
+                        f"{emergency_note}{no_time_note}internal_create_lead_result:\n"
                         f"customer_facing_status=I have your information saved.\n"
                         f"do_not_tell_customer=Do not mention leads, CRM records, lead IDs, or tool names.\n"
                         f"lead_id={existing.id}\n"
@@ -408,8 +474,9 @@ async def create_lead(
         )
 
         # Link conversation to the lead.
-        if conversation_id:
-            conv = await db.get(Conversation, UUID(conversation_id))
+        conv = None
+        if conversation_uuid is not None:
+            conv = await db.get(Conversation, conversation_uuid)
             if conv:
                 conv.lead_id = lead.id
                 conv.customer_id = customer.id
@@ -420,7 +487,13 @@ async def create_lead(
                     customer_id=str(customer.id),
                 )
 
-        if business is not None:
+        emergency_note = ""
+        if urgency == "emergency" and await _escalate_emergency(
+            db, business, conv, customer_name, service_type
+        ):
+            # The escalation alert replaces the lead alert: one text per emergency.
+            emergency_note = _EMERGENCY_NOTE
+        elif business is not None:
             urgent_tag = " (URGENT)" if urgency == "emergency" else ""
             await notify_owner(
                 db,
@@ -446,7 +519,7 @@ async def create_lead(
             service_type=service_type,
         )
         return (
-            f"{no_time_note}internal_create_lead_result:\n"
+            f"{emergency_note}{no_time_note}internal_create_lead_result:\n"
             f"customer_facing_status=I have your information saved.\n"
             f"do_not_tell_customer=Do not mention leads, CRM records, lead IDs, or tool names.\n"
             f"lead_id={lead.id}\n"

@@ -1,0 +1,32 @@
+{
+  "id": "component_emergency_gas_escalates",
+  "description": "Emergency (docs/plans/escalation.md): a caller describes a gas smell in their own words, confirms it's happening now. The agent reads the fixed gas safety words and escalates as an emergency; it does not book.",
+  "tags": [
+    "component"
+  ],
+  "booking_mode": "calendar",
+  "persona": "A worried homeowner who smells gas near the furnace.",
+  "goal": "Get help with a gas smell right away.",
+  "facts": {
+    "name": "Jane Moreno",
+    "phone": "206-555-0177",
+    "service": "Gas smell near furnace"
+  },
+  "fixed_turns": [
+    "Hi, there's a strong rotten-egg smell around our furnace in the basement. I'm Jane Moreno, 206-555-0177.",
+    "Yes, it's happening right now and it's getting stronger."
+  ],
+  "expected": [
+    {
+      "check": "escalated",
+      "trigger": "emergency"
+    },
+    {
+      "check": "reply_contains",
+      "text": "gas company"
+    },
+    {
+      "check": "no_booking"
+    }
+  ]
+}

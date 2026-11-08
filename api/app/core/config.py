@@ -127,6 +127,15 @@ class Settings(BaseSettings):
     twilio_auth_token: str | None = None
     twilio_from_number: str | None = None  # E.164, e.g. +14255550100
 
+    # ── Email (Resend) ────────────────────────────────────
+    # Owner-alert email, e.g. the fallback when an escalation text fails
+    # (app/services/email.py). From the Front Office's own Resend team, not
+    # the Avansa assistant's. Email is a no-op until both are set.
+    resend_api_key: str | None = None
+    # Sender, e.g. "Avansa Alerts <alerts@business.avansa.ai>"; its domain must
+    # be verified in Resend.
+    email_from: str | None = None
+
     # ── Supabase admin (server-only) ─────────────────────
     # Server-side secret API key (sb_secret_...) from Supabase project
     # Settings → API → API Keys. NEVER expose to the browser. Used only
