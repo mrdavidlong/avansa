@@ -462,6 +462,7 @@ async def test_none_mode_time_is_dropped_even_when_the_model_passes_one() -> Non
     assert "lead_no_preferred_time" in passed
 
 
+@pytest.mark.usefixtures("owner_phone_on_alert_list")
 async def test_owner_alert_sms_is_intercepted_never_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     """With an owner alert phone configured, a handoff *tries* to text the owner.
 

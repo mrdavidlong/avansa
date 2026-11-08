@@ -1,8 +1,10 @@
 # Plan: Escalation — getting a human on an urgent customer issue
 
 **Status: Phase 1 shipped 2026-11-08** (emergencies, repeat callers, email
-fallback; see ARCHITECTURE "Conversation escalation"). Phases 2, 2b and 3 in
-progress. Designed with David over 2026-11-07/08.
+fallback; see ARCHITECTURE "Conversation escalation"). **Phase 2.1 shipped
+2026-11-08** (the alert list, staff consent + contact card, Settings → Team &
+alerts with editable emergencies). Phase 2.2 (claim links, re-alerts,
+after-hours holding), 2b and 3 in progress. Designed with David over 2026-11-07/08.
 The decisions below are Claude's recommendations, and David can override any
 of them. Phase 3 (live transfer) also needs a PRD scope sign-off before it's
 built. Live transfer is listed in ARCHITECTURE.md as V1.5, so the sign-off

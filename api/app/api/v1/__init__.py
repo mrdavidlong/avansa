@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.api.v1 import (
     admin,
     agents,
+    alerts,
     availability,
     bookings,
     business,
@@ -40,5 +41,6 @@ api_v1.include_router(providers.router, prefix="/providers", tags=["providers"])
 api_v1.include_router(vapi.router, prefix="/vapi", tags=["vapi"])
 api_v1.include_router(sms.router, prefix="/sms", tags=["sms"])
 api_v1.include_router(team.router, prefix="/team", tags=["team"])
+api_v1.include_router(alerts.router, prefix="/alerts", tags=["alerts"])
 api_v1.include_router(integrations.router, prefix="/integrations", tags=["integrations"])
 api_v1.include_router(knowledge.router, prefix="/knowledge", tags=["knowledge"])

@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.services.alert_recipients import record_consent_reply
 from app.services.owner_notifications import record_delivery_status
 from app.services.sms import clear_opt_out, record_opt_out
 
@@ -121,6 +122,9 @@ async def inbound_sms(
 
     if keyword in _STOP_KEYWORDS:
         created = await record_opt_out(db, from_number, to_number)
+        # A person on an alert list who texts STOP stops getting alerts, and
+        # Settings shows them as opted out.
+        await record_consent_reply(db, from_number, granted=False)
         log.info("sms.opt_out", from_=from_number, to=to_number, created=created)
         return _twiml(
             "You're unsubscribed and won't receive more texts. Reply START to opt back in."
@@ -128,7 +132,17 @@ async def inbound_sms(
 
     if keyword in _START_KEYWORDS:
         cleared = await clear_opt_out(db, from_number, to_number)
-        log.info("sms.opt_in", from_=from_number, to=to_number, cleared=cleared)
+        # YES is also the answer to "Reply YES to get alerts": the person on
+        # an alert list agrees to alert texts from every business that listed them.
+        joined = await record_consent_reply(db, from_number, granted=True)
+        log.info(
+            "sms.opt_in", from_=from_number, to=to_number, cleared=cleared, alert_lists=len(joined)
+        )
+        if joined:
+            return _twiml(
+                f"Thanks! You'll now get customer alerts for {', '.join(joined)}. "
+                "Reply STOP to opt out."
+            )
         return _twiml("You're opted back in. Reply STOP to unsubscribe at any time.")
 
     if keyword in _HELP_KEYWORDS:

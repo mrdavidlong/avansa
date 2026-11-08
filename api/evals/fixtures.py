@@ -111,8 +111,8 @@ class SeededWorld:
 def business_settings(booking_mode: str) -> dict:
     """settings_json for the eval business in ``booking_mode``.
 
-    No ``notification_phone`` is set, so owner SMS alerts are skipped at the
-    source; the harness also intercepts every send as a second layer.
+    No one is put on the alert list (alert_recipients), so owner SMS alerts are
+    skipped at the source; the harness also intercepts every send as a second layer.
     """
     settings = {
         **default_business_settings(),

@@ -612,3 +612,62 @@ class IntegrationOut(ORMSchema):
     provider: str
     calendar_id: str | None
     created_at: datetime
+
+
+# ── Alert list (Settings → Team & alerts) ───────────────────────
+
+
+class AlertRecipientRead(BaseModel):
+    """One person on the business's alert list, as Settings shows it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    position: int  # order on the list, 0 first; live transfers ring in this order
+    name: str
+    phone: str | None  # E.164
+    email: str | None
+    sms_enabled: bool
+    email_enabled: bool
+    takes_live_calls: bool
+    sms_consent: str  # pending | granted | declined (replied STOP)
+    sms_consent_at: datetime | None
+    consent_requested_at: datetime | None  # when the last "Reply YES" text went out
+
+
+class AlertRecipientWrite(BaseModel):
+    """Create or replace one person on the alert list. Validated in the endpoint."""
+
+    name: str = Field(min_length=1, max_length=120)
+    phone: str | None = None  # any format; normalized to E.164
+    email: str | None = None
+    sms_enabled: bool = True
+    email_enabled: bool = False
+    takes_live_calls: bool = False
+
+
+class AlertRecipientOrder(BaseModel):
+    """The whole list's ids in their new order (every id exactly once)."""
+
+    ids: list[UUID]
+
+
+class EmergencyRuleItem(BaseModel):
+    """One emergency situation and its fixed safety words (app.agents.emergency.EmergencyRule)."""
+
+    symptom: str = Field(min_length=1, max_length=300)
+    safety: str | None = Field(default=None, max_length=600)
+
+
+class EmergencyRulesRead(BaseModel):
+    """What the agent treats as an emergency here, for Settings."""
+
+    universal: list[EmergencyRuleItem]  # always on, not editable (e.g. "someone is in danger")
+    rules: list[EmergencyRuleItem]  # this business's rules after the universal ones
+    is_default: bool  # True when `rules` are the vertical's defaults, not the owner's own list
+
+
+class EmergencyRulesWrite(BaseModel):
+    """The owner's own list (replaces the vertical defaults); null goes back to the defaults."""
+
+    rules: list[EmergencyRuleItem] | None = Field(default=None, max_length=30)

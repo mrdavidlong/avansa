@@ -17,7 +17,7 @@ from app.services.email import EmailResult
 from app.services.owner_notifications import notify_owner, record_delivery_status
 from app.services.sms import SmsResult
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("owner_phone_on_alert_list")]
 
 _ALERT = "Test HVAC: URGENT - Jane has an emergency - flooding. View: https://x/inbox/1"
 
@@ -150,7 +150,7 @@ async def test_escalation_with_no_alert_phone_is_emailed_and_recorded(
     await notify_owner(db, business, "escalation", _ALERT, conversation_id=str(conv.id))
 
     assert len(emails) == 1
-    assert "no alert phone number is set" in emails[0][2]
+    assert "nobody on your alert list can get texts yet" in emails[0][2]
     [record] = conv.owner_notifications
     assert (record["status"], record["to"], record["fallback_status"]) == ("no_phone", None, "sent")
 

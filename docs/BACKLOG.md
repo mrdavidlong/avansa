@@ -624,7 +624,9 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     row shows a real customer (not "Unknown customer") and the Needs Human
     toggle reflects it correctly across Leads/Bookings/Inbox. Quick, worth
     doing before considering this fully closed.
-26. **Multiple notification recipients, each with their own channel
+26. ✅ **Done 2026-11-08** (Phase 2.1 of `docs/plans/escalation.md`: the
+    `alert_recipients` table and Settings → Team & alerts; per-event choice
+    stayed business-wide, not per person). **Multiple notification recipients, each with their own channel
     preference (SMS/email).** Real-time owner SMS alerts shipped 2026-09-28
     (escalation/booking/lead events; see `app/services/owner_notifications.py`)
     but hold exactly one phone number at `settings_json.notification_phone`.

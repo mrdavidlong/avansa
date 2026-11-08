@@ -29,7 +29,7 @@ from app.models import Agent, Business, Conversation, Customer
 from app.services.escalation import open_escalation
 from app.services.sms import SmsResult
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("owner_phone_on_alert_list")]
 
 
 @pytest.fixture(autouse=True)
