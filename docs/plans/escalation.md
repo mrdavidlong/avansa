@@ -252,15 +252,11 @@ Each phase is useful on its own, and each ships as its own PR(s).
 
 ## Open decisions (need David)
 
-1. **Job runner for Phase 2 and PRD §8.5 follow-ups.** Recommendation:
-   **Railway cron calling an API endpoint every minute, which fires
-   Postgres rows whose `due_at` has passed.** No new vendor or account, it
-   fits "Postgres for everything," and one-minute precision is enough
-   (re-alerts at 10 min, missed-call texts at ~60s). Inngest gives retries
-   and a dashboard, but it's another service and account to run. Cost:
-   retries and job visibility are ours to build (a status column plus the
-   existing audit trail). Changing this means updating ARCHITECTURE's
-   "Inngest / Trigger.dev" line.
+1. ~~**Job runner.**~~ **Decided and shipped 2026-11-08:** the in-process
+   scheduler ported from the Avansa assistant (`app/services/scheduler.py`,
+   ARCHITECTURE "Scheduled jobs"). Railway cron and Supabase pg_cron were
+   rejected: they add a service or a database extension, and neither runs in
+   the SQLite test suite.
 2. **PRD updates.** Recommendation: add to PRD §11 the two escalation types,
    the people list with claiming, and "no callback time promised." Add to
    §13 a metric: "urgent escalations claimed within 15 min (business hours)."

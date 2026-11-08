@@ -65,6 +65,10 @@ Note: `main` already carries the config flags this needs —
 
 ## How to resurrect
 
+> **2026-11-08:** a general scheduler now exists (`app/services/scheduler.py`,
+> ARCHITECTURE "Scheduled jobs"). Don't revive `followup_dispatcher.py`'s own
+> loop: make each follow-up a scheduler `kind` instead, so there's one loop.
+
 **Recommended: rebuild the SMS module, reuse the rest.** Don't blindly apply the
 two conflicting files. Instead:
 

@@ -391,6 +391,16 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 
 ## Next up — Group B: reliability & correctness
 
+- **P2 — Check that Supabase's public data API can't read our tables**
+  (found 2026-11-08, unverified). No migration enables row-level security,
+  and the dashboard ships Supabase's public (anon) key to the browser. If the
+  prod project's Data API exposes the `public` schema, anyone with that key
+  could read customers, conversations and leads. Couldn't probe it: the
+  project in `web/app/.env.local` no longer resolves. Check in the Supabase
+  dashboard (Settings → API → exposed schemas, and the Security Advisor). Fix
+  either by removing `public` from the exposed schemas (the API connects
+  directly, not through the Data API) or by enabling RLS with no policies.
+
 9. **Booking minimum lead time (padding from "now")** — a slot shouldn't be
    bookable if it starts within the business's gap/travel-time window from the
    current moment. Today the gap only pads *between existing bookings*, not between
@@ -634,7 +644,10 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     is a channel on the recipient list, not its own feature). Effort:
     ~2-4 hours once the account/key exists; the code path is simple, the
     account signup is the only part that can't be done from here.
-28. **Appointment reminder SMS to the customer (e.g. "24h before").** Distinct
+28. **Appointment reminder SMS to the customer (e.g. "24h before").**
+    *(2026-11-08: the scheduler now exists, `app/services/scheduler.py`; the
+    "no scheduler" blocker below is gone. A reminder is a `scheduled_tasks`
+    kind.)* Distinct
     from owner notifications above — this texts the *customer*, not the
     owner, to reduce no-shows. The biggest of these three: this codebase has
     no scheduler/cron anywhere (confirmed 2026-09-28) — every existing
