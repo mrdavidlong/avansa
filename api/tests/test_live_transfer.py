@@ -593,3 +593,39 @@ async def test_ring_limits_stay_within_the_promise_to_the_caller() -> None:
     """At most three people, each rung under carrier no-answer forwarding (~20s): "a minute or two", no loops."""
     assert live_transfer.MAX_PEOPLE == 3
     assert live_transfer.RING_SECONDS < 20
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_step_4"),
+    [
+        pytest.param(
+            "off",
+            '4. Then call handoff_to_human with trigger "emergency" and a reason that says what is '
+            "happening, in a few words. If you're saving the job with create_lead in the same "
+            'conversation, set urgency "emergency" there instead',
+            id="off",
+        ),
+        pytest.param(
+            "always",
+            "If you're also saving the job with create_lead, leave its urgency \"normal\"",
+            id="on",
+        ),
+    ],
+)
+async def test_emergency_step_4_is_one_complete_line(
+    db: AsyncSession, mode: str, expected_step_4: str
+) -> None:
+    """Regression: the live-transfer branch once split step 4 so its second sentence started a new line.
+
+    With transfer on, an emergency lead would text everyone while their phones
+    ring, so the prompt says to leave the lead's urgency "normal".
+    """
+    await _setup(db, mode)
+    db.add(Agent(business_id=BIZ_ID, type="concierge", tone="warm", use_knowledge=False, voice_agent_enabled=True))
+    await db.commit()
+
+    prompt = (await AgentConfigService().render_vapi_assistant(str(BIZ_ID), db))["model"]["messages"][0]["content"]
+    step_4 = next(line for line in prompt.splitlines() if line.startswith("4. Then call"))
+
+    assert expected_step_4 in step_4
+    assert "\n If you're" not in prompt
