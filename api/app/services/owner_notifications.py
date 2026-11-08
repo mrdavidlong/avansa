@@ -39,11 +39,13 @@ from app.models import (
     AlertRecipient,
     Business,
     Conversation,
+    EscalationClaimLink,
     SmsDeliveryReceipt,
     User,
     business_notify_on,
 )
 from app.services.alert_recipients import can_email, can_text, list_recipients
+from app.services.claims import create_claim_link
 from app.services.email import send_email
 from app.services.sms import send_sms
 
@@ -61,6 +63,8 @@ _DELIVERY_FAILURES = frozenset({"undelivered", "failed"})
 # counts: in local dev nothing is configured, and that's not a failure to
 # fall back from.
 _REACHED_STATUSES = frozenset({"sent", "skipped_no_creds"})
+# Every alert channel; the default for notify_owner.
+ALL_CHANNELS: frozenset[str] = frozenset({"sms", "email"})
 # Email subject line per event (after the business name).
 _EVENT_SUBJECTS: dict[str, str] = {
     "escalation": "a customer needs a callback",
@@ -76,6 +80,9 @@ async def notify_owner(
     event: str,
     body: str,
     conversation_id: str | None = None,
+    *,
+    claim_conversation: Conversation | None = None,
+    channels: frozenset[str] = ALL_CHANNELS,
 ) -> None:
     """Best-effort alert for `event` to everyone on the business's alert list.
 
@@ -97,6 +104,12 @@ async def notify_owner(
         conversation_id: The conversation that triggered the alert, as held in
             `current_conversation_id`. May be None or a non-UUID Vapi call id,
             in which case the alert is sent but not recorded on a conversation.
+        claim_conversation: For an escalation, the escalated conversation:
+            each person's text and email then ends with their own "Take it"
+            claim link (app.services.claims). None sends `body` as is.
+        channels: Which channels to use now ("sms", "email"). After hours a
+            non-emergency goes out by email only and its texts are sent at
+            opening (app.services.escalation_jobs).
     """
     if not business_notify_on(business, event):
         return
@@ -104,13 +117,19 @@ async def notify_owner(
     # Groups this alert's entries in the trace, so a later failed-delivery
     # callback can tell whether the same alert already reached someone else.
     alert_id = uuid4().hex
-    records: list[dict[str, Any]] = [
-        await _text_one(db, business, event, body, recipient, alert_id)
-        for recipient in recipients
-        if can_text(recipient)
-    ]
-    email_recipients = [recipient for recipient in recipients if can_email(recipient)]
-    if email_recipients:
+    records: list[dict[str, Any]] = []
+    if "sms" in channels:
+        for recipient in recipients:
+            if can_text(recipient):
+                text = await _with_claim_link(db, body, claim_conversation, recipient)
+                records.append(await _text_one(db, business, event, text, recipient, alert_id))
+    email_recipients = [r for r in recipients if can_email(r)] if "email" in channels else []
+    if email_recipients and claim_conversation is not None:
+        # Each person needs their own claim link, so one email each.
+        for recipient in email_recipients:
+            text = await _with_claim_link(db, body, claim_conversation, recipient)
+            records.append(await _email_list(business, event, text, [recipient], alert_id))
+    elif email_recipients:
         records.append(await _email_list(business, event, body, email_recipients, alert_id))
 
     reached = any(record.get("status") in _REACHED_STATUSES for record in records)
@@ -133,9 +152,55 @@ async def notify_owner(
                 "body": body,
             }
             records.insert(0, failed_text)
-        failed_text.update(await _email_fallback(db, business, failed_text))
+        failed_text.update(await _email_fallback(db, business, failed_text, claim_conversation))
     for record in records:
         await _record_on_conversation(db, business, conversation_id, record)
+
+
+async def _with_claim_link(
+    db: AsyncSession,
+    body: str,
+    claim_conversation: Conversation | None,
+    recipient: AlertRecipient | None,
+) -> str:
+    """`body` plus this person's own "Take it" link, when the alert is for an escalation."""
+    if claim_conversation is None:
+        return body
+    return f"{body} Take it: {await create_claim_link(db, claim_conversation, recipient)}"
+
+
+async def notify_claimed(
+    db: AsyncSession,
+    business: Business,
+    conversation: Conversation,
+    claimer_link: EscalationClaimLink,
+    customer_name: str | None,
+) -> None:
+    """Tell everyone else who got this escalation's alert that it's been claimed.
+
+    Texts each person who was sent a claim link for this conversation, other
+    than the claimer, and who can still be texted. Recorded on the trace as
+    event "claimed". Never raises.
+    """
+    rows = await db.scalars(
+        select(EscalationClaimLink.recipient_id)
+        .where(
+            EscalationClaimLink.conversation_id == conversation.id,
+            EscalationClaimLink.recipient_id.is_not(None),
+        )
+        .distinct()
+    )
+    alerted_ids = {rid for rid in rows.all() if rid != claimer_link.recipient_id}
+    if not alerted_ids:
+        return
+    recipients = [r for r in await list_recipients(db, business.id) if r.id in alerted_ids]
+    who = customer_name or "the customer"
+    body = f"{business.name}: {claimer_link.recipient_name} is handling {who}. No need to call."
+    alert_id = uuid4().hex
+    for recipient in recipients:
+        if can_text(recipient):
+            record = await _text_one(db, business, "claimed", body, recipient, alert_id)
+            await _record_on_conversation(db, business, str(conversation.id), record)
 
 
 async def _text_one(
@@ -228,7 +293,10 @@ def _fallback_reason(record: dict[str, Any]) -> str:
 
 
 async def _email_fallback(
-    db: AsyncSession, business: Business, record: dict[str, Any]
+    db: AsyncSession,
+    business: Business,
+    record: dict[str, Any],
+    claim_conversation: Conversation | None = None,
 ) -> dict[str, Any]:
     """Email the alert to the owners because its text didn't reach them; returns the fallback_* fields.
 
@@ -239,6 +307,8 @@ async def _email_fallback(
         business: The alert's business.
         record: The alert's trace entry: its "body", "to", and send or
             delivery status explain what failed.
+        claim_conversation: The escalated conversation, when still open: the
+            email then carries an owner claim link.
 
     Returns:
         Fields to merge into the trace entry: fallback_channel ("email"),
@@ -247,6 +317,8 @@ async def _email_fallback(
     """
     recipients = await _owner_emails(db, business.id)
     alert_text = record.get("body") or "A customer escalation needs your attention. Open the Inbox."
+    if claim_conversation is not None and " Take it: " not in alert_text:
+        alert_text = await _with_claim_link(db, alert_text, claim_conversation, None)
     phone_line = f" to {record['to']}" if record.get("to") else ""
     text = (
         f"{alert_text}\n\n"
@@ -399,7 +471,12 @@ async def record_delivery_status(
         ):
             business = await db.get(Business, conv.business_id)
             if business is not None:
-                new_entry.update(await _email_fallback(db, business, new_entry))
+                still_open = (
+                    conv.escalation_status == "needs_review" and conv.escalation_handled_at is None
+                )
+                new_entry.update(
+                    await _email_fallback(db, business, new_entry, conv if still_open else None)
+                )
         updated_notifications.append(new_entry)
         updated = True
 

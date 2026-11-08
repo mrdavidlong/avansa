@@ -254,7 +254,7 @@ async def test_first_escalation_flags_the_conversation_and_alerts_once(
         "Billing question.",
     )
     assert len(bodies) == 1
-    assert bodies[0].startswith("Test HVAC: Jane needs a callback - Billing question. View: ")
+    assert bodies[0].startswith("Test HVAC: Jane needs a callback - Billing question. Take it: ")
 
 
 async def test_emergency_alert_is_marked_urgent(

@@ -198,6 +198,8 @@ class ConversationRead(ORMSchema):
     escalation_trigger: str | None = None  # customer_requested | agent_judgment | emergency
     escalation_reason: str | None = None  # the agent's own sentence; display only
     escalation_handled_at: datetime | None = None
+    escalation_claimed_by: str | None = None  # who took it via a claim link ("Tom")
+    escalation_claimed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -671,3 +673,39 @@ class EmergencyRulesWrite(BaseModel):
     """The owner's own list (replaces the vertical defaults); null goes back to the defaults."""
 
     rules: list[EmergencyRuleItem] | None = Field(default=None, max_length=30)
+
+
+# ── Claim page (public, token-authorized) ───────────────────────
+
+
+class ClaimMessage(BaseModel):
+    """One recent message, so the claimer knows what the customer said."""
+
+    sender_type: str  # customer | ai | owner
+    body: str
+    created_at: datetime | None
+
+
+class ClaimView(BaseModel):
+    """What the claim page shows. Customer details only while the escalation is open."""
+
+    business_name: str
+    # open: nobody has it | claimed: someone has it | closed: handled, or the link expired
+    status: Literal["open", "claimed", "closed"]
+    you: str  # the name this link was sent to ("Tom")
+    claimed_by: str | None = None
+    claimed_by_you: bool = False
+    customer_name: str | None = None
+    customer_phone: str | None = None  # E.164, for the "Call" button
+    reason: str | None = None
+    emergency: bool = False
+    channel: str | None = None  # phone | chat
+    recent_messages: list[ClaimMessage] = Field(default_factory=list)
+    inbox_url: str | None = None  # the conversation in the dashboard (needs a login)
+
+
+class ClaimResponse(ClaimView):
+    """The page after "I'll take it": the view plus what happened."""
+
+    # claimed | already_yours | taken | closed (app.services.claims.ClaimResult)
+    result: str

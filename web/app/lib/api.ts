@@ -199,6 +199,8 @@ export interface Conversation {
   escalation_trigger: EscalationTrigger | null;
   escalation_reason: string | null; // the agent's own sentence; display only
   escalation_handled_at: string | null;
+  escalation_claimed_by?: string | null; // who took it via a claim link ("Tom")
+  escalation_claimed_at?: string | null;
   created_at: string;
   updated_at: string;
 }

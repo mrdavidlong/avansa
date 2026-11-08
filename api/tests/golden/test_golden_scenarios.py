@@ -475,6 +475,10 @@ async def test_owner_alert_sms_is_intercepted_never_sent(monkeypatch: pytest.Mon
         return {**real_settings(booking_mode), "notification_phone": "+14255550999"}
 
     monkeypatch.setattr(fixtures_module, "business_settings", _with_owner_phone)
+    # The eval business keeps 9-5 weekday hours; after hours a non-emergency
+    # text is held for opening. This test is about interception, so it pins
+    # "open" rather than depending on when it runs.
+    monkeypatch.setattr("app.services.escalation.business_hours.is_open", lambda *_args: True)
     handoff = next(s for s in GOOD_SCRIPTS if s.scenario_id == "out_of_scope_handoff")
 
     with respx.mock(assert_all_called=False) as router:

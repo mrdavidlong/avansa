@@ -174,6 +174,7 @@ completely separate.
 | `bookings` | A scheduled appointment — a lead that got a real time on the calendar. |
 | `followups` | A planned outreach (reminder, missed-call recovery). Table + review API exist; automatic sending is not built (V1.5). |
 | `alert_recipients` | The people on a business's alert list, in order: channels, SMS consent (pending / granted / declined), and whether they take live emergency calls. See "Team alerts" in the status table. |
+| `escalation_claim_links` | One "Take it" link per person per escalation: a hash of the token, who it was for, when it expires. See "Conversation escalation". |
 | `scheduled_tasks` | Jobs set to run later (a `kind`, a due time, a payload), run by the in-process scheduler. `business_id` is null for jobs across all businesses. See [Scheduled jobs](#scheduled-jobs). |
 | `agents` | The AI's configuration for a business (personality, instructions, intake questions). One row per agent type; only `concierge` runs today. |
 | `knowledge_sources` | Documents/URLs the owner added for the agent to reference. |
@@ -1547,6 +1548,23 @@ Twilio `failed`/`undelivered` callback), `owner_notifications` emails the same
 alert to the business's `role="owner"` logins through `app/services/email.py`
 (Resend over httpx; a no-op until `RESEND_API_KEY` and `EMAIL_FROM` are set) and
 records `fallback_*` fields on the trace entry, shown on the conversation page.
+
+**Claiming, re-alerts and after-hours holding** (Phase 2.2, 2026-11-08). Each
+person's escalation text or email ends with their own "Take it:" link,
+`{FRONTEND_BASE_URL}/c/<token>` (`app/services/claims.py`; table
+`escalation_claim_links` keeps only a SHA-256 of the 32-byte token; a link
+works while the escalation is open, at most 7 days). The public page
+(`web/app/app/c/[token]`, API `GET/POST /api/v1/claims/{token}`) shows the
+customer, a Call button and the last few messages, but only while the
+escalation is open. "I'll take it" is one conditional UPDATE, so exactly one
+person wins (`conversations.escalation_claimed_by/_at/_via`), and everyone
+else who was alerted gets "Tom is handling Jane Doe". The Inbox shows the
+claim. `open_escalation` schedules one re-alert 10 minutes later (scheduler
+kind `escalation_realert`, skipped if claimed or handled). After hours
+(`app/services/business_hours.py`; unreadable hours count as open), a
+non-emergency is emailed now and its texts are held until opening (kind
+`escalation_held_alert`); emergencies always text now. A fresh escalation
+clears an old claim; an emergency upgrade keeps it.
 
 **Deliberate V1 limit:** only the live tools set this. A conversation the agent
 should have escalated but didn't — it judged wrong over the whole arc, the

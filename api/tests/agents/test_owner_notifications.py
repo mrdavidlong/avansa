@@ -10,6 +10,7 @@ tests never hit the network (same convention as test_send_booking_link.py).
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -157,10 +158,11 @@ async def test_handoff_notification_body_links_to_conversation(
 
     assert len(calls) == 1
     _, body = calls[0]
-    assert body == (
-        "Test HVAC: Eric needs a callback - Wants to reschedule a checkup. "
-        f"View: https://app.example.com/inbox/{conv.id}"
-    )
+    # One period after the reason, then this person's own claim link on the
+    # dashboard's domain (no doubled slash), with a long random token.
+    prefix = "Test HVAC: Eric needs a callback - Wants to reschedule a checkup. Take it: "
+    assert body.startswith(prefix)
+    assert re.fullmatch(r"https://app\.example\.com/c/[A-Za-z0-9_-]{40,}", body[len(prefix) :])
 
 
 async def test_handoff_skips_notification_without_owner_phone(
