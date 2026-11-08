@@ -201,6 +201,9 @@ export interface Conversation {
   escalation_handled_at: string | null;
   escalation_claimed_by?: string | null; // who took it via a claim link ("Tom")
   escalation_claimed_at?: string | null;
+  taken_over_by?: string | null; // who from the team is in the web chat with the customer
+  taken_over_at?: string | null;
+  visitor_seen_at?: string | null; // the chat widget's last check-in
   created_at: string;
   updated_at: string;
 }
@@ -210,6 +213,7 @@ export interface Message {
   conversation_id: string;
   direction: "in" | "out";
   sender_type: "customer" | "ai" | "owner";
+  sender_name?: string | null; // the person's name on a team reply in a taken-over chat
   body: string;
   tool_calls_json: Record<string, unknown> | null;
   created_at: string;
@@ -615,6 +619,20 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
 
     removeTeamUser: (userId: string) =>
       request<void>(`/api/v1/team/users/${userId}`, { method: "DELETE" }),
+
+    // Web chat takeover from the Inbox (api/app/api/v1/conversations.py).
+    takeOverChat: (conversationId: string) =>
+      request<Conversation>(`/api/v1/conversations/${conversationId}/takeover`, { method: "POST" }),
+
+    handBackChat: (conversationId: string) =>
+      request<Conversation>(`/api/v1/conversations/${conversationId}/handback`, { method: "POST" }),
+
+    // Replying takes the chat over first, so the AI and the person never both answer.
+    replyToChat: (conversationId: string, body: string) =>
+      request<Message>(`/api/v1/conversations/${conversationId}/reply`, {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      }),
 
     // Settings → Team & alerts (api/app/api/v1/alerts.py).
     listAlertRecipients: () => request<AlertRecipient[]>("/api/v1/alerts/recipients"),

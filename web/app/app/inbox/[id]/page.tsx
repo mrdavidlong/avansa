@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { type ConversationWithMessages, type Lead } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 import { EscalationToggle } from "@/components/escalation-toggle";
+import { ChatTakeover } from "@/components/chat-takeover";
 import { requireAuth } from "@/lib/require-auth";
 import { sentimentPresentation } from "@/lib/sentiment";
 
@@ -202,6 +203,15 @@ export default async function InboxConversationPage({
             </div>
           </CardHeader>
           <CardContent>
+            {conversation.channel === "chat" && (
+              <div className="mb-3">
+                <ChatTakeover
+                  conversationId={conversation.id}
+                  takenOverBy={conversation.taken_over_by ?? null}
+                  visitorSeenAt={conversation.visitor_seen_at ?? null}
+                />
+              </div>
+            )}
             {conversation.messages.length === 0 ? (
               <p className="py-8 text-center text-sm text-slate-400">
                 {conversation.channel === "phone"
@@ -225,7 +235,7 @@ export default async function InboxConversationPage({
                         {msg.sender_type === "ai"
                           ? "AI Agent"
                           : msg.sender_type === "owner"
-                            ? "Owner"
+                            ? (msg.sender_name ?? "Owner")
                             : "Customer"}
                       </span>
                       <div

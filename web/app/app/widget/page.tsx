@@ -31,7 +31,23 @@ function clampSize(
 
 interface Message {
   id: string;
-  role: "user" | "ai";
+  // user: the customer; ai: the assistant; human: a person from the team who
+  // took over the chat; notice: a line like "Tom joined the chat".
+  role: "user" | "ai" | "human" | "notice";
+  body: string;
+  senderName?: string; // for "human" messages
+}
+
+// How often the open widget checks for messages it didn't ask for: a team
+// member's replies after they take over the chat (api/app/api/v1/chat.py,
+// GET /chat/messages).
+const POLL_INTERVAL_MS = 3000;
+
+// One message from GET /chat/messages (app.schemas.ChatPolledMessage).
+interface PolledMessage {
+  id: string;
+  sender_type: "customer" | "ai" | "owner";
+  sender_name: string | null;
   body: string;
 }
 
@@ -78,6 +94,14 @@ function ChatWidget() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  // Who from the team has taken over the chat, if anyone. While set, the AI
+  // is silent and their replies arrive through polling.
+  // Kept in a ref (read by the polling loop), not state: nothing renders it.
+  const humanRef = useRef<string | null>(null);
+  // Server message ids already on screen, so polling never shows one twice.
+  const seenIds = useRef<Set<string>>(new Set());
+  // The poll cursor (the server's time from the last check).
+  const pollCursor = useRef<string | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -257,6 +281,55 @@ function ChatWidget() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  // While the chat is open, check for messages the widget didn't ask for: a
+  // team member's replies once they take over, or the AI's "nobody could
+  // join" note. Also tells the server the customer is still on the page.
+  useEffect(() => {
+    if (!open || !businessId || !conversationId) return;
+    let cancelled = false;
+    async function check() {
+      const query = new URLSearchParams({ business_id: businessId, conversation_id: conversationId! });
+      if (pollCursor.current) query.set("after", pollCursor.current);
+      try {
+        const res = await fetch(`${API_BASE}/api/v1/chat/messages?${query}`, { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          messages: PolledMessage[];
+          human: string | null;
+          server_time: string;
+        };
+        pollCursor.current = data.server_time;
+        const fresh = data.messages.filter((m) => !seenIds.current.has(m.id));
+        fresh.forEach((m) => seenIds.current.add(m.id));
+        const previous = humanRef.current;
+        humanRef.current = data.human;
+        const notices: Message[] = [];
+        if (data.human && data.human !== previous) {
+          notices.push({ id: crypto.randomUUID(), role: "notice", body: `${data.human} from the team joined the chat` });
+        } else if (!data.human && previous) {
+          notices.push({ id: crypto.randomUUID(), role: "notice", body: "You're back with the virtual assistant" });
+        }
+        const incoming: Message[] = fresh.map((m) => ({
+          id: m.id,
+          role: m.sender_type === "owner" ? "human" : "ai",
+          body: m.body,
+          senderName: m.sender_name ?? undefined,
+        }));
+        if (notices.length || incoming.length) {
+          setMessages((prev) => [...prev, ...notices, ...incoming]);
+        }
+      } catch {
+        // A missed check is retried on the next tick; nothing to show the customer.
+      }
+    }
+    void check();
+    const timer = setInterval(check, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [open, businessId, conversationId]);
+
   useEffect(() => {
     if (open) {
       inputRef.current?.focus();
@@ -284,12 +357,18 @@ function ChatWidget() {
         }),
       });
       if (!res.ok) throw new Error(`API error ${res.status}`);
-      const data = (await res.json()) as { reply: string; conversation_id: string };
+      const data = (await res.json()) as {
+        reply: string | null; // null while a person has taken over the chat
+        conversation_id: string;
+        message_ids: string[];
+        human: string | null;
+      };
+      data.message_ids.forEach((id) => seenIds.current.add(id));
       setConversationId(data.conversation_id);
-      setMessages((prev) => [
-        ...prev,
-        { id: crypto.randomUUID(), role: "ai", body: data.reply },
-      ]);
+      if (data.reply !== null) {
+        const reply = data.reply;
+        setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: "ai", body: reply }]);
+      }
     } catch {
       setMessages((prev) => [
         ...prev,
@@ -467,20 +546,33 @@ function ChatWidget() {
               background: "#fff",
             }}
           >
-            {messages.map((m) => (
+            {messages.map((m) =>
+              m.role === "notice" ? (
+                <div
+                  key={m.id}
+                  style={{ textAlign: "center", fontSize: 12, color: "#64748b", padding: "2px 0" }}
+                >
+                  {m.body}
+                </div>
+              ) : (
               <div
                 key={m.id}
                 style={{
                   display: "flex",
-                  justifyContent: m.role === "user" ? "flex-end" : "flex-start",
+                  flexDirection: "column",
+                  alignItems: m.role === "user" ? "flex-end" : "flex-start",
                 }}
               >
+                {m.role === "human" && m.senderName && (
+                  <div style={{ fontSize: 11, color: "#64748b", margin: "0 0 2px 4px" }}>{m.senderName}</div>
+                )}
                 <div
                   style={{
                     maxWidth: "80%",
                     padding: "9px 13px",
                     borderRadius: m.role === "user" ? "16px 16px 4px 16px" : "16px 16px 16px 4px",
-                    background: m.role === "user" ? "#143d92" : "#f1f5f9",
+                    background:
+                      m.role === "user" ? "#143d92" : m.role === "human" ? "#dcfce7" : "#f1f5f9",
                     color: m.role === "user" ? "#f1f5f9" : "#0b1a36",
                     fontSize: 14,
                     lineHeight: 1.5,
@@ -489,7 +581,8 @@ function ChatWidget() {
                   {renderBody(m.body)}
                 </div>
               </div>
-            ))}
+              ),
+            )}
             {loading && (
               <div style={{ display: "flex", justifyContent: "flex-start" }}>
                 <div

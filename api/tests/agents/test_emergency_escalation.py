@@ -21,7 +21,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.config import AgentConfigService
-from app.agents.context import current_business_id, current_conversation_id, db_session
+from app.agents.context import (
+    current_business_id,
+    current_conversation_id,
+    current_source,
+    db_session,
+)
 from app.agents.emergency import UNIVERSAL_RULES, EmergencyRule, business_emergency_rules
 from app.agents.tools.lead_tools import create_lead
 from app.agents.tools.messaging import handoff_to_human
@@ -82,6 +87,9 @@ class _ToolContext:
             (db_session, db),
             (current_business_id, str(business_id)),
             (current_conversation_id, str(conversation_id)),
+            # A phone call: these tests pin the phone wording (web chat
+            # offers to bring a person into the chat instead).
+            (current_source, "vapi_inbound"),
         ]
         self._tokens: list = []
 

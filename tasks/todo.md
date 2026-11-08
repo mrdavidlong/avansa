@@ -12,7 +12,8 @@ phase only on passing tests (happy path + edge cases). Paging calls excluded.
 - [x] Phase 2.1: alert list table + migration, consent (YES/STOP) + vCard, fan-out, Team & alerts tab, emergency rules editor
 - [x] Phase 2.1: merged (PR #85), prod migration verified (2 owners moved, consented)
 - [x] Phase 2.2: claim links + page, "X is handling it", re-alert if unclaimed, after-hours holding
-- [ ] Phase 2b: web chat takeover (claim page "Reply in chat", Inbox take over, widget polling)
+- [x] Phase 2.2: merged (PR #86), prod migration + claims API verified
+- [x] Phase 2b: web chat takeover (claim page "Reply in chat", Inbox take over, widget polling)
 - [ ] Phase 3: live transfer (in order, ≤3, 15s rings, heads-up text, fallback alert)
 - [ ] Docs: PRD §11/§13, ARCHITECTURE status, BACKLOG
 

@@ -154,6 +154,7 @@ class MessageRead(ORMSchema):
     conversation_id: UUID
     direction: Literal["in", "out"]
     sender_type: Literal["customer", "ai", "owner"]
+    sender_name: str | None = None  # the person's name on an "owner" reply ("Tom")
     body: str
     tool_calls_json: dict[str, Any] | None
     created_at: datetime
@@ -200,6 +201,9 @@ class ConversationRead(ORMSchema):
     escalation_handled_at: datetime | None = None
     escalation_claimed_by: str | None = None  # who took it via a claim link ("Tom")
     escalation_claimed_at: datetime | None = None
+    taken_over_by: str | None = None  # who is in the web chat with the customer ("Tom"), if anyone
+    taken_over_at: datetime | None = None
+    visitor_seen_at: datetime | None = None  # the chat widget's last check-in
     created_at: datetime
     updated_at: datetime
 
@@ -514,8 +518,34 @@ class ChatMessageRequest(BaseModel):
 
 
 class ChatMessageResponse(BaseModel):
-    reply: str
+    # The AI's reply; None while a person has taken over the chat (their
+    # replies arrive through GET /chat/messages instead).
+    reply: str | None
     conversation_id: str
+    # Ids of every message this turn saved (the greeting on a first turn, the
+    # customer's message, the reply), so the widget's polling won't show them twice.
+    message_ids: list[str] = Field(default_factory=list)
+    human: str | None = None  # who has taken over the chat, if anyone ("Tom")
+
+
+class ChatPolledMessage(BaseModel):
+    """One message the widget (or the person in the chat) hasn't shown yet."""
+
+    id: str
+    sender_type: str  # customer | ai | owner
+    sender_name: str | None = None  # the person's name for "owner" messages
+    body: str
+    created_at: datetime
+
+
+class ChatPollResponse(BaseModel):
+    """New messages for a chat, and whether a person is in it."""
+
+    messages: list[ChatPolledMessage]
+    human: str | None  # who has taken over the chat ("Tom"), or None when the AI is answering
+    # Pass back as `after` on the next check. Deliberately a little in the
+    # past (takeover.POLL_OVERLAP), so expect some ids you already have.
+    server_time: datetime
 
 
 # ── Overview ─────────────────────────────────────────────────────
@@ -702,6 +732,10 @@ class ClaimView(BaseModel):
     channel: str | None = None  # phone | chat
     recent_messages: list[ClaimMessage] = Field(default_factory=list)
     inbox_url: str | None = None  # the conversation in the dashboard (needs a login)
+    # Web chat takeover (Phase 2b):
+    customer_in_chat: bool = False  # the customer's chat widget checked in within the last 30s
+    taken_over_by: str | None = None  # who is in the chat with the customer, if anyone
+    in_chat_you: bool = False  # this link's person is the one in the chat
 
 
 class ClaimResponse(ClaimView):
@@ -709,3 +743,16 @@ class ClaimResponse(ClaimView):
 
     # claimed | already_yours | taken | closed (app.services.claims.ClaimResult)
     result: str
+
+
+class ClaimReply(BaseModel):
+    """A reply typed into the claim page's chat."""
+
+    body: str = Field(min_length=1, max_length=2000)
+
+
+
+class ChatReplyCreate(BaseModel):
+    """A reply typed into the Inbox's chat box."""
+
+    body: str = Field(min_length=1, max_length=2000)

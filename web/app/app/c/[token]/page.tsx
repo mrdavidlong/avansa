@@ -5,7 +5,7 @@
 // the authorization (api/app/api/v1/claims.py). Built for a phone, because
 // that's where people open it, often at night.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
@@ -23,7 +23,136 @@ interface ClaimView {
   channel: string | null; // phone | chat
   recent_messages: { sender_type: string; body: string; created_at: string | null }[];
   inbox_url: string | null;
+  customer_in_chat: boolean; // their chat widget checked in within the last 30s
+  taken_over_by: string | null; // who is in the chat with them
+  in_chat_you: boolean;
   result?: "claimed" | "already_yours" | "taken" | "closed";
+}
+
+// One chat message (app.schemas.ChatPolledMessage).
+interface ChatMessage {
+  id: string;
+  sender_type: string;
+  sender_name: string | null;
+  body: string;
+}
+
+// How often the open chat checks for the customer's new messages.
+const POLL_INTERVAL_MS = 3000;
+
+/** The live chat, once this person has joined: everything said, a reply box, and "Hand back to AI". */
+function LiveChat({ token, onLeft }: { token: string; onLeft: (view: ClaimView) => void }) {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const cursor = useRef<string | null>(null);
+  const seen = useRef<Set<string>>(new Set());
+  const listRef = useRef<HTMLUListElement>(null);
+  const base = `${API_BASE}/api/v1/claims/${encodeURIComponent(token)}`;
+
+  // Keep the newest message in view, like any chat.
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function check() {
+      const query = cursor.current ? `?after=${encodeURIComponent(cursor.current)}` : "";
+      try {
+        const res = await fetch(`${base}/messages${query}`, { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { messages: ChatMessage[]; server_time: string };
+        cursor.current = data.server_time;
+        const fresh = data.messages.filter((m) => !seen.current.has(m.id));
+        fresh.forEach((m) => seen.current.add(m.id));
+        if (fresh.length) setMessages((prev) => [...prev, ...fresh]);
+      } catch {
+        // Retried on the next tick.
+      }
+    }
+    void check();
+    const timer = setInterval(check, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [base]);
+
+  async function send() {
+    const body = draft.trim();
+    if (!body) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`${base}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Couldn't send.");
+      const sent = (await res.json()) as ChatMessage;
+      seen.current.add(sent.id);
+      setMessages((prev) => [...prev, sent]);
+      setDraft("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handBack() {
+    setBusy(true);
+    try {
+      const res = await fetch(`${base}/hand-back`, { method: "POST" });
+      if (res.ok) onLeft(await res.json());
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rounded-lg bg-white p-5 shadow-sm">
+      <h2 className="text-sm font-semibold text-slate-700">You&apos;re in the chat. The AI is paused.</h2>
+      <ul ref={listRef} className="mt-3 flex max-h-80 flex-col gap-2 overflow-y-auto">
+        {messages.map((m) => (
+          <li
+            key={m.id}
+            className={`max-w-[85%] rounded-lg px-3 py-2 text-sm ${
+              m.sender_type === "customer" ? "self-start bg-slate-100" : "self-end bg-emerald-50"
+            }`}
+          >
+            <span className="block text-xs text-slate-500">
+              {m.sender_type === "customer" ? "Customer" : m.sender_name ?? "AI"}
+            </span>
+            {m.body}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 flex gap-2">
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && !busy && send()}
+          placeholder="Type a reply…"
+          className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-base"
+        />
+        <button
+          onClick={send}
+          disabled={busy || !draft.trim()}
+          className="rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white disabled:opacity-50"
+        >
+          Send
+        </button>
+      </div>
+      {error && <p className="mt-2 text-xs text-red-700">{error}</p>}
+      <button onClick={handBack} disabled={busy} className="mt-3 text-sm text-slate-600 underline">
+        Hand back to AI
+      </button>
+    </div>
+  );
 }
 
 // "+12065550100" -> "(206) 555-0100"; other formats are shown as they are.
@@ -48,6 +177,22 @@ export default function ClaimPage({ params }: { params: { token: string } }) {
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [params.token]);
+
+  async function joinChat() {
+    setClaiming(true);
+    setError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/claims/${encodeURIComponent(params.token)}/join`, {
+        method: "POST",
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Couldn't join.");
+      setView(await res.json());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setClaiming(false);
+    }
+  }
 
   async function takeIt() {
     setClaiming(true);
@@ -140,7 +285,30 @@ export default function ClaimPage({ params }: { params: { token: string } }) {
               )}
             </div>
 
-            {view.recent_messages.length > 0 && (
+            {view.channel === "chat" && view.in_chat_you && (
+              <LiveChat token={params.token} onLeft={setView} />
+            )}
+            {view.channel === "chat" &&
+              !view.in_chat_you &&
+              view.taken_over_by === null &&
+              view.customer_in_chat &&
+              (view.status === "open" || view.claimed_by_you) && (
+                <button
+                  onClick={joinChat}
+                  disabled={claiming}
+                  className="rounded-lg bg-emerald-600 py-3 text-base font-semibold text-white disabled:opacity-50"
+                >
+                  Reply in chat (they&apos;re on the page now)
+                </button>
+              )}
+            {view.channel === "chat" && view.taken_over_by && !view.in_chat_you && (
+              <p className="text-sm text-slate-600">{view.taken_over_by} is in the chat with them.</p>
+            )}
+            {view.channel === "chat" && !view.customer_in_chat && !view.in_chat_you && (
+              <p className="text-sm text-slate-500">They&apos;ve left the chat, so call them instead.</p>
+            )}
+
+            {!view.in_chat_you && view.recent_messages.length > 0 && (
               <div className="rounded-lg bg-white p-5 shadow-sm">
                 <h2 className="text-sm font-semibold text-slate-700">
                   Latest from the {view.channel === "chat" ? "chat" : "call"}

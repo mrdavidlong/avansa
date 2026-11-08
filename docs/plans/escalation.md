@@ -5,7 +5,8 @@ fallback; see ARCHITECTURE "Conversation escalation"). **Phase 2.1 shipped
 2026-11-08** (the alert list, staff consent + contact card, Settings → Team &
 alerts with editable emergencies). **Phase 2.2 shipped 2026-11-08** (claim
 links and page, "X is handling it", one re-alert after 10 minutes, after-hours
-texts held until opening). Phases 2b and 3 in progress. Designed with David over 2026-11-07/08.
+texts held until opening). **Phase 2b shipped 2026-11-08** (web chat takeover
+from the claim page and the Inbox). Phase 3 in progress. Designed with David over 2026-11-07/08.
 The decisions below are Claude's recommendations, and David can override any
 of them. Phase 3 (live transfer) also needs a PRD scope sign-off before it's
 built. Live transfer is listed in ARCHITECTURE.md as V1.5, so the sign-off
