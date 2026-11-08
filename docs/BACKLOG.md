@@ -617,6 +617,8 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     `web/app/app/settings/settings-tabs.tsx` (`NotificationsTab`). Do this
     before or alongside #27 (email) since email is just a second channel on
     the same recipient list, not a separate settings surface.
+    **Superseded 2026-11-08:** folded into Phase 2 of
+    `docs/plans/escalation.md` (ordered list, claim link, staff consent).
 27. **Email notification channel via Resend.** No email-sending capability
     exists anywhere in this codebase today (confirmed 2026-09-28 — no
     SendGrid/SES/Postmark/fastapi-mail, nothing). Recommend Resend: simplest
@@ -773,6 +775,9 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     of its four recommendations (Resend via `notify.avansa.ai`; trigger on
     failed/undelivered callback + send-time failure; escalation only; owner
     login emails).
+    **Updated 2026-11-08:** planned as Phase 1 of `docs/plans/escalation.md`,
+    with two changes: the sender is `business.avansa.ai` in a separate Resend
+    team, and the recipient list moves to Phase 2.
 35. **Production evals: flag conversations the agent handled badly, say why,
     and route the fix to whoever owns it.** Raised 2026-09-30. Today the evals
     in `api/evals/` only grade *synthetic* conversations. On real
