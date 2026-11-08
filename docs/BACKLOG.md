@@ -391,6 +391,16 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 
 ## Next up — Group B: reliability & correctness
 
+- **P1 — Try live transfer on a real call before turning it on anywhere**
+  (2026-11-08). Phase 3 is unit-tested and its call script was walked through
+  locally, but no real call has gone through it. With David's phone: put him
+  on Mike's HVAC's alert list with "Takes live emergency calls", set Live
+  transfer to Always, call the AI line and say there's a gas smell. Check:
+  the intro plays; his phone rings from the Avansa line with a heads-up text;
+  the screening message plays and "1" connects; not pressing 1 moves on; with
+  nobody answering, the fallback plays and the urgent alert arrives. Also
+  confirm Vapi's call ends cleanly when the call is redirected (its
+  end-of-call report should still arrive).
 - **P2 — Agent invents "we only do residential" for commercial requests**
   (found 2026-11-08 in evals). In `out_of_scope_handoff`, gpt-4o opens with
   "We specialize in residential HVAC services" in about half the runs, on

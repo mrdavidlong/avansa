@@ -23,6 +23,7 @@ from sqlalchemy.orm import selectinload
 from app.agents.config import AgentConfigService
 from app.agents.context import (
     current_business_id,
+    current_call_sid,
     current_caller_number,
     current_conversation_id,
     current_source,
@@ -524,6 +525,7 @@ async def run_vapi_tool_call(
     db: AsyncSession,
     source: str = "vapi_inbound",
     caller_number: str | None = None,
+    call_sid: str | None = None,
 ) -> str:
     """Execute a single tool call dispatched by Vapi during a live call.
 
@@ -533,6 +535,8 @@ async def run_vapi_tool_call(
     ``caller_number`` is the caller-ID number from the webhook payload
     (``call.customer.number``), or None when caller ID is blocked. Tools use it
     when the caller says "this number" instead of reading one out.
+    ``call_sid`` is the call's Twilio CallSid (``call.phoneCallProviderId``),
+    which the live-transfer tool needs to redirect the call.
     """
     from app.agents.tools import (
         cancel_booking,
@@ -543,6 +547,7 @@ async def run_vapi_tool_call(
         reschedule_booking,
         search_knowledge,
         send_booking_link,
+        transfer_to_team,
         update_customer_contact,
         update_lead_change_request,
         update_lead_intake,
@@ -560,6 +565,7 @@ async def run_vapi_tool_call(
         "cancel_booking": cancel_booking,
         "send_booking_link": send_booking_link,
         "handoff_to_human": handoff_to_human,
+        "transfer_to_team": transfer_to_team,
     }
 
     tool_fn = tool_map.get(tool_name)
@@ -592,6 +598,7 @@ async def run_vapi_tool_call(
     token_conv = current_conversation_id.set(conversation_id)
     token_src = current_source.set(source)
     token_caller = current_caller_number.set(caller_number)
+    token_call_sid = current_call_sid.set(call_sid)
 
     try:
         run_config: RunnableConfig = {
@@ -609,3 +616,4 @@ async def run_vapi_tool_call(
         current_conversation_id.reset(token_conv)
         current_source.reset(token_src)
         current_caller_number.reset(token_caller)
+        current_call_sid.reset(token_call_sid)

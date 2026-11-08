@@ -164,6 +164,18 @@ _NOTIFY_EVENT_DEFAULTS: dict[str, bool] = {
 }
 
 
+# When the AI may ring the team live during a phone emergency or a request
+# for a person (docs/plans/escalation.md, Phase 3), from
+# settings_json.live_transfer. Off by default: it rings people's own phones.
+LIVE_TRANSFER_MODES: tuple[str, ...] = ("off", "after_hours", "always")
+
+
+def business_live_transfer(business: "Business | None") -> str:
+    """The business's live-transfer mode, one of LIVE_TRANSFER_MODES; "off" when unset or unknown."""
+    raw = ((business.settings_json or {}) if business else {}).get("live_transfer")
+    return raw if raw in LIVE_TRANSFER_MODES else "off"
+
+
 def business_notify_on(business: "Business | None", event: str) -> bool:
     """Whether the owner has opted into real-time SMS for `event`.
 

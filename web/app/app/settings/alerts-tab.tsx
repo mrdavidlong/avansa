@@ -14,6 +14,8 @@ import {
   type Business,
   type EmergencyRule,
   type EmergencyRules,
+  type LiveTransferMode,
+  type LiveTransferSetting,
 } from "@/lib/api";
 
 // Mirrors app.models.NOTIFY_EVENTS on the backend — keep the two in sync.
@@ -137,7 +139,7 @@ function PersonForm({
           />
           Email alerts
         </label>
-        <label className="flex items-center gap-1.5" title="Coming soon: the AI will put emergency callers through to these people, in list order.">
+        <label className="flex items-center gap-1.5" title="During a phone emergency the AI can ring these people, in list order (see below).">
           <input
             type="checkbox"
             checked={value.takes_live_calls}
@@ -545,6 +547,66 @@ function EmergencyRulesSection({ live }: { live: boolean }) {
   );
 }
 
+const LIVE_TRANSFER_OPTIONS: { value: LiveTransferMode; label: string }[] = [
+  { value: "off", label: "Off: take a message and alert the team" },
+  { value: "after_hours", label: "After hours only" },
+  { value: "always", label: "Always" },
+];
+
+function LiveTransferSection({ live }: { live: boolean }) {
+  const [setting, setSetting] = useState<LiveTransferSetting | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.getLiveTransfer().then(setSetting).catch((e) => setError(apiErrorMessage(e)));
+  }, []);
+
+  async function choose(mode: LiveTransferMode) {
+    setBusy(true);
+    setError(null);
+    try {
+      setSetting(await api.setLiveTransfer(mode));
+    } catch (e) {
+      setError(apiErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="flex flex-col gap-2 text-sm">
+      <h3 className="text-sm font-semibold text-slate-800">Put emergency callers through live</h3>
+      <p className="text-xs text-slate-500">
+        On a phone call, when a caller has an emergency or asks for a person, the AI rings the
+        people marked &ldquo;Takes live emergency calls&rdquo;, in list order, up to three, 15 seconds
+        each. Whoever picks up hears who&apos;s calling and why, and presses 1 to take it. If nobody
+        does, the caller is told the team was alerted and everyone gets an urgent alert.
+      </p>
+      <select
+        value={setting?.mode ?? "off"}
+        onChange={(e) => choose(e.target.value as LiveTransferMode)}
+        disabled={!live || busy || setting === null}
+        className={`${INPUT_CLASS} w-fit`}
+      >
+        {LIVE_TRANSFER_OPTIONS.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      {setting && (
+        <span className="text-xs text-slate-500">
+          {setting.people === 0
+            ? "Nobody on the list takes live calls yet."
+            : `${setting.people} ${setting.people === 1 ? "person" : "people"} would be rung.`}
+        </span>
+      )}
+      {error && <p className="text-xs text-red-700">{error}</p>}
+    </section>
+  );
+}
+
 export function AlertsTab({
   initialBusiness,
   live,
@@ -568,6 +630,7 @@ export function AlertsTab({
             onBusinessChange={onBusinessChange}
           />
           <EmergencyRulesSection live={live} />
+          <LiveTransferSection live={live} />
         </div>
       </CardContent>
     </Card>

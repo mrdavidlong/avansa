@@ -14,8 +14,10 @@ phase only on passing tests (happy path + edge cases). Paging calls excluded.
 - [x] Phase 2.2: claim links + page, "X is handling it", re-alert if unclaimed, after-hours holding
 - [x] Phase 2.2: merged (PR #86), prod migration + claims API verified
 - [x] Phase 2b: web chat takeover (claim page "Reply in chat", Inbox take over, widget polling)
-- [ ] Phase 3: live transfer (in order, ≤3, 15s rings, heads-up text, fallback alert)
-- [ ] Docs: PRD §11/§13, ARCHITECTURE status, BACKLOG
+- [x] Phase 2b: merged (PR #87, CI rerun after a GitHub 504 outage), prod migration verified
+- [x] Phase 3: live transfer (in order, ≤3, 15s rings, heads-up text, call screening, fallback alert), off by default
+- [ ] Phase 3: real-call test with David's phone (BACKLOG P1) before enabling for anyone
+- [ ] Docs: PRD §11/§13 (escalation types, list + claiming, no time promise, claim-time metric)
 
 ---
 

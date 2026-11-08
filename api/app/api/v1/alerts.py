@@ -8,6 +8,8 @@
   POST   /api/v1/alerts/recipients/{id}/request-consent → re-send "Reply YES" (owner only)
   GET    /api/v1/alerts/emergency-rules                 → the emergency list the agent uses
   PUT    /api/v1/alerts/emergency-rules                 → set the owner's own list (owner only)
+  GET    /api/v1/alerts/live-transfer                   → when the AI may ring the team live
+  PUT    /api/v1/alerts/live-transfer                   → change it (owner only)
   GET    /api/v1/alerts/{business_id}/contact.vcf       → public contact card (no auth)
 
 Tenant isolation: every query is scoped by the caller's `business_id`. The
@@ -32,9 +34,8 @@ from app.agents.emergency import (
     business_emergency_rules,
 )
 from app.core.auth import AuthUser, get_current_user, require_owner
-from app.core.config import settings
 from app.core.database import get_db
-from app.models import MAX_ALERT_RECIPIENTS, AlertRecipient, Business
+from app.models import MAX_ALERT_RECIPIENTS, AlertRecipient, Business, business_live_transfer
 from app.schemas import (
     AlertRecipientOrder,
     AlertRecipientRead,
@@ -42,8 +43,15 @@ from app.schemas import (
     EmergencyRuleItem,
     EmergencyRulesRead,
     EmergencyRulesWrite,
+    LiveTransferSetting,
 )
-from app.services.alert_recipients import contact_card, list_recipients, request_consent
+from app.services.alert_recipients import (
+    contact_card,
+    list_recipients,
+    own_numbers,
+    request_consent,
+)
+from app.services.live_transfer import people_to_ring
 from app.services.sms import normalize_e164
 
 log = structlog.get_logger()
@@ -56,22 +64,6 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 def _invalid(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail)
-
-
-def _own_numbers(business: Business) -> set[str]:
-    """The business's own lines and Avansa's numbers: never valid live-transfer targets.
-
-    Many businesses forward unanswered calls on their main line to Avansa. A
-    transfer to that line would ring, go unanswered, forward back to Avansa,
-    and the AI would answer its own transfer (docs/plans/escalation.md, "No
-    transfer loops").
-    """
-    raw = [
-        business.business_phone,
-        (business.settings_json or {}).get("vapi_phone_number"),
-        settings.twilio_from_number,
-    ]
-    return {number for number in (normalize_e164(str(r)) for r in raw if r) if number}
 
 
 async def _validated(
@@ -101,7 +93,7 @@ async def _validated(
     if body.takes_live_calls:
         if phone is None:
             raise _invalid("Taking live emergency calls needs a phone number.")
-        if phone in _own_numbers(business):
+        if phone in own_numbers(business):
             raise _invalid(
                 "Live calls must go to a personal cell, not the business line or an Avansa "
                 "number: a transfer there can loop back to the AI."
@@ -303,14 +295,60 @@ async def set_emergency_rules(
         ]
     business.settings_json = settings_json
     await db.flush()
-    if settings_json.get("vapi_assistant_id"):
-        try:
-            await AgentConfigService().deploy_to_vapi(str(business.id), db)
-        except Exception as exc:
-            log.error(
-                "emergency_rules.vapi_redeploy_failed", business_id=str(business.id), error=str(exc)
-            )
+    await _redeploy_voice(db, business, "emergency_rules")
     return _rules_read(business)
+
+
+async def _redeploy_voice(db: AsyncSession, business: Business, why: str) -> None:
+    """Push the changed prompt/tools to the phone assistant; a failure is logged, not raised.
+
+    Web chat renders the prompt per message, so it's already current; only
+    the phone assistant keeps a copy on Vapi's side.
+    """
+    if not (business.settings_json or {}).get("vapi_assistant_id"):
+        return
+    try:
+        await AgentConfigService().deploy_to_vapi(str(business.id), db)
+    except Exception as exc:
+        log.error(
+            "alerts.vapi_redeploy_failed", business_id=str(business.id), why=why, error=str(exc)
+        )
+
+
+@router.get("/live-transfer", response_model=LiveTransferSetting)
+async def get_live_transfer(
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> LiveTransferSetting:
+    """When the AI may put a caller through to the team, and how many people it would ring."""
+    business = await _business(db, user)
+    return LiveTransferSetting(
+        mode=business_live_transfer(business),
+        people=len(await people_to_ring(db, business)),
+    )
+
+
+@router.put("/live-transfer", response_model=LiveTransferSetting)
+async def set_live_transfer(
+    body: LiveTransferSetting,
+    user: AuthUser = Depends(require_owner),
+    db: AsyncSession = Depends(get_db),
+) -> LiveTransferSetting:
+    """Turn live transfer off, on after hours, or always on. Redeploys the phone assistant (its tools change).
+
+    Errors: 422 when turning it on with nobody on the list who takes live calls.
+    """
+    business = await _business(db, user)
+    people = len(await people_to_ring(db, business))
+    if body.mode != "off" and people == 0:
+        raise _invalid(
+            'Nobody on the alert list takes live calls yet. Tick "Takes live emergency calls" '
+            "for at least one person with a personal cell."
+        )
+    business.settings_json = {**(business.settings_json or {}), "live_transfer": body.mode}
+    await db.flush()
+    await _redeploy_voice(db, business, "live_transfer")
+    return LiveTransferSetting(mode=body.mode, people=people)
 
 
 @router.get("/{business_id}/contact.vcf")
