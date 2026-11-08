@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import structlog
 from sqlalchemy import select
@@ -36,13 +36,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
     FALLBACK_EVENTS,
     OWNER_NOTIFICATIONS_KEY,
+    AlertRecipient,
     Business,
     Conversation,
     SmsDeliveryReceipt,
     User,
-    business_notification_phone,
     business_notify_on,
 )
+from app.services.alert_recipients import can_email, can_text, list_recipients
 from app.services.email import send_email
 from app.services.sms import send_sms
 
@@ -56,6 +57,17 @@ _TERMINAL_DELIVERY_STATUSES = frozenset({"delivered", "undelivered", "failed"})
 _SEND_TIME_FAILURES = frozenset({"error", "invalid_number", "opted_out"})
 # Twilio delivery statuses that mean an accepted text never arrived.
 _DELIVERY_FAILURES = frozenset({"undelivered", "failed"})
+# Send statuses that count as "the alert reached someone". skipped_no_creds
+# counts: in local dev nothing is configured, and that's not a failure to
+# fall back from.
+_REACHED_STATUSES = frozenset({"sent", "skipped_no_creds"})
+# Email subject line per event (after the business name).
+_EVENT_SUBJECTS: dict[str, str] = {
+    "escalation": "a customer needs a callback",
+    "booking": "new booking",
+    "lead": "new lead",
+    "every_conversation": "new conversation",
+}
 
 
 async def notify_owner(
@@ -65,51 +77,88 @@ async def notify_owner(
     body: str,
     conversation_id: str | None = None,
 ) -> None:
-    """Best-effort SMS to the owner for `event`, if opted in and a phone is set.
+    """Best-effort alert for `event` to everyone on the business's alert list.
 
-    A failed or skipped SMS never raises — it must not break the
-    customer-facing flow that triggered it (escalation, booking, lead
-    capture). Failures are logged and recorded in the conversation trace, not
-    surfaced to the caller.
+    Texts every person who can be texted (SMS on, number on file, replied
+    YES) and emails every person who chose email, all at once. For an
+    escalation that reached nobody (no one on the list, or every text failed
+    at send time), it falls back to emailing the owner logins.
+
+    Never raises: a failed send must not break the customer-facing flow that
+    triggered it (escalation, booking, lead capture). Each attempt is logged
+    and recorded on the conversation's alert trace.
 
     Args:
         db: Active session.
-        business: The business whose owner to notify.
-        event: One of app.models.NOTIFY_EVENTS — gates against the owner's
-            per-event opt-in (business_notify_on).
-        body: The SMS text to send.
+        business: The business whose team to alert.
+        event: One of app.models.NOTIFY_EVENTS; gated by the business's
+            per-event setting (business_notify_on).
+        body: The alert text (plain ASCII; see the module docstring).
         conversation_id: The conversation that triggered the alert, as held in
-            `current_conversation_id` — may be None or a non-UUID Vapi call id,
+            `current_conversation_id`. May be None or a non-UUID Vapi call id,
             in which case the alert is sent but not recorded on a conversation.
     """
     if not business_notify_on(business, event):
         return
-    phone = business_notification_phone(business)
-    if phone is None:
-        if event not in FALLBACK_EVENTS:
-            return
-        # No alert phone at all: an escalation must still reach someone.
-        record: dict[str, Any] = {
-            "event": event,
-            "to": None,
-            "sent_at": datetime.now(UTC).isoformat(),
-            "status": "no_phone",
-            "sid": None,
-            "error": None,
-            "body": body,
-        }
-        record.update(await _email_fallback(db, business, record))
+    recipients = await list_recipients(db, business.id)
+    # Groups this alert's entries in the trace, so a later failed-delivery
+    # callback can tell whether the same alert already reached someone else.
+    alert_id = uuid4().hex
+    records: list[dict[str, Any]] = [
+        await _text_one(db, business, event, body, recipient, alert_id)
+        for recipient in recipients
+        if can_text(recipient)
+    ]
+    email_recipients = [recipient for recipient in recipients if can_email(recipient)]
+    if email_recipients:
+        records.append(await _email_list(business, event, body, email_recipients, alert_id))
+
+    reached = any(record.get("status") in _REACHED_STATUSES for record in records)
+    if event in FALLBACK_EVENTS and not reached:
+        # Nobody on the list could be reached: an escalation must still reach
+        # someone. The fallback rides on the first failed text's entry, or on
+        # a "no_phone" entry when no text was even attempted.
+        failed_text = next((r for r in records if r.get("channel") == "sms"), None)
+        if failed_text is None:
+            failed_text = {
+                "alert_id": alert_id,
+                "event": event,
+                "channel": "sms",
+                "recipient": None,
+                "to": None,
+                "sent_at": datetime.now(UTC).isoformat(),
+                "status": "no_phone",
+                "sid": None,
+                "error": None,
+                "body": body,
+            }
+            records.insert(0, failed_text)
+        failed_text.update(await _email_fallback(db, business, failed_text))
+    for record in records:
         await _record_on_conversation(db, business, conversation_id, record)
-        return
-    record = {
+
+
+async def _text_one(
+    db: AsyncSession,
+    business: Business,
+    event: str,
+    body: str,
+    recipient: AlertRecipient,
+    alert_id: str,
+) -> dict[str, Any]:
+    """Text one person on the list; returns their trace entry (never raises)."""
+    record: dict[str, Any] = {
+        "alert_id": alert_id,
         "event": event,
-        "to": phone,
+        "channel": "sms",
+        "recipient": recipient.name,
+        "to": recipient.phone,
         "sent_at": datetime.now(UTC).isoformat(),
         # Kept so a later failed-delivery callback can email the same text.
         "body": body,
     }
     try:
-        result = await send_sms(db, phone, body)
+        result = await send_sms(db, recipient.phone or "", body)
         record.update(status=result.status, sid=result.sid, error=result.error)
         # "event" is structlog's own reserved kwarg for the log line's first
         # positional arg — naming ours the same collides ("multiple values for
@@ -128,9 +177,31 @@ async def notify_owner(
             notify_event=event,
             error=str(exc),
         )
-    if event in FALLBACK_EVENTS and record.get("status") in _SEND_TIME_FAILURES:
-        record.update(await _email_fallback(db, business, record))
-    await _record_on_conversation(db, business, conversation_id, record)
+    return record
+
+
+async def _email_list(
+    business: Business,
+    event: str,
+    body: str,
+    recipients: list[AlertRecipient],
+    alert_id: str,
+) -> dict[str, Any]:
+    """Email the alert to everyone who chose email, in one message; returns its trace entry."""
+    addresses = [recipient.email or "" for recipient in recipients]
+    subject = f"{business.name}: {_EVENT_SUBJECTS.get(event, 'Avansa alert')}"
+    result = await send_email(addresses, subject, body)
+    return {
+        "alert_id": alert_id,
+        "event": event,
+        "channel": "email",
+        "recipient": ", ".join(recipient.name for recipient in recipients),
+        "to": ", ".join(address for address in addresses if address),
+        "sent_at": datetime.now(UTC).isoformat(),
+        "status": result.status,
+        "sid": None,
+        "error": result.error,
+    }
 
 
 async def _owner_emails(db: AsyncSession, business_id: UUID) -> list[str]:
@@ -144,7 +215,7 @@ async def _owner_emails(db: AsyncSession, business_id: UUID) -> list[str]:
 def _fallback_reason(record: dict[str, Any]) -> str:
     """Why the text didn't reach the owner, in a few plain words for the email."""
     if record.get("status") == "no_phone":
-        return "no alert phone number is set in Settings"
+        return "nobody on your alert list can get texts yet (add a phone, or ask them to reply YES)"
     if record.get("delivery_status") in _DELIVERY_FAILURES:
         code = record.get("delivery_error_code")
         return f"the carrier reported it {record['delivery_status']}" + (
@@ -180,7 +251,7 @@ async def _email_fallback(
     text = (
         f"{alert_text}\n\n"
         f"We tried to text this alert{phone_line}, but it didn't reach you: {_fallback_reason(record)}. "
-        "You can check your alert phone in Settings > Notifications."
+        "You can check your alert list in Settings > Team & alerts."
     )
     subject = f"{business.name}: a customer needs a callback (alert text didn't reach you)"
     try:
@@ -239,6 +310,27 @@ async def _record_on_conversation(
         db.add(SmsDeliveryReceipt(sid=record["sid"], conversation_id=conv.id))
     # Flush now so a later db.refresh(conv) in the calling tool can't discard it.
     await db.flush()
+
+
+def _alert_already_covered(notifications: list[dict[str, Any]], failed: dict[str, Any]) -> bool:
+    """True when the alert `failed` belongs to already reached someone, or already fell back to email.
+
+    One alert goes to several people. If Tom's text failed but Sara's was
+    delivered, or the owners were already emailed for it, another email adds
+    nothing. Entries from before alerts had an `alert_id` count only themselves.
+    """
+    if failed.get("fallback_status"):
+        return True
+    alert_id = failed.get("alert_id")
+    if alert_id is None:
+        return False
+    siblings = [n for n in notifications if n.get("alert_id") == alert_id and n is not failed]
+    return any(
+        n.get("fallback_status")
+        or n.get("delivery_status") == "delivered"
+        or (n.get("channel") == "email" and n.get("status") == "sent")
+        for n in siblings
+    )
 
 
 async def record_delivery_status(
@@ -303,7 +395,7 @@ async def record_delivery_status(
         if (
             delivery_status in _DELIVERY_FAILURES
             and entry.get("event") in FALLBACK_EVENTS
-            and not entry.get("fallback_status")
+            and not _alert_already_covered(notifications, entry)
         ):
             business = await db.get(Business, conv.business_id)
             if business is not None:

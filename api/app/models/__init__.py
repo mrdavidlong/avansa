@@ -140,12 +140,10 @@ def business_booking_link_url(business: "Business | None") -> str | None:
     return url or None
 
 
-# Real-time SMS alerts to the business owner. Stored flat under settings_json
-# (notification_phone, notify_on_*) — same single-source-of-truth pattern as
-# booking_mode, and no DB migration: these are just new keys in the existing
-# JSONB blob. Safe by construction even before any business opts in: an unset
-# notification_phone means business_notification_phone() returns None, and
-# notify_owner() no-ops on a None phone regardless of the toggle values.
+# Which events alert the team, stored flat under settings_json (notify_on_*),
+# the same pattern as booking_mode. Who gets them, and how, is the
+# alert_recipients table (AlertRecipient); the old single
+# settings_json.notification_phone was migrated into it on 2026-11-08.
 DEFAULT_NOTIFY_ON_ESCALATION = True
 DEFAULT_NOTIFY_ON_BOOKING = True
 DEFAULT_NOTIFY_ON_LEAD = True
@@ -166,20 +164,6 @@ _NOTIFY_EVENT_DEFAULTS: dict[str, bool] = {
 }
 
 
-def business_notification_phone(business: "Business | None") -> str | None:
-    """The owner's personal cell for real-time SMS alerts, or None if unset.
-
-    Stored at settings_json.notification_phone, set from Settings →
-    Notifications. Distinct from Business.business_phone, which is the
-    business's own public/forwarding line — not necessarily a phone anyone
-    carries around to read a text.
-    """
-    if business is None:
-        return None
-    phone = ((business.settings_json or {}).get("notification_phone") or "").strip()
-    return phone or None
-
-
 def business_notify_on(business: "Business | None", event: str) -> bool:
     """Whether the owner has opted into real-time SMS for `event`.
 
@@ -187,8 +171,8 @@ def business_notify_on(business: "Business | None", event: str) -> bool:
     documented default rather than False, so existing businesses get the
     trust-critical alerts (escalation/booking/lead) without a Settings visit;
     "every_conversation" defaults off since it's the noisy one. Whether
-    anything actually sends still depends on business_notification_phone()
-    being set — this function only answers "would the owner want it."
+    anything actually sends still depends on who is on the alert list
+    (AlertRecipient); this function only answers "would the owner want it."
     """
     if business is None or event not in _NOTIFY_EVENT_DEFAULTS:
         return False
@@ -227,6 +211,49 @@ class User(Base, UUIDPKMixin, TimestampMixin):
     platform_admin: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+
+
+# ── Alert recipients ────────────────────────────────────────────
+
+# sms_consent values. A person the owner adds must reply YES before getting
+# any alert text (A2P 10DLC consent): pending until then, granted after,
+# declined after STOP.
+ALERT_SMS_CONSENT_STATES: tuple[str, ...] = ("pending", "granted", "declined")
+# The most people one business can put on its alert list.
+MAX_ALERT_RECIPIENTS = 10
+
+
+class AlertRecipient(Base, UUIDPKMixin, TimestampMixin):
+    """One person on a business's alert list: who gets escalation and other alerts, and how.
+
+    Why a list: a crew has an owner, a dispatcher and techs, and each wants
+    alerts differently. Alerts go to everyone at once; a live transfer
+    (Phase 3) rings, in `position` order, only those with `takes_live_calls`
+    (docs/plans/escalation.md, "One ordered list of people per business").
+    Replaces the single `settings_json.notification_phone`.
+    """
+
+    __tablename__ = "alert_recipients"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    # Order on the list, 0 first. Live transfers ring in this order.
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)  # "Mike", "Sara (dispatch)"
+    # E.164 mobile number, normalized when saved; None for an email-only person.
+    phone: Mapped[str | None] = mapped_column(String(20), index=True)
+    email: Mapped[str | None] = mapped_column(String(255))
+    sms_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    email_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Rung for live emergency transfers (Phase 3). Must be a personal cell,
+    # never the business's own forwarding line (a transfer loop).
+    takes_live_calls: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # One of ALERT_SMS_CONSENT_STATES; texts go only when "granted".
+    sms_consent: Mapped[str] = mapped_column(String(10), nullable=False, default="pending")
+    sms_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the last "Reply YES" request was texted, so the UI can say "sent 5 min ago".
+    consent_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 # ── Customers ───────────────────────────────────────────────────

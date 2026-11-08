@@ -177,7 +177,7 @@ async def clear_opt_out(db: AsyncSession, phone: str, from_number: str | None) -
 # ── Sending ─────────────────────────────────────────────────────
 
 
-async def send_sms(db: AsyncSession, to: str, body: str) -> SmsResult:
+async def send_sms(db: AsyncSession, to: str, body: str, media_url: str | None = None) -> SmsResult:
     """Send one SMS from the shared Avansa number, honoring opt-outs.
 
     The opt-out check runs before the credential check so the rule holds
@@ -191,6 +191,8 @@ async def send_sms(db: AsyncSession, to: str, body: str) -> SmsResult:
         db: Active session, used to consult the opt-out ledger.
         to: Destination number, any format; normalized to E.164.
         body: Message text.
+        media_url: Optional public URL of one attachment (e.g. a vCard),
+            which makes the text an MMS.
 
     Returns:
         SmsResult — only status="sent" means it actually went out.
@@ -214,6 +216,8 @@ async def send_sms(db: AsyncSession, to: str, body: str) -> SmsResult:
 
     url = f"{_TWILIO_API_BASE}/Accounts/{account_sid}/Messages.json"
     data = {"To": normalized, "From": from_number, "Body": body}
+    if media_url:
+        data["MediaUrl"] = media_url
     if settings.webhook_url:
         # Lets /api/v1/sms/status learn delivered/undelivered/failed after
         # Twilio accepts the message. Harmless when nothing is tracking this

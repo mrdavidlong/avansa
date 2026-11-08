@@ -240,6 +240,39 @@ export interface OwnerNotification {
   fallback_at?: string | null;
 }
 
+// One person on the business's alert list (api/app/models AlertRecipient).
+export interface AlertRecipient {
+  id: string;
+  position: number; // order on the list; live transfers ring in this order
+  name: string;
+  phone: string | null; // E.164
+  email: string | null;
+  sms_enabled: boolean;
+  email_enabled: boolean;
+  takes_live_calls: boolean;
+  // pending: waiting for their YES reply; granted: replied YES; declined: replied STOP
+  sms_consent: "pending" | "granted" | "declined";
+  sms_consent_at: string | null;
+  consent_requested_at: string | null; // when the last "Reply YES" text went out
+}
+
+export type AlertRecipientInput = Pick<
+  AlertRecipient,
+  "name" | "phone" | "email" | "sms_enabled" | "email_enabled" | "takes_live_calls"
+>;
+
+// One emergency situation and the fixed safety words the AI reads out.
+export interface EmergencyRule {
+  symptom: string;
+  safety: string | null;
+}
+
+export interface EmergencyRules {
+  universal: EmergencyRule[]; // always on, not editable
+  rules: EmergencyRule[]; // this business's list (or its industry defaults)
+  is_default: boolean; // true when `rules` are the industry defaults
+}
+
 export interface ConversationWithMessages extends Conversation {
   system_prompt: string | null;
   state_json: Record<string, unknown>;
@@ -580,6 +613,44 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
 
     removeTeamUser: (userId: string) =>
       request<void>(`/api/v1/team/users/${userId}`, { method: "DELETE" }),
+
+    // Settings → Team & alerts (api/app/api/v1/alerts.py).
+    listAlertRecipients: () => request<AlertRecipient[]>("/api/v1/alerts/recipients"),
+
+    addAlertRecipient: (data: AlertRecipientInput) =>
+      request<AlertRecipient>("/api/v1/alerts/recipients", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+
+    updateAlertRecipient: (id: string, data: AlertRecipientInput) =>
+      request<AlertRecipient>(`/api/v1/alerts/recipients/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }),
+
+    removeAlertRecipient: (id: string) =>
+      request<void>(`/api/v1/alerts/recipients/${id}`, { method: "DELETE" }),
+
+    reorderAlertRecipients: (ids: string[]) =>
+      request<AlertRecipient[]>("/api/v1/alerts/recipients/order", {
+        method: "PUT",
+        body: JSON.stringify({ ids }),
+      }),
+
+    resendAlertConsent: (id: string) =>
+      request<AlertRecipient>(`/api/v1/alerts/recipients/${id}/request-consent`, {
+        method: "POST",
+      }),
+
+    getEmergencyRules: () => request<EmergencyRules>("/api/v1/alerts/emergency-rules"),
+
+    // `rules: null` goes back to the industry defaults.
+    setEmergencyRules: (rules: EmergencyRule[] | null) =>
+      request<EmergencyRules>("/api/v1/alerts/emergency-rules", {
+        method: "PUT",
+        body: JSON.stringify({ rules }),
+      }),
 
     listIntegrations: () =>
       request<Integration[]>("/api/v1/integrations"),

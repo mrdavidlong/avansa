@@ -46,7 +46,7 @@ def _future_local_utc(local_hour: int, *, weekday: int, days_ahead: int = 7) -> 
     return local_tz.localize(datetime.combine(d, time(local_hour, 0))).astimezone(UTC)
 
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("owner_phone_on_alert_list")]
 
 # Alert templates must stay ASCII: one em dash flips the SMS to UCS-2 and
 # roughly doubles its segment count (see app.services.owner_notifications).

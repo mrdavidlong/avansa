@@ -28,7 +28,7 @@ os.environ["LANGSMITH_TRACING"] = "false"
 # would settle "running" tasks in whatever database api/.env points at.
 os.environ["SCHEDULER_ENABLED"] = "false"
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
 import pytest_asyncio
@@ -127,3 +127,48 @@ def _no_live_sentiment_calls(monkeypatch) -> None:
         return None
 
     monkeypatch.setattr(sentiment_mod, "score_conversation_sentiment", _no_call)
+
+
+@pytest.fixture
+def owner_phone_on_alert_list() -> Iterator[None]:
+    """Treat a new test Business's settings_json.notification_phone as its owner on the alert list.
+
+    Alerts go to the alert_recipients table (AlertRecipient) since
+    2026-11-08; the migration that introduced it moved each business's old
+    notification_phone into the list as a consented "Owner". Older tests set
+    up a business the old way. With this fixture, flushing such a Business
+    adds that same recipient, so those tests keep exercising the real
+    notify path. Opt in per module with
+    ``pytestmark = pytest.mark.usefixtures("owner_phone_on_alert_list")``.
+    """
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    from app.models import AlertRecipient, Business
+    from app.services.sms import normalize_e164
+
+    def _add_owner_recipient(session: Session, _flush_context: object, _instances: object) -> None:
+        for obj in list(session.new):
+            if not isinstance(obj, Business):
+                continue
+            phone = normalize_e164(str((obj.settings_json or {}).get("notification_phone") or ""))
+            if phone:
+                if obj.id is None:
+                    obj.id = uuid.uuid4()  # normally assigned at insert; needed now for the FK
+                session.add(
+                    AlertRecipient(
+                        business_id=obj.id,
+                        position=0,
+                        name="Owner",
+                        phone=phone,
+                        sms_enabled=True,
+                        email_enabled=False,
+                        sms_consent="granted",
+                    )
+                )
+
+    event.listen(Session, "before_flush", _add_owner_recipient)
+    try:
+        yield
+    finally:
+        event.remove(Session, "before_flush", _add_owner_recipient)

@@ -8,8 +8,9 @@ phase only on passing tests (happy path + edge cases). Paging calls excluded.
 - [x] Phase 1b: repeat calls attach to the open escalation; one alert per emergency
 - [x] Phase 1c: email sender + fallback when the alert SMS fails (code; live send waits on Resend team)
 - [x] Phase 1: evals (component all 3/3 except a pre-existing create_lead skip, e2e handoff 3/3)
-- [ ] Phase 1: merge + Vapi redeploy of every live assistant + drift check
-- [ ] Phase 2: people list, staff consent + vCard, claim link/page, re-alerts, after-hours holding
+- [x] Phase 1: merged (PR #84), all 10 Vapi assistants redeployed, drift check clean
+- [x] Phase 2.1: alert list table + migration, consent (YES/STOP) + vCard, fan-out, Team & alerts tab, emergency rules editor
+- [ ] Phase 2.2: claim links + page, "X is handling it", re-alert if unclaimed, after-hours holding
 - [ ] Phase 2b: web chat takeover (claim page "Reply in chat", Inbox take over, widget polling)
 - [ ] Phase 3: live transfer (in order, ≤3, 15s rings, heads-up text, fallback alert)
 - [ ] Docs: PRD §11/§13, ARCHITECTURE status, BACKLOG
