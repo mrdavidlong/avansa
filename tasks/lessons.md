@@ -1263,3 +1263,18 @@ me recommendations and tell me why."
 2. If the pick is clear and easy to undo (a plan doc, a default), make it,
    then report it. Only ask about close or hard-to-reverse calls, and lead
    with the recommendation even then.
+
+## L29 — Escalation alerts depend on business hours, so pin the hours in tests
+
+**Trigger:** writing or changing a test that escalates (handoff_to_human, an
+emergency create_lead, open_escalation) for a business that has `hours` set,
+including the eval business (weekdays 9-5).
+
+**Mistake:** 2026-11-08, Phase 2.2: after-hours holding made a golden test pass
+or fail depending on when it ran. On a Sunday night the non-emergency text was
+correctly held for Monday, so the test's expected SMS never came.
+
+**Rule:** a test that isn't about hours pins them:
+`monkeypatch.setattr("app.services.escalation.business_hours.is_open", lambda *_: True)`
+(or False to test holding), or uses a business with no `hours` (unreadable or
+missing hours count as open).
