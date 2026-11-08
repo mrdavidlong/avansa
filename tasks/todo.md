@@ -17,7 +17,8 @@ phase only on passing tests (happy path + edge cases). Paging calls excluded.
 - [x] Phase 2b: merged (PR #87, CI rerun after a GitHub 504 outage), prod migration verified
 - [x] Phase 3: live transfer (in order, ≤3, 15s rings, heads-up text, call screening, fallback alert), off by default
 - [ ] Phase 3: real-call test with David's phone (BACKLOG P1) before enabling for anyone
-- [ ] Docs: PRD §11/§13 (escalation types, list + claiming, no time promise, claim-time metric)
+- [x] Docs: PRD §11/§13 (in PR #88), ARCHITECTURE, plan, BACKLOG
+- [x] Prompt fix found by the drift check (PR #89); all 10 Vapi assistants redeployed, drift clean
 
 ---
 
