@@ -1430,6 +1430,27 @@ PRD entry before any build work.
   - **Message attribution.** Store human replies as `sender_type="human"`, and
     show them that way in the Inbox and transcript. On resume, label them in the
     prompt so the AI doesn't contradict what the owner promised.
+  - **Designed 2026-11-08 (web chat), now Phase 2b of
+    `docs/plans/escalation.md`.** This is a PRD P0 (§10, §11).
+    - *Customer:* asks for a person. The AI collects name and number first,
+      so a phone callback is always possible, then says "I've asked a team
+      member to join. If nobody can in a few minutes, they'll call you." The
+      widget shows "Mike from Mike's HVAC joined"; the AI stays silent until
+      "Hand back to AI," then resumes with Mike's turns in context.
+    - *Team:* the escalation alert says the customer is live in chat. The
+      claim page offers "Reply in chat" (only while the visitor is still
+      there) and "Call Jane." Only the claimer gets the reply box. Also
+      reachable from the Inbox via "Take over," which doubles as the PRD's
+      "Owner quick-reply."
+    - *Reply box:* on the conversation page, built for a phone. No reply by
+      SMS relay (reply parsing and a second path to maintain).
+    - *Delivery:* the widget checks for new messages every ~3s while open. No
+      push infrastructure; Postgres only.
+    - *Nobody joins in ~3 min:* the AI says the team will call back. This is
+      checked on the widget's own requests, so no scheduler is needed.
+    - *Visitor leaves:* the claim page shows "Customer left the chat" and only
+      offers "Call Jane."
+    - *Out of scope:* AI-suggested replies (that's the AI scribe request).
   - **Tie-in with escalation.** When `handoff_to_human` fires, offer "Take over"
     right on that Inbox row. Decide whether taking over marks the escalation
     handled.

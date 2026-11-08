@@ -26,6 +26,33 @@ the PRD §11 sense: a customer is waiting and nobody may know.
 4. **A caller with an emergency can't reach a human.** The AI can only take
    a message.
 
+## How this fits the product plan (PRD)
+
+- **It's the PRD's own trust promise.** PRD §11 asks for confidence-based
+  escalation, a full audit trail and one-click human takeover. This plan
+  delivers the alerting and phone side of that.
+- **Owner email isn't the "email channel."** PRD §9 rules out email as a
+  *customer* channel. Owner alerts by email are owner notifications, like
+  the weekly recovered-revenue email PRD §9 already includes.
+- **Human takeover is a PRD P0** (§10 "Human takeover with one click" and
+  "Owner quick-reply"; §11). ARCHITECTURE lists it as V1.5, not built. Web
+  chat takeover is the chat half of escalation, so it's scheduled here as
+  Phase 2b rather than left in the backlog.
+- **One job runner for escalation and follow-ups.** Phase 2's timed work
+  (re-alerts, holding texts until opening) has the same shape as PRD §8.5's
+  follow-ups (missed-call recovery, quote follow-ups, reminders, review
+  requests): a row with a `due_at` that a worker fires. Build one runner,
+  not two. ARCHITECTURE names Inngest/Trigger.dev as "chosen but not wired."
+  Which runner to use is an open decision (see Open decisions).
+- **Vertical-flexible.** Emergency symptoms and safety wording are config
+  per vertical (e.g. dental: "severe swelling or trouble breathing → 911"),
+  never `if vertical == ...` code.
+- **Tiers (PRD §15).** Alerts, claiming and email work in every tier. Live
+  transfer is phone-only, so it belongs to Standard and up, which is where
+  AI phone answering lives.
+- **Settings home.** Settings → Notifications becomes "Team & alerts": the
+  list of people, their channels, transfer hours and emergency symptoms.
+
 ## The user experience
 
 ### Two kinds of escalation
@@ -52,7 +79,8 @@ owners learn to switch the feature off.
 - **Alerts** (no customer on the line) go to **everyone at once**, each by
   the channels that person chose.
 - **Live transfer** (customer on a phone call) rings only the ✅ people,
-  **one at a time in list order**, at most 3, about 20s each.
+  **one at a time in list order**, at most 3, about 15s each (shorter than
+  carrier call forwarding, see "No transfer loops").
 
 ### Claiming: avoiding stepping on each other
 
@@ -95,7 +123,7 @@ safety instructions and an urgent alert to everyone, the same as web chat.
 
 | # | Decision | Chosen | Why | Cost |
 |---|---|---|---|---|
-| D1 | Claim by link or by SMS reply ("Reply 1 A7") | **Link** | One mechanism for SMS and email. Each link belongs to one alert, so there's no ambiguity when two are open. No reply parsing on `/sms/inbound`. Email replies are unreliable acknowledgements (PagerDuty hit the same problem). | One extra tap compared with texting "1." |
+| D1 | Claim by link or by SMS reply ("Reply 1 A7") | **Link** | One mechanism for SMS and email. Each link belongs to one alert, so there's no ambiguity when two are open. Email replies are unreliable acknowledgements (PagerDuty hit the same problem). PRD §11's planned V1.1 "SMS-reply-to-cancel" booking undo should use a "Tap to undo" link for the same reasons, so owners learn one pattern. | One extra tap compared with texting "1." |
 | D2 | After-hours non-emergencies | **Email now, hold the text until opening** (emergencies always text) | Texting the whole crew at 10pm for a billing question trains people to mute alerts, and then the 2am emergency is missed too. Email still records it at once. | A complaint waits for opening time. That's acceptable because the customer was never promised a time. |
 | D3 | Live transfer in scope? | **Yes, as Phase 3: opt-in, in order, up to 3 people** | The main thing a home-services owner would pay an answering service for. Competitors are judged on it. Opt-in plus the confirming question keeps false wake-ups rare. | The most complex phase, and it depends on real-call testing (see Risks). |
 | D4 | Callback time promise | **None by default** | The AI must never promise what the business can't keep (PRD §11). A business opt-in "we call back within __ min" can come later if pilots ask. | Less reassuring wording. |
@@ -133,6 +161,11 @@ list doesn't exist until Phase 2. Phase 2 then replaces it with the list.
   would ring it, go unanswered, forward back to Avansa, and the AI would
   answer its own transfer. Transfer numbers must be personal cells: reject
   the business's own forwarding numbers and Avansa numbers in Settings.
+  That isn't enough on its own: for many owner-operators, **their personal
+  cell is the business line** (PRD §8.8 conditional forwarding after 4–5
+  rings), and Settings can't detect forwarding. So each transfer ring stops
+  at **about 15 seconds, before a carrier's ~20–25s forward kicks in**. The
+  transfer spike must confirm this against a real forwarded cell.
 - **Claim link security.** A long random token (not a short code). It expires
   when the escalation is handled or after 7 days, matching transcript
   retention. Claiming is atomic (`UPDATE … WHERE claimed_by IS NULL`): if two
@@ -166,6 +199,7 @@ Measured from the audit trail, per business and overall:
 |---|---|---|
 | **1** | Emergency symptoms become escalations (per-vertical defaults in the service catalog or intake config, not code branches), with safety instructions and the confirming question. Duplicate-call merging. Email sender plus fallback when the SMS fails (#34's implementation, sender changed to `business.avansa.ai`). | Prompt change, so evals plus a Vapi redeploy to every live assistant. Resend team, domain and key (setup below). |
 | **2** | The ordered list (#26) with per-person channels, staff consent and the vCard. Claim link and page. Re-alert to everyone if unclaimed after about 10 minutes. After-hours text holding (D2). For a held alert, the 10-minute clock starts when the texts actually go out at opening, not when the call came in. | **A scheduler**, which doesn't exist yet. The same one unblocks #28 (appointment reminders). Business hours and timezone already exist on `Business`. |
+| **2b** | Web chat takeover (PRD P0): the claim page's "Reply in chat," an Inbox "Take over / Hand back to AI," a reply box that works on a phone, and the widget checking for new messages every ~3s. The design is in BACKLOG → "Human takeover." | Phase 2's claim page. No scheduler (the "nobody joined in ~3 min" check runs on the widget's own requests). |
 | **3** | Live transfer for emergencies and "I want a person": a heads-up text to the tech, warm or cold per the spike, in order through the ✅ people, fallback to an urgent alert. Settings: off / after hours / 24/7. | PRD sign-off (pulling V1.5 forward). The transfer spike. |
 
 Paging calls (Avansa phoning a team member until someone claims an urgent
@@ -181,7 +215,7 @@ Each phase is useful on its own, and each ships as its own PR(s).
 |---|---|---|
 | **Now** | **Phase 1**, in this order: (a) emergencies become escalations, with fixed safety wording and the confirming question; (b) duplicate-call merging; (c) email fallback once the Resend team exists | It closes the trust gaps already seen live (a missed 30044 alert, a gas smell treated like a tune-up). No new infrastructure. (a) and (b) aren't blocked; (c) waits only on Resend setup. |
 | **Now, small** | **Transfer spike**: about half a day testing Vapi warm *and* cold transfer against David's phone (answer, no answer, voicemail, caller hangs up). Throwaway config, no product code. | The riskiest unknown in the plan, per the Vapi forum reports. Learning early whether it's reliable decides whether Phase 3 is worth building. |
-| **Next** | **Phase 2** | Multiple people and claiming matter once a real crew pilots, not for one-person demo tenants. Its scheduler also unblocks appointment reminders (#28), so it pays twice. |
+| **Next** | **Phase 2, then 2b** | Multiple people and claiming matter once a real crew pilots. Its job runner also unblocks every PRD §8.5 follow-up (missed-call recovery, reminders, quote follow-ups, review requests), which are P0s. 2b closes the PRD P0 human takeover for chat. |
 | **Later** | **Phase 3** | Build after Phase 2 (it needs the list) and only if the spike shows transfer is reliable. Needs PRD sign-off. |
 | **Backlog** | **Paging calls** | They fix unclaimed alerts. Phase 2's re-alerts may be enough, so wait for pilot evidence. |
 
@@ -197,7 +231,7 @@ Each phase is useful on its own, and each ships as its own PR(s).
 - **Cost.** Vapi and the carrier keep billing for every minute of a
   transferred call, including the rings. The audit trail records transfer
   minutes, so per-business cost is visible before pricing decisions.
-- **Hold time.** Three rings plus briefings can approach 90s. The AI says so
+- **Hold time.** Three 15s rings plus briefings can approach 75s. The AI says so
   up front, and a hang-up still triggers the alert.
 - **Texts to numbers in test setups.** Consent texts go to numbers the owner
   enters, not customer-given ones, but demo tenants may hold placeholder
@@ -215,6 +249,23 @@ Each phase is useful on its own, and each ships as its own PR(s).
 4. Unrelated cleanup: `mail.avansa.ai` in the assistant's Resend team is
    referenced by neither repo and is "Partially Failed." Delete it unless it
    was created on purpose.
+
+## Open decisions (need David)
+
+1. **Job runner for Phase 2 and PRD §8.5 follow-ups.** Recommendation:
+   **Railway cron calling an API endpoint every minute, which fires
+   Postgres rows whose `due_at` has passed.** No new vendor or account, it
+   fits "Postgres for everything," and one-minute precision is enough
+   (re-alerts at 10 min, missed-call texts at ~60s). Inngest gives retries
+   and a dashboard, but it's another service and account to run. Cost:
+   retries and job visibility are ours to build (a status column plus the
+   existing audit trail). Changing this means updating ARCHITECTURE's
+   "Inngest / Trigger.dev" line.
+2. **PRD updates.** Recommendation: add to PRD §11 the two escalation types,
+   the people list with claiming, and "no callback time promised." Add to
+   §13 a metric: "urgent escalations claimed within 15 min (business hours)."
+   Move live transfer from V1.5 to V1 in ARCHITECTURE's status table when
+   Phase 3 is approved.
 
 ## Sources
 
