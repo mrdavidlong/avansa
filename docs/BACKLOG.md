@@ -391,6 +391,14 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 
 ## Next up — Group B: reliability & correctness
 
+- **P3 — Phone transcript messages all share one timestamp** (found
+  2026-11-08). The Vapi end-of-call report saves every transcript line in one
+  transaction, and `created_at` is the transaction's `now()`, so ordering by
+  time ties and falls back to insert order, which Postgres doesn't promise.
+  The Inbox and the claim page read oldest first and come out right today;
+  anything that reads newest first and reverses gets them backwards (the claim
+  page did, caught by a regression test). Fix: stamp each line from Vapi's
+  per-message time, or add a sequence column.
 - **P3 — Test suite: the SQLite type swap is order-dependent** (found
   2026-11-08). `evals/isolated_db.py` swaps Postgres column types for SQLite
   ones at the first `create_all`, but SQLAlchemy caches column types when the

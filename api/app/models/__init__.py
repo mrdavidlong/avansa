@@ -256,6 +256,36 @@ class AlertRecipient(Base, UUIDPKMixin, TimestampMixin):
     consent_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class EscalationClaimLink(Base, UUIDPKMixin, TimestampMixin):
+    """One person's "Take it" link for one escalation, sent in their alert.
+
+    Why per person: the link both opens the escalation without a login and
+    says who tapped it, so the team learns "Tom is handling Jane Doe"
+    (docs/plans/escalation.md, "Claiming"). Only a hash of the token is
+    stored, so a database leak doesn't leak working links. A link works while
+    the escalation is open and for at most CLAIM_LINK_LIFETIME.
+    """
+
+    __tablename__ = "escalation_claim_links"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    conversation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    # The person it was sent to; None for the owner-login email fallback.
+    recipient_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("alert_recipients.id", ondelete="SET NULL")
+    )
+    # Their name at send time ("Tom"; "Owner" for the email fallback), shown
+    # as "Tom is handling it".
+    recipient_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    # SHA-256 hex of the random token in the URL; the token itself is never stored.
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 # ── Customers ───────────────────────────────────────────────────
 
 
@@ -372,6 +402,15 @@ class Conversation(Base, UUIDPKMixin, TimestampMixin):
     # last month's invoice"). Display only — never filtered or aggregated on.
     escalation_handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # When an owner marked it handled. None while it still needs review.
+    # Who took the open escalation through a claim link ("Tom"), so the rest
+    # of the team knows not to call too. A copy of the person's name, kept
+    # even if they're later removed from the alert list. Cleared when a new
+    # escalation opens on this conversation.
+    escalation_claimed_by: Mapped[str | None] = mapped_column(String(120))
+    escalation_claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The EscalationClaimLink used, so a second tap by the same person is
+    # recognized even when two people share a name. No FK: display history only.
+    escalation_claimed_via: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
     system_prompt: Mapped[str | None] = mapped_column(Text)
     state_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
 

@@ -8,12 +8,14 @@
  * - `/auth`  — invite / password-reset landing (e.g. /auth/set-password). These
  *   run before the user has a valid dashboard session, so showing the sidebar
  *   would leak whatever admin/other session is still open in this browser.
+ * - `/c/`   — escalation claim page, opened from an alert text without a login.
  */
 export function isBareRoute(pathname: string | null | undefined): boolean {
   if (!pathname) return false;
   return (
     pathname.startsWith("/widget") ||
     pathname.startsWith("/login") ||
-    pathname.startsWith("/auth")
+    pathname.startsWith("/auth") ||
+    pathname.startsWith("/c/")
   );
 }

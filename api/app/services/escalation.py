@@ -15,6 +15,7 @@ and the alert.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import structlog
@@ -23,7 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models import Business, Conversation
-from app.services.owner_notifications import notify_owner
+from app.services import business_hours, scheduler
+from app.services.owner_notifications import ALL_CHANNELS, notify_owner
 
 log = structlog.get_logger()
 
@@ -37,6 +39,14 @@ EscalationTrigger = Literal["customer_requested", "agent_judgment", "emergency"]
 #                      conversation; the team got a short "called again" note
 #   already_open     - this conversation was already escalated; nothing sent
 AlertResult = Literal["alerted", "repeat_caller", "already_open"]
+
+
+# Scheduled jobs (app.services.escalation_jobs). Re-alert everyone once if
+# nobody has claimed the escalation this long after its texts went out.
+REALERT_KIND = "escalation_realert"
+REALERT_AFTER = timedelta(minutes=10)
+# Send an after-hours escalation's held texts when the business opens.
+HELD_ALERT_KIND = "escalation_held_alert"
 
 
 @dataclass(frozen=True)
@@ -88,31 +98,33 @@ async def _earlier_open_escalation(
 
 def _alert_body(
     business: Business,
-    conversation: Conversation,
     trigger: EscalationTrigger,
     reason: str,
     customer_name: str | None,
     repeat: bool,
 ) -> str:
-    """The SMS text for a new escalation. Plain ASCII only (see owner_notifications)."""
+    """The text for a new escalation, before each person's "Take it" link is added.
+
+    Plain ASCII only (see owner_notifications). No dashboard link: the claim
+    page each person gets links there, and one URL keeps the text short.
+    """
     # The model usually writes `reason` as a sentence ending in a period; drop
     # it so the template's own punctuation doesn't double up.
     reason_clause = reason.strip().rstrip(".")
     who = customer_name or ("The customer" if repeat else "A customer")
-    url = conversation_url(conversation)
     if trigger == "emergency":
         if repeat:
             return (
                 f"{business.name}: URGENT - {who} called again about their emergency - "
-                f"{reason_clause}. View: {url}"
+                f"{reason_clause}."
             )
         return (
             f"{business.name}: URGENT - {who} has an emergency - {reason_clause}. "
-            f"Call them as soon as you can. View: {url}"
+            "Call them as soon as you can."
         )
     if repeat:
-        return f"{business.name}: {who} called again about their open request - {reason_clause}. View: {url}"
-    return f"{business.name}: {who} needs a callback - {reason_clause}. View: {url}"
+        return f"{business.name}: {who} called again about their open request - {reason_clause}."
+    return f"{business.name}: {who} needs a callback - {reason_clause}."
 
 
 async def open_escalation(
@@ -166,13 +178,47 @@ async def open_escalation(
     # A fresh escalation is a new problem even if an earlier one on this
     # conversation was marked handled, so it always reopens.
     conversation.escalation_handled_at = None
+    if not upgraded_to_emergency:
+        # Whoever claimed an earlier, handled escalation hasn't claimed this one.
+        conversation.escalation_claimed_by = None
+        conversation.escalation_claimed_at = None
+        conversation.escalation_claimed_via = None
     await db.flush()
 
     earlier = None if upgraded_to_emergency else await _earlier_open_escalation(db, conversation)
-    body = _alert_body(
-        business, conversation, trigger, reason, customer_name, repeat=earlier is not None
+    body = _alert_body(business, trigger, reason, customer_name, repeat=earlier is not None)
+    now = datetime.now(UTC)
+    # After hours, a non-emergency is emailed now and texted at opening (D2):
+    # texting the crew at 10pm over a bill teaches them to mute alerts, and
+    # then the 2am emergency is missed too. Emergencies always text now.
+    hold_texts = trigger != "emergency" and not business_hours.is_open(business, now)
+    await notify_owner(
+        db,
+        business,
+        "escalation",
+        body,
+        conversation_id=str(conversation.id),
+        claim_conversation=conversation,
+        channels=frozenset({"email"}) if hold_texts else ALL_CHANNELS,
     )
-    await notify_owner(db, business, "escalation", body, conversation_id=str(conversation.id))
+    if earlier is None:
+        # The earlier escalation already has its own follow-up scheduled.
+        if hold_texts:
+            await scheduler.schedule(
+                db,
+                HELD_ALERT_KIND,
+                business_hours.next_opening(business, now),
+                {"conversation_id": str(conversation.id), "body": body},
+                business_id=business.id,
+            )
+        else:
+            await scheduler.schedule(
+                db,
+                REALERT_KIND,
+                now + REALERT_AFTER,
+                {"conversation_id": str(conversation.id)},
+                business_id=business.id,
+            )
     if earlier is not None:
         log.info(
             "escalation.repeat_caller",

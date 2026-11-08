@@ -28,6 +28,7 @@ const ownerAlertEventLabel: Record<string, string> = {
   escalation: "Needs-human alert",
   lead: "New-lead alert",
   booking: "New-booking alert",
+  claimed: "Claimed note",
 };
 
 // Keyed by the send_sms status recorded at send time. "sent" only means Twilio
@@ -164,6 +165,15 @@ export default async function InboxConversationPage({
           {conversation.escalation_reason && (
             <div className="mt-1">{conversation.escalation_reason}</div>
           )}
+          <div className="mt-1 text-xs">
+            {conversation.escalation_claimed_by
+              ? `Claimed by ${conversation.escalation_claimed_by}${
+                  conversation.escalation_claimed_at
+                    ? ` · ${formatTime(conversation.escalation_claimed_at, tz)}`
+                    : ""
+                }`
+              : "Nobody has claimed it yet"}
+          </div>
           <div className="mt-2">
             <EscalationToggle
               conversationId={conversation.id}

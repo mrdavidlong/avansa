@@ -26,6 +26,7 @@ from app.core.config import get_settings
 from app.schemas import Health
 from app.services import scheduler
 from app.services.email import email_creds_loaded
+from app.services.escalation_jobs import register_jobs
 from app.services.sms import sms_creds_loaded
 
 settings = get_settings()
@@ -116,7 +117,9 @@ async def lifespan(_app: FastAPI):
         scheduler_enabled=settings.scheduler_enabled,
     )
     # Runs the jobs set for later (re-alerts, reminders, purges), including
-    # any that came due while the API was down.
+    # any that came due while the API was down. Handlers register first, so a
+    # job that came due during the deploy finds its handler.
+    register_jobs()
     scheduled = asyncio.create_task(scheduler.run_forever()) if settings.scheduler_enabled else None
     yield
     if scheduled is not None:
