@@ -1247,3 +1247,19 @@ full. The key had to be deleted and created again.
 3. Deleting or revoking a key is the founder's click. Name the exact row
    (name, last four, created date) and check afterwards that the old key
    gets 401 and the new one 200.
+
+## L28 — Design questions come with a recommendation and its reason
+
+**Trigger:** any time I hand David a product or design decision.
+
+**Mistake:** 2026-11-08, escalation plan review. I ended two replies with bare
+open questions ("Claim link vs reply codes? After-hours rule? Live transfer in
+scope?") and no pick. David: "remember, when you ask me design questions, give
+me recommendations and tell me why."
+
+**Rule:**
+1. Every open decision gets my recommendation, a one-line reason, and what it
+   costs.
+2. If the pick is clear and easy to undo (a plan doc, a default), make it,
+   then report it. Only ask about close or hard-to-reverse calls, and lead
+   with the recommendation even then.
