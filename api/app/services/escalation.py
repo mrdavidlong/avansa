@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Literal, cast
 
 import structlog
 from sqlalchemy import select
@@ -38,7 +38,9 @@ EscalationTrigger = Literal["customer_requested", "agent_judgment", "emergency"]
 #   repeat_caller    - the customer already had an open escalation on another
 #                      conversation; the team got a short "called again" note
 #   already_open     - this conversation was already escalated; nothing sent
-AlertResult = Literal["alerted", "repeat_caller", "already_open"]
+#   silent           - flagged without an alert (a live transfer is ringing the
+#                      team instead; alert_team_now runs if nobody answers)
+AlertResult = Literal["alerted", "repeat_caller", "already_open", "silent"]
 
 
 # Scheduled jobs (app.services.escalation_jobs). Re-alert everyone once if
@@ -135,6 +137,7 @@ async def open_escalation(
     trigger: EscalationTrigger,
     reason: str,
     customer_name: str | None,
+    send_alert: bool = True,
 ) -> EscalationOpened:
     """Flag the conversation for a human and alert the team, at most once per open escalation.
 
@@ -159,6 +162,9 @@ async def open_escalation(
         trigger: Who decided a human is needed, or "emergency".
         reason: What the team should call about, one line.
         customer_name: Shown in the alert; None falls back to "A customer".
+        send_alert: False flags the conversation without alerting anyone or
+            scheduling follow-ups. A live transfer uses it: it rings the team
+            one by one instead, and calls alert_team_now if nobody answers.
 
     Returns:
         What happened about the alert. Never raises for a failed send:
@@ -185,6 +191,8 @@ async def open_escalation(
         conversation.escalation_claimed_at = None
         conversation.escalation_claimed_via = None
     await db.flush()
+    if not send_alert:
+        return EscalationOpened("silent")
 
     earlier = None if upgraded_to_emergency else await _earlier_open_escalation(db, conversation)
     body = _alert_body(business, trigger, reason, customer_name, repeat=earlier is not None)
@@ -228,3 +236,41 @@ async def open_escalation(
         )
         return EscalationOpened("repeat_caller", earlier_conversation_id=str(earlier.id))
     return EscalationOpened("alerted")
+
+
+async def alert_team_now(
+    db: AsyncSession,
+    business: Business,
+    conversation: Conversation,
+    customer_name: str | None,
+) -> None:
+    """Alert everyone about this open escalation right now, and schedule its re-alert.
+
+    For a live transfer nobody answered: the customer is waiting, so it
+    texts immediately whatever the hours (no after-hours holding). Uses the
+    conversation's own trigger and reason. The caller commits.
+    """
+    # The stored column is a plain string written only from EscalationTrigger.
+    trigger = cast(EscalationTrigger, conversation.escalation_trigger or "customer_requested")
+    body = _alert_body(
+        business,
+        trigger,
+        conversation.escalation_reason or "wants to talk to someone",
+        customer_name,
+        repeat=False,
+    )
+    await notify_owner(
+        db,
+        business,
+        "escalation",
+        body,
+        conversation_id=str(conversation.id),
+        claim_conversation=conversation,
+    )
+    await scheduler.schedule(
+        db,
+        REALERT_KIND,
+        datetime.now(UTC) + REALERT_AFTER,
+        {"conversation_id": str(conversation.id)},
+        business_id=business.id,
+    )

@@ -6,6 +6,7 @@ from .lead_tools import (
     update_lead_intake,
 )
 from .messaging import handoff_to_human, send_booking_link
+from .transfer import transfer_to_team
 from .search_knowledge import search_knowledge
 
 
@@ -52,6 +53,7 @@ __all__ = [
     "reschedule_booking",
     "search_knowledge",
     "send_booking_link",
+    "transfer_to_team",
     "update_customer_contact",
     "update_lead_change_request",
     "update_lead_intake",

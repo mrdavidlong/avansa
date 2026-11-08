@@ -52,6 +52,21 @@ const ownerAlertFallbackStatus: Record<string, { label: string; className: strin
   error: { label: "Email failed", className: "text-red-700" },
 };
 
+// One ring of a live transfer, from conversation.state_json.live_transfer
+// (api/app/services/live_transfer.py): who, when, and what happened.
+interface TransferAttempt {
+  name: string;
+  at: string;
+  outcome: "ringing" | "accepted" | "no_answer" | "declined";
+}
+
+const transferOutcomeLabel: Record<string, { label: string; className: string }> = {
+  accepted: { label: "took the call", className: "text-emerald-700" },
+  no_answer: { label: "no answer", className: "text-amber-700" },
+  declined: { label: "picked up, didn't press 1", className: "text-amber-700" },
+  ringing: { label: "ringing", className: "text-slate-500" },
+};
+
 // Keyed by Twilio's MessageStatus, reported later via the status callback
 // (POST /api/v1/sms/status). Only rendered when present on the alert.
 const ownerAlertDeliveryStatus: Record<string, { label: string; className: string }> = {
@@ -344,6 +359,37 @@ export default async function InboxConversationPage({
                     )}
                 </dd>
               </div>
+              {(() => {
+                const transfer = (conversation.state_json?.live_transfer ?? null) as {
+                  attempts?: TransferAttempt[];
+                  status?: string;
+                } | null;
+                if (!transfer) return null;
+                return (
+                  <div className="flex items-start justify-between gap-4 py-2">
+                    <dt className="text-slate-500">Live transfer</dt>
+                    <dd className="text-right text-xs">
+                      <ul className="space-y-1">
+                        {(transfer.attempts ?? []).map((attempt, index) => {
+                          const outcome = transferOutcomeLabel[attempt.outcome] ?? {
+                            label: attempt.outcome,
+                            className: "text-slate-500",
+                          };
+                          return (
+                            <li key={`${attempt.at}-${index}`}>
+                              Rang {attempt.name} {formatTime(attempt.at, tz)}:{" "}
+                              <span className={outcome.className}>{outcome.label}</span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                      {transfer.status === "nobody_answered" && (
+                        <div className="mt-1 text-red-700">Nobody answered; urgent alert sent</div>
+                      )}
+                    </dd>
+                  </div>
+                );
+              })()}
               <div className="flex items-start justify-between gap-4 py-2">
                 <dt className="text-slate-500">Owner Alerts</dt>
                 <dd className="text-right">

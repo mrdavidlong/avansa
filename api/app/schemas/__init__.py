@@ -756,3 +756,11 @@ class ChatReplyCreate(BaseModel):
     """A reply typed into the Inbox's chat box."""
 
     body: str = Field(min_length=1, max_length=2000)
+
+
+class LiveTransferSetting(BaseModel):
+    """When the AI may ring the team live during a call (app.models.LIVE_TRANSFER_MODES)."""
+
+    mode: Literal["off", "after_hours", "always"]
+    # How many people would be rung right now (takes live calls, a usable phone).
+    people: int = 0

@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models import AlertRecipient, Business
-from app.services.sms import SmsResult, send_sms
+from app.services.sms import SmsResult, normalize_e164, send_sms
 
 log = structlog.get_logger()
 
@@ -155,3 +155,19 @@ async def record_consent_reply(db: AsyncSession, phone: str, granted: bool) -> l
     names = await db.scalars(select(Business.name).where(Business.id.in_(changed_business_ids)))
     await db.flush()
     return sorted(names.all())
+
+
+def own_numbers(business: Business) -> set[str]:
+    """The business's own lines and Avansa's numbers: never valid live-transfer targets.
+
+    Many businesses forward unanswered calls on their main line to Avansa. A
+    transfer to that line would ring, go unanswered, forward back to Avansa,
+    and the AI would answer its own transfer (docs/plans/escalation.md, "No
+    transfer loops").
+    """
+    raw = [
+        business.business_phone,
+        (business.settings_json or {}).get("vapi_phone_number"),
+        settings.twilio_from_number,
+    ]
+    return {number for number in (normalize_e164(str(r)) for r in raw if r) if number}

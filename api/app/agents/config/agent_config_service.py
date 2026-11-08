@@ -31,6 +31,7 @@ from app.models import (
     ServiceCatalogItem,
     business_booking_link_url,
     business_booking_mode,
+    business_live_transfer,
 )
 
 log = structlog.get_logger()
@@ -157,6 +158,43 @@ def transcriber_keyterms(
 class VapiDeployResult:
     vapi_assistant_id: str
     deployed_at: str
+
+
+# The live-transfer tool as Vapi sees it (phone only). Keep in step with the
+# transfer_to_team docstring in tools/transfer.py.
+_TRANSFER_TO_TEAM_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "transfer_to_team",
+        "description": (
+            "Put the caller through to someone on the team, live. Use instead of "
+            "handoff_to_human when the caller confirmed an emergency from your Emergencies "
+            "list, or asked to speak to a person. Read any safety instruction first, and get "
+            "their name and callback number first (in case nobody answers). If the result "
+            "says a transfer isn't available, call handoff_to_human instead."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "description": "What the team should know when they answer, a few words.",
+                },
+                "trigger": {
+                    "type": "string",
+                    "enum": ["emergency", "customer_requested"],
+                    "description": (
+                        "'emergency' for a confirmed emergency; 'customer_requested' when the "
+                        "caller asked for a person."
+                    ),
+                },
+                "customer_name": {"type": "string"},
+                "customer_phone": {"type": "string"},
+            },
+            "required": ["reason", "trigger"],
+        },
+    },
+}
 
 
 class AgentConfigService:
@@ -296,6 +334,10 @@ class AgentConfigService:
             # words (app.agents.emergency): universal rules plus the
             # business's own list or its vertical's defaults.
             emergency_rules=business_emergency_rules(business),
+            # Phone only, and only when the owner turned it on (Settings → Team
+            # & alerts). Whether it's allowed at this moment (after hours only)
+            # is decided by the tool itself at call time.
+            live_transfer=for_vapi and business_live_transfer(business) != "off",
         )
 
     async def render_vapi_assistant(self, business_id: str, db: AsyncSession) -> dict[str, Any]:
@@ -703,6 +745,7 @@ class AgentConfigService:
                         },
                     },
                 },
+                *([_TRANSFER_TO_TEAM_TOOL] if business_live_transfer(business) != "off" else []),
                 {
                     "type": "function",
                     "function": {

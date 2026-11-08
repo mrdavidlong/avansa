@@ -378,7 +378,10 @@ The product touches real customer bookings. A single wrong booking can end a pil
 - **Auto-book on a calendar, owner-notified.** In the calendar mode, Avansa auto-books when intake is complete and a valid slot is available. The owner receives an SMS notification within 30 seconds of every booking with full details (notification path is the V1.1 milestone; today's UI surfaces every new lead/booking in the dashboard). An optional owner-approval mode is available in Settings for pilots that want explicit control during onboarding (V1.1: SMS-reply-to-cancel undo within 10 minutes).
 - **Reschedule/cancel in the non-calendar modes.** When a customer asks to change or cancel an appointment in a business that isn't on the calendar mode, the AI calls `update_lead_change_request` — updates the existing lead with the new preferred time + a flag (`change_request` or `cancellation_request`), or creates a new tagged lead if no prior record exists. The lead surfaces in the dashboard with a colored badge so the owner can act on it; the AI never claims the change is made.
 - **Full audit trail.** Every tool call, every booking decision, every external sync logged. Owner can replay any conversation.
-- **Human takeover.** One-click hand-off; conversation continues with owner typing live; agent stops.
+- **Human takeover.** One-click hand-off; conversation continues with owner typing live; agent stops. (Web chat: shipped 2026-11-08, from the Inbox or the alert's claim page.)
+- **Escalation to a person** (`docs/plans/escalation.md`). Two kinds: a *callback request* (upset, out of scope, asks for a person) and an *emergency*, detected from symptoms in the customer's own words using an owner-editable list per business (industry defaults), confirmed with one question, with fixed safety words read verbatim (never improvised). The AI never promises a callback time.
+- **The team, not one phone.** Alerts go at once to an ordered alert list (text and/or email per person; texts only after the person replies YES). Each alert carries the person's own claim link; the first to claim it owns it and the others are told. Unclaimed after 10 minutes: one re-alert. After hours, a non-emergency is emailed now and texted at opening; emergencies always text now. A text that can't reach anyone falls back to email.
+- **Live transfer** (off by default, per business: off / after hours / always). On a phone emergency or a request for a person, the AI rings the people who take live calls, in order, up to three, 15 seconds each, with call screening ("press 1"); if nobody takes it, the caller is told the team was alerted and the urgent alert goes out.
 
 ## 11b. Knowledge Base / RAG — implementation detail
 
@@ -471,6 +474,7 @@ Customer, Lead, Conversation, Message, Booking, FollowUp, ServiceCatalogItem, Pr
 | Sync error rate | < 1% |
 | Auto-book accuracy (bookings not cancelled within 24h of creation) | > > 95% |
 | Recovered revenue surfaced to owner weekly | $1,000+ in pilot week 4 |
+| Urgent escalations claimed within 15 minutes (business hours) | > 90%; none still unclaimed after 1 hour |
 
 ## 14. Risks and mitigations
 
