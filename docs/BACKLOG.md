@@ -1307,6 +1307,16 @@ another dev business, provision it a line again from the admin page.
   (+1 425-832-8394). Anything that calls or texts the business phone (a
   transfer, an owner alert) reaches nothing. Set it to the real shop number,
   or clear it.
+- **P3 — Cancel the AI lines of demos nobody uses (waiting on the founder).**
+  Each prod line costs $1.15 a month. On 2026-11-07 only Mike's HVAC had
+  calls in the last 30 days. Last calls: Sunrise Dental Sep 15, Clubhouse
+  Golf Oct 5, NuMe Aug 18, PNW Golf Oct 1, ACE Wellness Oct 3, Sam Income
+  Tax Sep 22, Vision Plus Sep 18. Keep Mike's HVAC (the main demo). Cancel a
+  prospect's line once that pitch is dead. NuMe and Vision Plus are sample
+  demos on the home page, so canceling either also means taking the number
+  off its demo page in the same change. A canceled number can't be
+  recovered: a new line comes from the admin page, and the demo page then
+  needs the new number.
 - **P3 — `--replace-free-vapi` should fall back to the old number's area
   code.** Prod NuMe has no `business_phone`, so the run failed with "No area
   code to search" until `--area-code 425` was passed. When replacing a
