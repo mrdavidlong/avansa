@@ -33,7 +33,7 @@ on ES256 by default, no env var needed.
 | Setting | Where to find it | Env var name |
 |---------|-----------------|--------------|
 | Project URL | Has no page of its own anymore. Build it as `https://<ref>.supabase.co` — `<ref>` is your **Reference ID** at **Settings → General**, or read it off the dashboard URL (`.../project/<ref>/...`), or grab it from the **Connect** panel at the top of any page. | `SUPABASE_URL` (api) + `NEXT_PUBLIC_SUPABASE_URL` (web) |
-| Publishable key | **Settings → API Keys** (`sb_publishable_…`) | `NEXT_PUBLIC_SUPABASE_ANON_KEY` (web only — backend doesn't need it) |
+| Publishable key | **Settings → API Keys** (`sb_publishable_…`) | `NEXT_PUBLIC_SUPABASE_ANON_KEY` (web only — backend doesn't need it). It's public by design; tables are protected by migration `07156adef03f` (row-level security on, no public-role grants), see OPERATIONS.md §6. |
 | Secret key | **Settings → API Keys** → Secret keys → **Reveal** (`sb_secret_…`) | `SUPABASE_SERVICE_ROLE_KEY` (api only — never expose to browser) |
 | DB connection string | **Connect** (top of any page) → the **Session pooler** connection string | `DATABASE_URL` |
 
