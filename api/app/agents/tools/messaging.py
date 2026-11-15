@@ -42,7 +42,7 @@ async def handoff_to_human(
     - The customer is upset about something you have already tried and failed
       to resolve — not merely because they expressed unhappiness.
     - The situation involves a complaint about past work.
-    - The request is out of scope (commercial jobs, non-HVAC services, etc.).
+    - The request is out of scope: something not in this business's service list.
     - The customer asks to speak to a person, or asks for a callback / to be
       contacted later — even if you already booked or handled everything else
       on this call. A request like "can someone call me back about this" is
