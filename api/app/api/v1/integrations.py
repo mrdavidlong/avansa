@@ -31,6 +31,7 @@ import logging
 import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
@@ -71,6 +72,26 @@ def _frontend_settings_url() -> str:
 # so there's always a comfortable overlap window with no missed notifications.
 _RENEW_BEFORE_SECONDS = 2 * 24 * 3600  # 2 days
 
+
+
+def watch_needs_renewal(push_config: dict[str, Any] | None, now: datetime) -> bool:
+    """Whether a Google Calendar watch should be renewed now.
+
+    Args:
+        push_config: The integration's `push_config_json` (None if it was
+            never subscribed); `expiry_ms` is Google's end time for the
+            watch, in epoch milliseconds.
+        now: The current time, timezone-aware.
+
+    Returns:
+        True when there's no watch, its end time is unknown, or it ends in
+        less than `_RENEW_BEFORE_SECONDS` (already-ended watches included).
+    """
+    expiry_ms = (push_config or {}).get("expiry_ms") or 0
+    if not expiry_ms:
+        return True
+    expiry = datetime.fromtimestamp(int(expiry_ms) / 1000, tz=timezone.utc)
+    return (expiry - now).total_seconds() < _RENEW_BEFORE_SECONDS
 
 # How long a consent URL from /google/auth-url stays usable. Long enough to sign
 # in to Google and click through consent; short enough that a leaked or stale
@@ -492,10 +513,9 @@ async def google_calendar_webhook(
     integration.push_config_json = {**cfg, "last_sync_at": now_iso}
 
     # Auto-renew the subscription if it expires within 2 days.
-    # This keeps the reverse sync alive without any external cron job.
-    expiry_ms: int = cfg.get("expiry_ms", 0)
-    expiry_dt = datetime.fromtimestamp(expiry_ms / 1000, tz=timezone.utc) if expiry_ms else None
-    if expiry_dt is None or (expiry_dt - datetime.now(timezone.utc)).total_seconds() < _RENEW_BEFORE_SECONDS:
+    # A calendar with no changes never reaches this, so app.services.calendar_jobs
+    # also checks every watch on a timer.
+    if watch_needs_renewal(cfg, datetime.now(timezone.utc)):
         log.info("gcal.push_subscription.renewing business_id=%s", integration.business_id)
         await _subscribe_gcal_push(integration)
 
