@@ -627,19 +627,17 @@ the channel and stops pinging us. So what expires is the standing **subscription
 the channel's remaining life and, if under 2 days, ask Google for a fresh one — so
 under normal calendar traffic it renews itself indefinitely, no cron job needed.
 
-> **Known limitation (V1) — inbound sync can silently lapse.** Renewal only runs
-> *inside the webhook handler*, i.e. only when a ping arrives. Two consequences:
-> (1) if a change happens while our webhook is down, Google retries for a while
-> then gives up, so that notification can be lost — but the *next* successful ping
-> re-pulls everything changed since the last sync (`updatedMin=last_sync_at`), so
-> we catch up as long as the channel is still alive. (2) If the channel expires
-> while we're down (or the calendar is quiet for over 7 days), no ping arrives, so
-> the "renew when <2 days left" logic never fires and the subscription stays dead
-> — Google won't call us again until something re-subscribes (the owner reconnects
-> Google, or a manual `POST /integrations/google/subscribe`). Throughout, the
-> Avansa→Google direction keeps working; only Google→Avansa stops. The V1.5 fix is
-> a small scheduled job that re-subscribes proactively instead of relying on
-> incoming pings (see BACKLOG).
+> **Renewal runs on a timer, not only on pings (since 2026-11-15).** The webhook
+> handler renews a watch with <2 days left whenever a ping arrives, and the
+> scheduler job `gcal_watch_renewal` (`app/services/calendar_jobs.py`) checks
+> every watch every 12 hours and renews the same ones, so a quiet calendar or
+> a channel that would have lapsed while our webhook was down still gets
+> renewed. Startup books the first check if none is pending. A renewal Google
+> refuses (revoked access) logs `gcal.watch_renewal.failed` and is retried on
+> the next run. What remains: a change made while our webhook is down can lose
+> that one notification, but the next ping re-pulls everything changed since
+> the last sync (`updatedMin=last_sync_at`). Throughout, the Avansa→Google
+> direction keeps working; only Google→Avansa depends on the watch.
 
 **Reachability:** the Google→Avansa direction needs a public HTTPS `WEBHOOK_URL`
 (in local dev, an `ngrok` tunnel); if it isn't set, Avansa→Google still works and

@@ -464,7 +464,7 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 10. **Rename `update_lead_change_request`** → e.g. `record_reschedule_or_cancel_request`.
     Opaque name. Code change across the tool registry (`api/app/agents/tools/`), the
     Vapi tool schema in `agent_config_service.py`, `concierge.j2`, and tests.
-11. **Proactively renew the Google Calendar watch subscription** — renewal only
+11. ~~**Proactively renew the Google Calendar watch subscription**~~ — **SHIPPED 2026-11-15** as the scheduler job `gcal_watch_renewal` (`app/services/calendar_jobs.py`, every 12 hours). Original entry: — renewal only
     happens inside the webhook handler (`integrations.py:409`), so if the channel
     expires while the service is down (or the calendar is quiet >7 days), inbound
     sync silently stops until reconnect. Add a scheduled job that re-subscribes any
