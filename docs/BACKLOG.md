@@ -416,15 +416,14 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
   anything that reads newest first and reverses gets them backwards (the claim
   page did, caught by a regression test). Fix: stamp each line from Vapi's
   per-message time, or add a sequence column.
-- **P3 — Test suite: the SQLite type swap is order-dependent** (found
-  2026-11-08). `evals/isolated_db.py` swaps Postgres column types for SQLite
-  ones at the first `create_all`, but SQLAlchemy caches column types when the
-  mappers are first configured, which building any model object triggers. A
-  test that builds a model before any test database exists leaves later tests
-  binding UUIDs in the wrong format, so their lookups silently match nothing.
-  The full suite passes only because a database test happens to run first.
-  Workaround: `tests/agents/test_emergency_escalation.py` creates the schema
-  first. Fix: do the swap once in conftest before anything configures mappers.
+- ~~**P3 — Test suite: the SQLite type swap is order-dependent**~~ —
+  **FIXED 2026-11-15.** `evals/isolated_db.py` now gives each Postgres-only
+  column a SQLite *variant* once, at import, before any model is built,
+  instead of replacing types at the first `create_all`. The workaround
+  fixture in `tests/agents/test_emergency_escalation.py` is gone. Regression
+  test: `tests/test_sqlite_type_variants.py` (runs the old failing order in
+  a fresh interpreter). Side benefit: `pg`-marked tests keep native Postgres
+  types even after SQLite tests ran in the same process.
 - **P2 — Agent says "I've saved your information" without calling
   create_lead** (found 2026-11-08 in evals). In a one-turn none-mode message
   with name, phone and problem, gpt-4o skipped `create_lead` in about 1 run in
