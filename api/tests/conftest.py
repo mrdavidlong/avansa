@@ -110,6 +110,21 @@ def _block_real_llm_calls(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
 
 
 @pytest.fixture(autouse=True)
+def _no_live_google_calendar_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Availability reads a connected Google Calendar's events; never for real in tests.
+
+    Tests that connect a fake Google integration would otherwise make a real
+    (slow, failing) Google API call on every availability lookup. The stub
+    returns an empty calendar; tests of the busy-time logic replace it with
+    their own events.
+    """
+    monkeypatch.setattr(
+        "app.adapters.booking.google_calendar._list_calendar_events",
+        lambda integration, start_utc, end_utc: [],
+    )
+
+
+@pytest.fixture(autouse=True)
 def _no_live_sentiment_calls(monkeypatch) -> None:
     """Make sentiment scoring a no-op unless a test explicitly stubs it.
 

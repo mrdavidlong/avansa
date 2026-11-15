@@ -661,8 +661,8 @@ will make **per-provider calendars an opt-in V1.5+**, because:
   once, not ×3); and multi-provider *assignment* already works internally via
   `provider_availability` + native bookings.
 - **Against:** we can't see a technician's *personal* Google calendar, so a
-  conflict they block there is invisible to us (same root cause as the free/busy
-  gap noted in §7) — a real but bounded double-booking risk when the owner runs one
+  conflict they block there is invisible to us (only the shared business
+  calendar is read, §7) — a real but bounded double-booking risk when the owner runs one
   shared calendar.
 - **Per-provider (deferred):** accurate per-person free/busy and each tech's own
   calendar, at the cost of 3× the OAuth/subscription/onboarding complexity and a
@@ -713,17 +713,21 @@ tables ([`native.py:63`](../api/app/adapters/booking/native.py#L63)):
   So booking Provider A for 9am Sunday leaves Provider B **still bookable at 9am** —
   providers don't block each other. (A booking with no assigned provider blocks no
   one.)
-- **A time block placed directly on the Google calendar does *not* block Avansa.**
-  Even when Google Calendar is connected, `GoogleCalendarAdapter` delegates
-  availability to the native computation and **never reads Google's free/busy**
-  ([`google_calendar.py:196`](../api/app/adapters/booking/google_calendar.py#L196)).
-  And the inbound webhook only syncs events that match an existing Avansa booking —
-  a foreign event (personal appointment, PTO, a manually added block) is skipped,
-  not imported. **Consequence:** the AI can book over a Google-calendar block it
-  can't see. This is a known V1 double-booking risk; the V1.5 fix is to cross-check
-  Google free/busy during availability (see BACKLOG). For now, the guidance is:
-  put real appointments through Avansa (or as events Avansa created), not as
-  side-blocks on the shared Google calendar.
+- **A time block placed directly on the Google calendar blocks Avansa too
+  (since 2026-11-15).** When Google Calendar is connected, every availability
+  lookup (the AI's tool, the booking and reschedule re-checks, and the
+  dashboard's `GET /availability`) reads the calendar's events for the window
+  (`google_busy_windows` in `app/adapters/booking/google_calendar.py`) and
+  drops slots that overlap them, **for every provider**: it's the business's
+  calendar, so a block there is treated as the whole team's (the conservative
+  reading, PRD §11). Skipped: Avansa's own booking events (their booking already
+  blocks its provider; counting the event would block everyone else),
+  cancelled events, events marked "free" (Google's default for all-day
+  events), and invitations the owner declined. If Google can't be read
+  (revoked access, outage), availability falls back to Avansa's own bookings
+  and logs "Google busy lookup failed" at error level. Cost: one Google API
+  call per lookup for connected businesses. A technician's *personal*
+  calendar is still invisible (see the calendar-scope decision in §6).
 
 ## 8. Knowledge base (document search / "RAG")
 

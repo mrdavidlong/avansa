@@ -470,7 +470,7 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     sync silently stops until reconnect. Add a scheduled job that re-subscribes any
     integration whose `push_config_json.expiry_ms` is within the renewal window.
     See `docs/ARCHITECTURE.md` §6 "Known limitation."
-12. **Respect Google-calendar blocks in availability (free/busy cross-check)** —
+12. ~~**Respect Google-calendar blocks in availability (free/busy cross-check)**~~ — **SHIPPED 2026-11-15** (`google_busy_windows`; reads events rather than free/busy so Avansa's own booking events can be skipped; see ARCHITECTURE §7). Original entry:
     availability is computed only from our `bookings` table
     (`google_calendar.py:196` delegates to native, never reads Google free/busy),
     so a block/PTO placed directly on the connected calendar doesn't stop the AI
