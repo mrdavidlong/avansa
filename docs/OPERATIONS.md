@@ -243,6 +243,31 @@ The ones actually worth keeping in your head (symptom → cause → fix):
 | **CORS errors from the dashboard in prod** | `CORS_ORIGINS` still points at localhost | Set it to the real dashboard origin (Railway Variables). |
 | **`make dev` can't connect to Postgres (dev)** | Postgres not running, or a second Postgres install shadowing it on `PATH` | `brew services start postgresql@18`; remove any other Postgres (Postgres.app, etc.) to avoid PATH conflicts (README). |
 
+### Supabase public API lock-down
+
+Supabase serves every table in `public` over its Data API to anyone with
+the publishable key, which the dashboard has to ship to the browser for
+sign-in. Avansa never reads tables that way (the API connects to Postgres
+directly as `postgres`), so migration `07156adef03f` turns on row-level
+security for every table and revokes all access from the `anon` and
+`authenticated` roles, including on tables later migrations create.
+
+To verify prod (read-only), connect with the prod `DATABASE_URL` and run:
+
+```sql
+SELECT c.relname,
+       c.relrowsecurity                                AS rls_on,
+       has_table_privilege('anon', c.oid, 'SELECT')    AS anon_can_read
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public' AND c.relkind = 'r'
+ORDER BY 1;
+```
+
+Every row should show `rls_on = t` and `anon_can_read = f`. A new table
+showing `rls_on = f` means its migration ran before this one's default
+privileges applied or was created by another role: re-run the lock-down
+(`ALTER TABLE public.<name> ENABLE ROW LEVEL SECURITY`) in a new migration.
+
 ### Availability answers that look wrong
 
 When a customer is told a day is full, or a "do you have anything in the

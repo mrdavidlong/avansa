@@ -431,15 +431,16 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
   6, on `main` too (`pinned_no_emergency_on_routine_noise`, `lead_created`
   check). The customer is told they're saved and nothing is saved.
 
-- **P2 — Check that Supabase's public data API can't read our tables**
-  (found 2026-11-08, unverified). No migration enables row-level security,
-  and the dashboard ships Supabase's public (anon) key to the browser. If the
-  prod project's Data API exposes the `public` schema, anyone with that key
-  could read customers, conversations and leads. Couldn't probe it: the
-  project in `web/app/.env.local` no longer resolves. Check in the Supabase
-  dashboard (Settings → API → exposed schemas, and the Security Advisor). Fix
-  either by removing `public` from the exposed schemas (the API connects
-  directly, not through the Data API) or by enabling RLS with no policies.
+- ~~**P2 — Check that Supabase's public data API can't read our tables**~~
+  — **FIXED 2026-11-15.** Checked prod directly: all 22 tables had
+  row-level security off and the `anon` and `authenticated` roles could
+  SELECT every one of them (Supabase's default grants), so anyone with the
+  public key from the dashboard's JavaScript could read every business's
+  data. Nothing leaked that night only because Supabase's Data API was
+  failing (PGRST002). Migration `07156adef03f` turns on row-level security
+  everywhere and revokes the public roles' access, including on tables
+  added later. How to verify: `docs/OPERATIONS.md` §6 "Supabase public API
+  lock-down".
 
 9. **Booking minimum lead time (padding from "now")** — a slot shouldn't be
    bookable if it starts within the business's gap/travel-time window from the
