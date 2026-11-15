@@ -196,12 +196,17 @@ async def chat_poll(
     business_id: str,
     conversation_id: str,
     after: datetime | None = None,
+    include_customer: bool = False,
     db: AsyncSession = Depends(get_db),
 ) -> ChatPollResponse:
     """The widget's check for new messages, every few seconds while open.
 
     Returns AI and team messages saved at or after `after` (the widget skips
-    ids it already shows) and who, if anyone, has taken over the chat. Also
+    ids it already shows) and who, if anyone, has taken over the chat.
+    `include_customer=true` also returns the customer's own messages: the
+    widget asks for that once, with no `after`, to show the whole chat again
+    when the visitor moves to another page of the business's site (the
+    widget reloads on every page and resumes the conversation it saved). Also
     records that the customer is still on the page, and posts the "nobody
     could join" message when a promised person never joined
     (app.services.takeover). Same access rule as POST /message: the
@@ -229,7 +234,7 @@ async def chat_poll(
     # behind the cursor and never show. The widget drops ids it already has.
     server_time = datetime.now(UTC) - POLL_OVERLAP
     await note_visit_and_check_wait(db, conversation)
-    messages = await messages_after(db, conversation, after, include_customer=False)
+    messages = await messages_after(db, conversation, after, include_customer=include_customer)
     return ChatPollResponse(
         messages=[
             ChatPolledMessage(
