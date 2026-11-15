@@ -1,3 +1,24 @@
+# Todo — overnight fixes (2026-11-15, full run-through, merge on green)
+
+David asked for every high-priority non-CRM fix except the tool-call viewer
+(#4); another session is researching CRM/contacts.
+
+- [x] Supabase: row-level security on all 22 prod tables, public roles revoked (PR #92), verified in prod
+- [x] Prod Mike's HVAC: dead `business_phone` cleared
+- [x] Toll-free re-verification: already approved (2026-11-11)
+- [x] Test suite: SQLite type swap order-independent (PR #93)
+- [x] Web chat resumes across page loads (PR #94), live on business.avansa.ai
+- [x] Messages get their own times; phone lines use Vapi's (PR #95)
+- [x] Google Calendar watch renewal job (PR #96); prod renewed 2 of 2, next run booked
+- [x] Prompt: no "saved" without a saving tool; no invented scope (PR #97); evals 12/12 and 8/8; all 10 Vapi assistants redeployed, drift clean
+- [x] Google Calendar blocks respected in availability (PR #98)
+- [x] Least-busy technician offered (PR #99)
+- [ ] Skill filtering (#21a): needs David's decision on where a service's required skill lives
+- [ ] Live transfer real-call test (BACKLOG P1): needs David's phone
+- [ ] Sunday "next week"/"later" date bug (BACKLOG P2, found tonight)
+
+---
+
 # Todo — escalation build, full run-through (2026-11-08)
 
 Plan: `docs/plans/escalation.md`. David chose a full run-through: merge each

@@ -1328,10 +1328,11 @@ $2.30 a month: local testing only needs dev Mike's HVAC (+1 425-474-7769).
 Their demo pages now show the prod line on localhost too. To test calls for
 another dev business, provision it a line again from the admin page.
 
-- **P2 — Prod Mike's HVAC's `business_phone` is its old, deleted AI number**
-  (+1 425-832-8394). Anything that calls or texts the business phone (a
-  transfer, an owner alert) reaches nothing. Set it to the real shop number,
-  or clear it.
+- ~~**P2 — Prod Mike's HVAC's `business_phone` is its old, deleted AI number**~~
+  — **FIXED 2026-11-15**: cleared in prod (it was +1 425-832-8394), so
+  nothing calls or texts a dead number and the prompt has no Contact
+  section until the real shop number is set. `api/scripts/seed.py` still
+  uses the old number for dev Mike's HVAC.
 - **P3 — Cancel the AI lines of demos nobody uses (waiting on the founder).**
   Each prod line costs $1.15 a month. On 2026-11-07 only Mike's HVAC had
   calls in the last 30 days. Last calls: Sunrise Dental Sep 15, Clubhouse
@@ -1346,16 +1347,9 @@ another dev business, provision it a line again from the admin page.
   code.** Prod NuMe has no `business_phone`, so the run failed with "No area
   code to search" until `--area-code 425` was passed. When replacing a
   number, use its area code if the business phone has none.
-- **P1 — Toll-free re-verification for +1 888 618 8356 is pending.** The
-  number moved into the Avansa Front Office subaccount on 2026-11-05;
-  verification records don't move with a number, so a new one was submitted
-  in the subaccount (`HH018e2c16d363f9816a990c23c53105d3`, PENDING_REVIEW,
-  same details as the approved June record). A test text still delivered
-  right after the move. If carriers start blocking it (Twilio error 30032)
-  or the review stalls, open a Twilio support ticket asking them to expedite
-  or carry over the old approval (`HH7b8e5f3c62ddfbdc0c7cf8c29f5a5080`, main
-  account). Twilio's own STOP list stayed in the main account; our
-  `sms_opt_outs` table still blocks those sends.
+- ~~**P1 — Toll-free re-verification for +1 888 618 8356 is pending.**~~
+  — **APPROVED** (`HH018e2c16d363f9816a990c23c53105d3` is `TWILIO_APPROVED`,
+  updated 2026-11-11; checked via the Twilio API 2026-11-15).
 - **P2 — Business numbers can't text yet.** They're imported with
   `smsEnabled: false` and no texting webhook. Before V1.5 missed-call
   text-back: register each number for A2P 10DLC (local numbers can't send
