@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 
 import pytest
 import pytest_asyncio
@@ -12,6 +13,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.vapi import _transcript_line_time
 from app.core.database import get_db
 from app.main import app
 from app.models import Agent, Business, Conversation, Message
@@ -118,6 +120,110 @@ async def test_end_of_call_persists_transcript(
     assert len(messages) == 3
     assert messages[0].sender_type == "customer"
     assert messages[1].sender_type == "ai"
+
+
+# Milliseconds since the epoch for 2026-11-15 09:00:00 UTC, the start of a
+# made-up call; each transcript line below is a few seconds later.
+_CALL_START_MS = 1_794_733_200_000
+
+
+@pytest.mark.asyncio
+async def test_end_of_call_stamps_each_line_with_when_it_was_spoken(
+    client: AsyncClient, seed_business: Business, db: AsyncSession
+) -> None:
+    """Transcript lines carrying Vapi's `time` (epoch ms) are saved with that
+    time, so the transcript reads back in the order it was spoken instead of
+    every line sharing the moment the report arrived."""
+    lines = [
+        ("assistant", "Thanks for calling Mike's HVAC.", 0),
+        ("user", "My furnace is making a noise.", 4_000),
+        ("assistant", "Sorry to hear that. What's your name?", 9_500),
+        ("user", "Pat.", 12_000),
+    ]
+    payload = _webhook_payload(
+        "end-of-call-report",
+        {
+            "artifact": {
+                "messages": [
+                    {"role": role, "message": text, "time": _CALL_START_MS + offset}
+                    for role, text, offset in lines
+                ]
+            }
+        },
+    )
+
+    assert (await client.post("/api/v1/vapi/webhook", json=payload)).status_code == 200
+
+    conv = (
+        await db.execute(select(Conversation).where(Conversation.external_thread_id == CALL_ID))
+    ).scalar_one()
+    saved = (
+        await db.scalars(
+            select(Message).where(Message.conversation_id == conv.id).order_by(Message.created_at)
+        )
+    ).all()
+    assert [m.body for m in saved] == [text for _, text, _ in lines]
+    assert [m.created_at for m in saved] == [
+        datetime.fromtimestamp((_CALL_START_MS + offset) / 1000, UTC) for _, _, offset in lines
+    ]
+
+
+@pytest.mark.asyncio
+async def test_end_of_call_without_line_times_still_keeps_transcript_order(
+    client: AsyncClient, seed_business: Business, db: AsyncSession
+) -> None:
+    """With no `time` on the lines, they're saved in one go but still get
+    increasing times in transcript order, so ordering by time can't tie."""
+    texts = ["Hello?", "Hi, how can I help?", "I need AC repair", "Sure, what's your address?"]
+    payload = _webhook_payload(
+        "end-of-call-report",
+        {
+            "artifact": {
+                "messages": [
+                    {"role": "user" if i % 2 == 0 else "assistant", "content": text}
+                    for i, text in enumerate(texts)
+                ]
+            }
+        },
+    )
+
+    assert (await client.post("/api/v1/vapi/webhook", json=payload)).status_code == 200
+
+    conv = (
+        await db.execute(select(Conversation).where(Conversation.external_thread_id == CALL_ID))
+    ).scalar_one()
+    saved = (
+        await db.scalars(
+            select(Message).where(Message.conversation_id == conv.id).order_by(Message.created_at)
+        )
+    ).all()
+    assert [m.body for m in saved] == texts
+    assert len({m.created_at for m in saved}) == len(texts)
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        pytest.param(
+            {"time": _CALL_START_MS}, datetime(2026, 11, 15, 9, 0, tzinfo=UTC), id="epoch-ms"
+        ),
+        pytest.param(
+            {"time": float(_CALL_START_MS + 250)},
+            datetime(2026, 11, 15, 9, 0, 0, 250000, tzinfo=UTC),
+            id="float-ms",
+        ),
+        pytest.param({}, None, id="missing"),
+        pytest.param({"time": None}, None, id="null"),
+        pytest.param({"time": "1794733200000"}, None, id="string"),
+        pytest.param({"time": 0}, None, id="zero"),
+        pytest.param({"time": -5}, None, id="negative"),
+        pytest.param({"time": True}, None, id="boolean"),
+    ],
+)
+def test_transcript_line_time(line: dict, expected: datetime | None) -> None:
+    """Vapi's `time` (epoch milliseconds) becomes an aware UTC datetime;
+    anything that isn't a positive number means "unknown" (None)."""
+    assert _transcript_line_time(line) == expected
 
 
 @pytest.mark.asyncio

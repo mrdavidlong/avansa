@@ -18,6 +18,8 @@ import hashlib
 import hmac
 import json
 import uuid
+from datetime import UTC, datetime
+from typing import Any
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -183,6 +185,19 @@ async def _get_or_create_conversation(
         await db.flush()
         await db.refresh(conv)
     return conv
+
+
+def _transcript_line_time(line: dict[str, Any]) -> datetime | None:
+    """When a line of a Vapi call transcript was spoken, or None if unknown.
+
+    `line` is one entry of the end-of-call report's `artifact.messages`;
+    Vapi's `time` field is milliseconds since the Unix epoch. Anything that
+    isn't a positive number (missing, a string) returns None.
+    """
+    raw = line.get("time")
+    if isinstance(raw, bool) or not isinstance(raw, int | float) or raw <= 0:
+        return None
+    return datetime.fromtimestamp(raw / 1000, UTC)
 
 
 @router.post("/webhook", status_code=status.HTTP_200_OK)
@@ -439,14 +454,19 @@ async def vapi_webhook(
                 continue
             sender_type = "customer" if role == "user" else "ai"
             direction = "in" if role == "user" else "out"
-            db.add(
-                Message(
-                    conversation_id=conv.id,
-                    direction=direction,
-                    sender_type=sender_type,
-                    body=content,
-                )
+            message_row = Message(
+                conversation_id=conv.id,
+                direction=direction,
+                sender_type=sender_type,
+                body=content,
             )
+            # The whole transcript is saved at once after the call, so use
+            # when each line was actually spoken; lines without a time fall
+            # back to the model default, which still keeps them in order.
+            spoken_at = _transcript_line_time(tm)
+            if spoken_at is not None:
+                message_row.created_at = spoken_at
+            db.add(message_row)
             persisted_messages_count += 1
 
         await db.flush()
