@@ -25,6 +25,8 @@ from app.api.v1 import api_v1
 from app.core.config import get_settings
 from app.schemas import Health
 from app.services import scheduler
+from app.services.calendar_jobs import ensure_watch_renewal_scheduled
+from app.services.calendar_jobs import register_jobs as register_calendar_jobs
 from app.services.email import email_creds_loaded
 from app.services.escalation_jobs import register_jobs
 from app.services.sms import sms_creds_loaded
@@ -120,6 +122,10 @@ async def lifespan(_app: FastAPI):
     # any that came due while the API was down. Handlers register first, so a
     # job that came due during the deploy finds its handler.
     register_jobs()
+    register_calendar_jobs()
+    if settings.scheduler_enabled:
+        # Starts (or restarts) the recurring Google Calendar watch check.
+        await ensure_watch_renewal_scheduled()
     scheduled = asyncio.create_task(scheduler.run_forever()) if settings.scheduler_enabled else None
     yield
     if scheduled is not None:
