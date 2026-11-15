@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, date, datetime, time, timedelta, timezone
 
 import pytest
+import pytz
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -3140,7 +3141,126 @@ async def test_get_availability_without_provider_name_keeps_one_provider_per_tim
 
     slot_lines = [line for line in result.splitlines() if line.strip()[:2] in ("1.", "2.")]
     assert len(slot_lines) == 2
-    assert all("with Dr. Edward Im" in line for line in slot_lines)
+    # Neither dentist has bookings, so the tie goes to the lower provider id
+    # (not the alphabetically first name, which used to win every time).
+    dentists = (
+        await db.scalars(select(Provider).where(Provider.business_id == business_id))
+    ).all()
+    expected = min(dentists, key=lambda p: str(p.id)).name
+    assert all(f"with {expected}" in line for line in slot_lines)
+
+
+async def test_get_availability_offers_the_less_busy_provider_at_a_shared_time(
+    db: AsyncSession,
+) -> None:
+    """Both dentists work 9am-noon. The one who would win the id tiebreak
+    already has a 9-10am booking that day, so every time offered, including
+    the 10am+ times both are free for, goes to the other dentist (least
+    booked minutes wins, BACKLOG #21)."""
+    business_id, target_day = await _seed_two_dentists_same_hours(db)
+    dentists = sorted(
+        (await db.scalars(select(Provider).where(Provider.business_id == business_id))).all(),
+        key=lambda p: str(p.id),
+    )
+    busy, free = dentists  # `busy` has the lower id, so it would win a plain tiebreak
+    service = await db.scalar(
+        select(ServiceCatalogItem).where(ServiceCatalogItem.business_id == business_id)
+    )
+    pacific = pytz.timezone("America/Los_Angeles")
+    db.add(
+        Booking(
+            business_id=business_id,
+            service_id=service.id,
+            provider_id=busy.id,
+            start_time=pacific.localize(datetime.combine(target_day, time(9, 0))),
+            end_time=pacific.localize(datetime.combine(target_day, time(10, 0))),
+            status="scheduled",
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    try:
+        result = await get_availability.ainvoke(
+            {"service_type": "Checkup", "date_preference": target_day.isoformat()}
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+
+    offered = [line for line in result.splitlines() if "provider_id=" in line]
+    assert offered, result
+    assert all(f"with {free.name}" in line for line in offered), result
+
+
+@pytest.mark.parametrize("input_order", ["a-first", "b-first"])
+def test_dedupe_choice_does_not_depend_on_input_order(input_order: str) -> None:
+    """Providers a and b both free at 9am and 10am, listed in either order.
+    With 120 minutes already booked for a that day, both times go to b; with
+    no bookings, both go to a (lower id). Times stay in order either way."""
+    from types import SimpleNamespace
+
+    from app.agents.tools.booking_tools import _dedupe_slots_by_time
+
+    pacific = pytz.timezone("America/Los_Angeles")
+    day = date(2026, 12, 7)
+    a, b = "aaaaaaaa-0000-4000-8000-000000000000", "bbbbbbbb-0000-4000-8000-000000000000"
+
+    def _slot(provider_id: str, hour: int) -> SimpleNamespace:
+        start = pacific.localize(datetime.combine(day, time(hour, 0))).astimezone(pytz.UTC)
+        return SimpleNamespace(provider_id=provider_id, start=start, end=start + timedelta(hours=1))
+
+    pairs = [(a, b), (b, a)] if input_order == "a-first" else [(b, a), (a, b)]
+    slots = [_slot(first, 9) for first in pairs[0]] + [_slot(first, 10) for first in pairs[1]]
+
+    with_load = _dedupe_slots_by_time(slots, {(a, day): 120}, pacific)
+    no_load = _dedupe_slots_by_time(slots, {}, pacific)
+
+    assert [(s.provider_id, s.start.astimezone(pacific).hour) for s in with_load] == [(b, 9), (b, 10)]
+    assert [(s.provider_id, s.start.astimezone(pacific).hour) for s in no_load] == [(a, 9), (a, 10)]
+
+
+async def test_booked_minutes_count_active_bookings_by_local_day(db: AsyncSession) -> None:
+    """A 60-minute and a 90-minute booking on the same Pacific day add up to
+    150; a cancelled one is ignored; a 4:30pm Pacific booking (past midnight
+    UTC) counts on its Pacific day, not the next UTC day."""
+    from app.agents.tools.booking_tools import _booked_minutes_by_provider_day
+
+    business_id, target_day = await _seed_two_dentists_same_hours(db)
+    provider = (
+        await db.scalars(select(Provider).where(Provider.business_id == business_id))
+    ).first()
+    service = await db.scalar(
+        select(ServiceCatalogItem).where(ServiceCatalogItem.business_id == business_id)
+    )
+    pacific = pytz.timezone("America/Los_Angeles")
+
+    def _at(hour: int, minute: int = 0) -> datetime:
+        return pacific.localize(datetime.combine(target_day, time(hour, minute)))
+
+    for start, minutes, status in [
+        (_at(9), 60, "scheduled"),
+        (_at(16, 30), 90, "rescheduled"),
+        (_at(13), 60, "cancelled"),
+    ]:
+        db.add(
+            Booking(
+                business_id=business_id,
+                service_id=service.id,
+                provider_id=provider.id,
+                start_time=start,
+                end_time=start + timedelta(minutes=minutes),
+                status=status,
+            )
+        )
+    await db.flush()
+
+    minutes = await _booked_minutes_by_provider_day(
+        db, str(business_id), target_day, target_day, pacific
+    )
+
+    assert minutes == {(str(provider.id), target_day): 150}
 
 
 @pytest.mark.parametrize(

@@ -27,17 +27,75 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 
 
-def _dedupe_slots_by_time(slots):
-    """Keep one provider option per customer-visible time window."""
-    deduped = []
-    seen = set()
+def _dedupe_slots_by_time(slots, booked_minutes=None, local_tz=None):
+    """Keep one provider per customer-visible time window, chosen on purpose.
+
+    The customer sees times, not technicians, so when several providers are
+    free at the same time only one is offered. Which one used to be whoever
+    came first in the list: alphabetically first on the normal path, database
+    row order on the "around a time" path, so one technician was booked solid
+    before another got anything (BACKLOG #21). Now the provider with the
+    fewest booked minutes that day wins, and provider id breaks any remaining
+    tie, so the same request always gets the same answer.
+
+    Args:
+        slots: Candidate slots in the order they should be shown; that order
+            of times is kept.
+        booked_minutes: Minutes already booked per (provider id, local date),
+            from `_booked_minutes_by_provider_day`. None or missing entries
+            count as 0, leaving provider id as the only tiebreak.
+        local_tz: The business timezone, to tell which day a slot is on.
+
+    Returns:
+        One slot per (start, end), in first-seen order.
+    """
+    booked_minutes = booked_minutes or {}
+
+    def _rank(slot) -> tuple[int, str]:
+        day = slot.start.astimezone(local_tz).date() if local_tz else slot.start.date()
+        return (booked_minutes.get((str(slot.provider_id), day), 0), str(slot.provider_id))
+
+    chosen: dict[tuple, object] = {}
     for slot in slots:
         key = (slot.start, slot.end)
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(slot)
-    return deduped
+        if key not in chosen or _rank(slot) < _rank(chosen[key]):
+            chosen[key] = slot
+    return list(chosen.values())
+
+
+async def _booked_minutes_by_provider_day(
+    db, business_id: str, date_start, date_end, local_tz
+) -> dict[tuple[str, object], int]:
+    """Minutes each provider already has booked on each local day in the range.
+
+    Keyed by (provider id as a string, local date); used to offer the least
+    busy technician when several are free at the same time. Counts active
+    bookings only (scheduled or rescheduled), by their start day in the
+    business's timezone.
+    """
+    from datetime import datetime
+    from uuid import UUID as _UUID
+
+    import pytz
+
+    range_start = local_tz.localize(datetime.combine(date_start, datetime.min.time()))
+    range_end = local_tz.localize(datetime.combine(date_end, datetime.max.time()))
+    rows = await db.execute(
+        select(Booking.provider_id, Booking.start_time, Booking.end_time).where(
+            Booking.business_id == _UUID(str(business_id)),
+            Booking.provider_id.is_not(None),
+            Booking.status.in_(["scheduled", "rescheduled"]),
+            Booking.start_time >= range_start.astimezone(pytz.UTC),
+            Booking.start_time <= range_end.astimezone(pytz.UTC),
+        )
+    )
+    minutes: dict[tuple[str, object], int] = {}
+    for provider_id, start, end in rows:
+        start = start if start.tzinfo else start.replace(tzinfo=pytz.UTC)
+        end = end if end.tzinfo else end.replace(tzinfo=pytz.UTC)
+        key = (str(provider_id), start.astimezone(local_tz).date())
+        minutes[key] = minutes.get(key, 0) + int((end - start).total_seconds() // 60)
+    return minutes
 
 
 def _slot_start_minutes(slot, local_tz) -> int:
@@ -995,7 +1053,12 @@ async def get_availability(
                 key=lambda slot: (slot.start, slot.provider_name),
                 reverse=wants_latest_time,
             )
-        slots = _dedupe_slots_by_time(raw_slots)
+        # Least-busy technician first when several are free at a time; see
+        # _dedupe_slots_by_time.
+        booked_minutes = await _booked_minutes_by_provider_day(
+            db, business_id, date_start, date_end, local_tz
+        )
+        slots = _dedupe_slots_by_time(raw_slots, booked_minutes, local_tz)
 
         fallback_date_start = None
         fallback_date_end = None
@@ -1054,7 +1117,12 @@ async def get_availability(
                     key=lambda slot: (slot.start, slot.provider_name),
                     reverse=wants_latest_time,
                 )
-            fallback_slots = _dedupe_slots_by_time(fallback_raw_slots)
+            fallback_booked_minutes = await _booked_minutes_by_provider_day(
+                db, business_id, fallback_date_start, fallback_date_end, local_tz
+            )
+            fallback_slots = _dedupe_slots_by_time(
+                fallback_raw_slots, fallback_booked_minutes, local_tz
+            )
 
         if relative_direction == "near" and relative_anchor_time:
             slots = _balanced_near_slots(slots, relative_anchor_time, local_tz)

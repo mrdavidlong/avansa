@@ -583,7 +583,19 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     restart, which needs an age cap so a visitor returning days later doesn't resume
     a stale thread. Note this is *within-session* continuity only; recognizing a
     returning customer across sessions is item 6. Found 2026-07-26.
-21. **Provider assignment is an accident of sort order, and ignores skills** — when
+21. **Provider assignment is an accident of sort order, and ignores skills** —
+    **(b) and (c) SHIPPED 2026-11-15:** when several providers are free at a
+    time, the one with the fewest booked minutes that day is offered, and
+    provider id breaks a remaining tie (`_dedupe_slots_by_time`,
+    `_booked_minutes_by_provider_day` in `booking_tools.py`). **(a) skill
+    filtering is still open and blocked on a data decision:** services list
+    *roles* in `resources_required_json` (`["technician"]`,
+    `["chiropractor"]`) while providers list *skills* in `skills_json`
+    (`["chiropractic", "acupuncture"]`); the two vocabularies never match,
+    so a filter today would remove every provider. Needs a decision on
+    where a service's required skill lives (a new field, or making
+    `resources_required_json` hold skills) and how owners set it. Original
+    entry: when
     two providers are free at the same time, `_dedupe_slots_by_time`
     (`booking_tools.py:22`) keeps the first slot per `(start, end)`, so the winner is
     decided by whatever order the list happens to be in. On the normal path that's
