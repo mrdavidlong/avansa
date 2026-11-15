@@ -1193,6 +1193,11 @@ number, a lead ID, a URL, a date, a name.
    model does with it (same idea as L23). For a prompt change that tells
    the model to *say* something specific, do one live check before
    calling it done: a test call, or a scripted eval scenario.
+4. The same goes for things the model must *not* say. 2026-11-15: a rule
+   "never say what the business doesn't do (for example 'we only do
+   residential')" still produced "residential" in 2 of 6 eval runs; the
+   same rule with no example scored 8/8. Describe the forbidden behavior,
+   don't quote it.
 
 ## L25 — Promote a sister product apart from the main product's CTAs
 
