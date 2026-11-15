@@ -80,7 +80,9 @@ async def seeded(db: AsyncSession):
 
 
 @pytest.mark.asyncio
-async def test_render_system_prompt_contains_business_name(db: AsyncSession, seeded: Business) -> None:
+async def test_render_system_prompt_contains_business_name(
+    db: AsyncSession, seeded: Business
+) -> None:
     prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
     assert "Glow Med Spa" in prompt
 
@@ -103,7 +105,9 @@ async def test_render_system_prompt_prioritizes_structured_service_data(
 
 
 @pytest.mark.asyncio
-async def test_render_system_prompt_contains_owner_instructions(db: AsyncSession, seeded: Business) -> None:
+async def test_render_system_prompt_contains_owner_instructions(
+    db: AsyncSession, seeded: Business
+) -> None:
     prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
     assert "loyalty program" in prompt
 
@@ -203,7 +207,51 @@ async def test_prompt_has_no_copyable_example_values(
 
     for kind, pattern in _COPYABLE_VALUE_PATTERNS.items():
         match = pattern.search(prompt)
-        assert match is None, f"{kind} {match.group(0)!r} in prompt: {prompt[max(0, match.start() - 120) : match.end() + 40]!r}"
+        assert match is None, (
+            f"{kind} {match.group(0)!r} in prompt: {prompt[max(0, match.start() - 120) : match.end() + 40]!r}"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("booking_mode", ["none", "preferred_time", "booking_link", "calendar"])
+@pytest.mark.parametrize("for_vapi", [True, False])
+async def test_saved_claim_only_after_a_saving_tool_and_no_invented_scope(
+    db: AsyncSession, seeded: Business, booking_mode: str, for_vapi: bool
+) -> None:
+    """In every booking mode, on chat and phone: the prompt allows "I have
+    your information saved" only once create_lead succeeded (it used to say
+    it unconditionally, and the agent then claimed saves that never
+    happened), and it never names a kind of customer or job as an example
+    of what the business doesn't do (naming "residential" planted it)."""
+    seeded.settings_json = {
+        **seeded.settings_json,
+        "booking_mode": booking_mode,
+        "booking_link_url": "https://cal.com/example",
+    }
+    await db.flush()
+
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=for_vapi)
+
+    assert 'Say "I have your information saved"' not in prompt
+    assert 'Once create_lead has succeeded, you can say "I have your information saved"' in prompt
+    assert "Never tell the customer their information is saved" in prompt
+    assert "residential" not in prompt.lower()
+    assert "commercial" not in prompt.lower()
+
+
+@pytest.mark.asyncio
+async def test_none_mode_saves_the_lead_in_the_same_turn(
+    db: AsyncSession, seeded: Business
+) -> None:
+    """None mode: create_lead is called in the turn the name, phone and
+    service arrive, before replying (gpt-4o skipped it in 6 of 12 runs when
+    all three came in the first message)."""
+    seeded.settings_json = {**seeded.settings_json, "booking_mode": "none"}
+    await db.flush()
+
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
+
+    assert "call create_lead right away, in that same turn and before you reply" in prompt
 
 
 @pytest.mark.asyncio
@@ -343,7 +391,9 @@ async def test_render_system_prompt_warm_tone(db: AsyncSession, seeded: Business
 
 
 @pytest.mark.asyncio
-async def test_render_system_prompt_includes_current_time(db: AsyncSession, seeded: Business) -> None:
+async def test_render_system_prompt_includes_current_time(
+    db: AsyncSession, seeded: Business
+) -> None:
     # Web chat is rendered fresh per conversation, so it should ground the agent
     # with the current date AND time (e.g. greetings, "are you open now?").
     prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
@@ -561,6 +611,7 @@ async def test_render_vapi_assistant_when_concierge_disabled(
 async def test_deploy_to_vapi_calls_post_api(db: AsyncSession, seeded: Business) -> None:
     """deploy_to_vapi POSTs to Vapi API and stores the returned assistant_id."""
     import os
+
     os.environ.setdefault("VAPI_API_KEY", "test-key")
 
     # Mock the Vapi POST endpoint.
@@ -569,6 +620,7 @@ async def test_deploy_to_vapi_calls_post_api(db: AsyncSession, seeded: Business)
     )
 
     from app.core.config import settings
+
     original_key = settings.vapi_api_key
     settings.vapi_api_key = "test-key"  # type: ignore[assignment]
 
