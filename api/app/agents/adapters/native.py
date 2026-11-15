@@ -1,6 +1,7 @@
 """Native calendar adapter — availability from provider_availability + bookings tables.
 
-No external calendar integration. V1 default for all businesses.
+When the business has Google Calendar connected, time blocked on that
+calendar is subtracted too (app.adapters.booking.google_calendar.google_busy_windows).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.booking.google_calendar import google_busy_windows
 from app.models import (
     Booking,
     Business,
@@ -150,6 +152,16 @@ class NativeCalendarAdapter(BookingAdapter):
                 (_utc(b.start_time) - appointment_gap, _utc(b.end_time) + appointment_gap)
             )
 
+        # Time the owner blocked straight on their connected Google Calendar
+        # (a day off, a supplier visit). It's the business's calendar, so it
+        # blocks every provider. Empty when Google isn't connected or can't be
+        # read; see google_busy_windows.
+        calendar_busy: list[tuple[datetime, datetime]] = []
+        if business is not None:
+            calendar_busy = await google_busy_windows(db, business.id, range_start, range_end, tz)
+            if calendar_busy:
+                log.info("availability.google_busy", count=len(calendar_busy))
+
         if existing_bookings:
             log.info(
                 "availability.existing_bookings",
@@ -268,6 +280,9 @@ class NativeCalendarAdapter(BookingAdapter):
                         overlap = any(
                             b_start < slot_end_utc and b_end > slot_start_utc
                             for b_start, b_end in booked_windows.get(pid_str, [])
+                        ) or any(
+                            busy_start < slot_end_utc and busy_end > slot_start_utc
+                            for busy_start, busy_end in calendar_busy
                         )
 
                         if overlap:

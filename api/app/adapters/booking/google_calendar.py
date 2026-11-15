@@ -1,15 +1,20 @@
 """GoogleCalendarAdapter: syncs bookings to Google Calendar.
 
-Availability logic is delegated to the native DB approach (no GCal freebusy
-in V1 — that's V1.5). What this adds over native: on create/reschedule/cancel,
-a corresponding Google Calendar event is created/updated/deleted.
+Availability is computed by the native DB walk (app/agents/adapters/native.py),
+which also subtracts the busy times on the business's Google Calendar
+(`google_busy_windows` below) so the AI never books over a block or time off
+the owner put straight on the calendar. What the adapter adds over native: on
+create/reschedule/cancel, a corresponding Google Calendar event is
+created/updated/deleted.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
+from typing import Any
 from uuid import UUID
 
 from googleapiclient.discovery import build
@@ -18,6 +23,8 @@ from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
 
+import pytz
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.booking.base import (
@@ -76,6 +83,147 @@ def _build_service(integration: Integration):
             integration.token_expiry = creds.expiry.replace(tzinfo=timezone.utc)
     return build("calendar", "v3", credentials=creds, cache_discovery=False)
 
+
+
+# Most events one availability lookup reads from Google. A lookup spans at
+# most about a week, so this is far more than any real calendar holds; past
+# it the rest are ignored (and logged) rather than paging forever.
+MAX_BUSY_EVENTS = 500
+
+
+def _list_calendar_events(
+    integration: Integration, start_utc: datetime, end_utc: datetime
+) -> list[dict[str, Any]]:
+    """Every event on the connected calendar overlapping [start_utc, end_utc).
+
+    Recurring events come back as their individual occurrences
+    (singleEvents). Blocking Google API call: run it off the event loop.
+    Raises whatever the Google client raises (RefreshError, HttpError).
+    """
+    service = _build_service(integration)
+    events: list[dict[str, Any]] = []
+    page_token: str | None = None
+    while len(events) < MAX_BUSY_EVENTS:
+        response = (
+            service.events()
+            .list(
+                calendarId=integration.calendar_id or "primary",
+                timeMin=start_utc.isoformat(),
+                timeMax=end_utc.isoformat(),
+                singleEvents=True,
+                maxResults=250,
+                pageToken=page_token,
+            )
+            .execute()
+        )
+        events.extend(response.get("items", []))
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            return events
+    log.warning(
+        "Google busy lookup for business %s stopped at %d events", integration.business_id, len(events)
+    )
+    return events[:MAX_BUSY_EVENTS]
+
+
+def _event_window(event: dict[str, Any], tz: pytz.BaseTzInfo) -> tuple[datetime, datetime] | None:
+    """An event's (start, end) in UTC, or None when it has no usable times.
+
+    Timed events carry `dateTime`; all-day events carry `date` and cover
+    whole days in the business's timezone (`end.date` is exclusive).
+    """
+    start, end = event.get("start", {}), event.get("end", {})
+    if start.get("dateTime") and end.get("dateTime"):
+        return (
+            datetime.fromisoformat(start["dateTime"]).astimezone(timezone.utc),
+            datetime.fromisoformat(end["dateTime"]).astimezone(timezone.utc),
+        )
+    if start.get("date") and end.get("date"):
+        first_day, day_after_last = date.fromisoformat(start["date"]), date.fromisoformat(end["date"])
+        return (
+            tz.localize(datetime.combine(first_day, time.min)).astimezone(timezone.utc),
+            tz.localize(datetime.combine(day_after_last, time.min)).astimezone(timezone.utc),
+        )
+    return None
+
+
+def _blocks_time(event: dict[str, Any], avansa_event_ids: set[str]) -> bool:
+    """Whether an event on the business's calendar makes that time busy.
+
+    Skipped: Avansa's own booking events (their booking already blocks its
+    technician, and counting the event too would block every technician at
+    that time), cancelled events, events marked "free" (transparent; Google's
+    default for all-day events), and invitations the calendar's owner declined.
+    """
+    if event.get("id") in avansa_event_ids:
+        return False
+    if event.get("status") == "cancelled" or event.get("transparency") == "transparent":
+        return False
+    return not any(
+        attendee.get("self") and attendee.get("responseStatus") == "declined"
+        for attendee in event.get("attendees", [])
+    )
+
+
+async def google_busy_windows(
+    session: AsyncSession,
+    business_id: UUID,
+    start_utc: datetime,
+    end_utc: datetime,
+    tz: pytz.BaseTzInfo,
+) -> list[tuple[datetime, datetime]]:
+    """Busy times on the business's connected Google Calendar, as UTC (start, end) pairs.
+
+    Why: owners block time (a day off, a supplier visit) straight on their
+    Google Calendar. Availability used to read only Avansa's own bookings, so
+    the AI could book a customer into that block (BACKLOG #12). The calendar
+    is the business's, not a technician's, so a block there blocks everyone
+    (the conservative reading, PRD §11).
+
+    Args:
+        session: Open session (reads the integration and Avansa's own event ids).
+        business_id: The business whose calendar to read.
+        start_utc, end_utc: The window being searched for slots (aware UTC).
+        tz: The business's timezone, for all-day events.
+
+    Returns:
+        The busy windows; empty when Google Calendar isn't connected. If
+        Google can't be read (revoked access, outage), logs
+        "Google busy lookup failed" at error level and returns empty, so
+        availability falls back to Avansa's own bookings, as before this
+        check existed, rather than offering nothing.
+    """
+    integration = await session.scalar(
+        select(Integration).where(
+            Integration.business_id == business_id, Integration.provider == EXTERNAL_SYSTEM
+        )
+    )
+    if integration is None:
+        return []
+    avansa_event_ids = set(
+        (
+            await session.scalars(
+                select(Booking.external_booking_id).where(
+                    Booking.business_id == business_id,
+                    Booking.external_system == EXTERNAL_SYSTEM,
+                    Booking.external_booking_id.is_not(None),
+                )
+            )
+        ).all()
+    )
+    try:
+        events = await asyncio.to_thread(_list_calendar_events, integration, start_utc, end_utc)
+    except Exception as exc:
+        log.error("Google busy lookup failed for business %s: %s", business_id, exc)
+        return []
+    windows = []
+    for event in events:
+        if not _blocks_time(event, avansa_event_ids):
+            continue
+        window = _event_window(event, tz)
+        if window is not None:
+            windows.append(window)
+    return windows
 
 # Keys from intake_json that are shown in dedicated fields — skip them in the details block.
 _INTAKE_HEADER_KEYS = {"service_type", "urgency", "address"}
@@ -193,8 +341,25 @@ class GoogleCalendarAdapter(BookingAdapter):
         return self.integration.calendar_id or "primary"
 
     async def get_availability(self, request: AvailabilityRequest) -> list[Slot]:
-        # V1: delegate to native DB-backed availability. V1.5: cross-check GCal freebusy.
-        return await self._native.get_availability(request)
+        """Open slots from the native walk, minus time blocked on the Google Calendar.
+
+        Serves the dashboard's GET /availability. The AI's own availability
+        path (app/agents/adapters/native.py) applies the same subtraction.
+        """
+        slots = await self._native.get_availability(request)
+        business = await self.session.get(Business, self.business_id)
+        tz = pytz.timezone(business.timezone if business else "America/Los_Angeles")
+        busy = await google_busy_windows(
+            self.session, self.business_id, request.date_from, request.date_to, tz
+        )
+        return [
+            slot
+            for slot in slots
+            if not any(
+                busy_start < slot.end_time and busy_end > slot.start_time
+                for busy_start, busy_end in busy
+            )
+        ]
 
     async def _handle_dead_integration(self, exc: RefreshError) -> None:
         """The Google refresh token is revoked/expired — the integration is dead.
