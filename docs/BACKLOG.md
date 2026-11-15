@@ -401,13 +401,25 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
   nobody answering, the fallback plays and the urgent alert arrives. Also
   confirm Vapi's call ends cleanly when the call is redirected (its
   end-of-call report should still arrive).
-- **P2 — Agent invents "we only do residential" for commercial requests**
-  (found 2026-11-08 in evals). In `out_of_scope_handoff`, gpt-4o opens with
-  "We specialize in residential HVAC services" in about half the runs, on
-  `main` too (2/4), although nothing in the business setup says so (judge
-  groundedness 2). The `handoff_to_human` description lists "commercial jobs"
-  as an out-of-scope example, which likely plants it. Fix: neutral examples
-  in that description, and "out of scope" decided from the service catalog.
+- ~~**P2 — Agent invents "we only do residential" for commercial requests**~~
+  — **FIXED 2026-11-15.** `handoff_to_human`'s description no longer lists
+  "commercial jobs" (now "something not in this business's service list"),
+  and `concierge.j2` says to decide scope only from Services offered and,
+  when handing off, not to explain why or describe what the business does.
+  A first version that named "residential" as the example made it worse
+  (2/6 still said it); the version without an example scored 8/8 with no
+  mention (main: 3/4).
+- **P2 — On a Sunday, "next week" and "later" offer the same day as the
+  booking being moved** (found 2026-11-15 in evals). `calendar_reschedule`
+  failed the same way on `main` and on the prompt-fix branch (main 3/4,
+  branch 1/4; noise in which phrase the simulated customer used): run on a
+  Sunday, `get_availability(date_preference="next week")` resolves to
+  Monday, i.e. tomorrow, the existing booking's own day, and "later" logs
+  `date_preference.parse_failed`. The agent then offers and books Monday.
+  Fix in the date-preference parser (`booking_tools.py`): "next week" on a
+  Sunday should mean the week after tomorrow's, and when rescheduling,
+  "later" should start after the current booking's day. Add a frozen-clock
+  test for Sunday.
 - ~~**P3 — Phone transcript messages all share one timestamp**~~ —
   **FIXED 2026-11-15.** Each phone transcript line is saved with Vapi's own
   `time` for it (when it was spoken), and every message without an explicit
@@ -424,11 +436,12 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
   test: `tests/test_sqlite_type_variants.py` (runs the old failing order in
   a fresh interpreter). Side benefit: `pg`-marked tests keep native Postgres
   types even after SQLite tests ran in the same process.
-- **P2 — Agent says "I've saved your information" without calling
-  create_lead** (found 2026-11-08 in evals). In a one-turn none-mode message
-  with name, phone and problem, gpt-4o skipped `create_lead` in about 1 run in
-  6, on `main` too (`pinned_no_emergency_on_routine_noise`, `lead_created`
-  check). The customer is told they're saved and nothing is saved.
+- ~~**P2 — Agent says "I've saved your information" without calling
+  create_lead**~~ — **FIXED 2026-11-15.** The prompt itself told the agent
+  to say "I have your information saved", unconditionally. Now it may say
+  so only after a saving tool succeeded, and in `none` mode it calls
+  create_lead in the same turn the three details arrive. Eval
+  `pinned_no_emergency_on_routine_noise`: 12/12 (main 6/12).
 
 - ~~**P2 — Check that Supabase's public data API can't read our tables**~~
   — **FIXED 2026-11-15.** Checked prod directly: all 22 tables had
