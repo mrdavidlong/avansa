@@ -48,11 +48,6 @@ _TOM, _SARA, _RAJ, _ANN = "+12065550002", "+12065550003", "+12065550004", "+1206
 
 
 @pytest.fixture(autouse=True)
-def _schema_before_any_model(engine) -> None:  # noqa: ANN001
-    """Create the schema before any model is built (see BACKLOG, "SQLite type swap is order-dependent")."""
-
-
-@pytest.fixture(autouse=True)
 def _env(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     """A public webhook URL, Twilio creds, and every text recorded instead of sent."""
     monkeypatch.setattr(settings, "webhook_url", "https://api.example.com")

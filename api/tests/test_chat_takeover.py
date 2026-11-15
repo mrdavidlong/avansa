@@ -40,11 +40,6 @@ BIZ_ID = uuid.UUID("22222222-2222-2222-2222-222222222222")
 
 
 @pytest.fixture(autouse=True)
-def _schema_before_any_model(engine) -> None:  # noqa: ANN001
-    """Create the schema before any model is built (see BACKLOG, "SQLite type swap is order-dependent")."""
-
-
-@pytest.fixture(autouse=True)
 def _no_real_sends(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every text is recorded as sent, never really sent."""
 

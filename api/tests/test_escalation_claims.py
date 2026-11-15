@@ -47,11 +47,6 @@ _WEEKDAY_HOURS = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _schema_before_any_model(engine) -> None:  # noqa: ANN001
-    """Create the schema before any model is built (see BACKLOG, "SQLite type swap is order-dependent")."""
-
-
 def _local(year: int, month: int, day: int, hour: int, minute: int = 0) -> datetime:
     """A wall-clock time in Seattle, as an aware datetime."""
     return datetime(year, month, day, hour, minute, tzinfo=_PACIFIC)

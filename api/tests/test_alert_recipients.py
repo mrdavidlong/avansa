@@ -38,11 +38,6 @@ BIZ_ID = uuid.UUID("22222222-2222-2222-2222-222222222222")
 _ALERT = "Test HVAC: Jane needs a callback - billing. View: https://x/inbox/1"
 
 
-@pytest.fixture(autouse=True)
-def _schema_before_any_model(engine) -> None:  # noqa: ANN001
-    """Create the schema before any model is built (see BACKLOG, "SQLite type swap is order-dependent")."""
-
-
 def _business(business_id: uuid.UUID | None = None, **settings_json) -> Business:
     return Business(
         id=business_id or uuid.uuid4(),
