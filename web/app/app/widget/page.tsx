@@ -51,6 +51,52 @@ interface PolledMessage {
   body: string;
 }
 
+// The widget is an iframe that widget.js injects again on every page load of
+// the business's site, so it remounts on each navigation. To keep one chat
+// going while the visitor clicks from Home to Services, the conversation id
+// is saved in sessionStorage, which lasts as long as the browser tab (it
+// survives navigation and refresh, and is gone when the tab closes, so a
+// visitor coming back days later starts fresh). One key per business, since
+// a browser can have chats with more than one business's widget.
+function savedConversationKey(businessId: string): string {
+  return `avansa:chat:${businessId}`;
+}
+
+// Storage can be blocked (some privacy settings, private windows) and then
+// throws; the chat still works, it just won't survive a page change.
+function readSavedConversation(businessId: string): string | null {
+  try {
+    return window.sessionStorage.getItem(savedConversationKey(businessId));
+  } catch {
+    return null;
+  }
+}
+
+function saveConversation(businessId: string, conversationId: string): void {
+  try {
+    window.sessionStorage.setItem(savedConversationKey(businessId), conversationId);
+  } catch {
+    // Blocked storage: the chat works for this page; see readSavedConversation.
+  }
+}
+
+function forgetConversation(businessId: string): void {
+  try {
+    window.sessionStorage.removeItem(savedConversationKey(businessId));
+  } catch {
+    // Blocked storage: nothing was saved, so there's nothing to forget.
+  }
+}
+
+// How a message from the server shows in the widget.
+function toWidgetMessage(m: PolledMessage): Message {
+  if (m.sender_type === "customer") return { id: m.id, role: "user", body: m.body };
+  if (m.sender_type === "owner") {
+    return { id: m.id, role: "human", body: m.body, senderName: m.sender_name ?? undefined };
+  }
+  return { id: m.id, role: "ai", body: m.body };
+}
+
 // The widget renders message text as a plain text node, so links would
 // otherwise show up as dead text — or, worse, as duplicated raw markdown when
 // the agent emits [text](url). Turn both markdown links and bare URLs into a
@@ -243,11 +289,47 @@ function ChatWidget() {
     requestIframeSize(open ? rawRef.current : { w: 0, h: 0 }, open);
   }, [open, requestIframeSize]);
 
-  // Auto-open and show configured greeting on mount (ref guard prevents double-fire in React Strict Mode)
+  // Auto-open on mount. If this tab already has a chat with this business
+  // (the visitor came from another page of the site), show it again and
+  // carry on; otherwise show the configured greeting. The ref guard prevents
+  // a double-fire in React Strict Mode.
   useEffect(() => {
     if (!businessId || greetingSent.current) return;
     greetingSent.current = true;
     setOpen(true);
+
+    // Loads the saved chat's messages. Returns false when there's nothing
+    // to resume: no saved chat, or the server no longer has it (deleted, or
+    // a bad id), or it can't be reached. Then the saved id is dropped and
+    // the visitor gets a fresh chat, as before this feature.
+    async function resumeSavedChat(): Promise<boolean> {
+      const savedId = readSavedConversation(businessId);
+      if (!savedId) return false;
+      try {
+        const query = new URLSearchParams({
+          business_id: businessId,
+          conversation_id: savedId,
+          include_customer: "true",
+        });
+        const res = await fetch(`${API_BASE}/api/v1/chat/messages?${query}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`API error ${res.status}`);
+        const data = (await res.json()) as {
+          messages: PolledMessage[];
+          human: string | null;
+          server_time: string;
+        };
+        if (data.messages.length === 0) throw new Error("saved chat has no messages");
+        data.messages.forEach((m) => seenIds.current.add(m.id));
+        pollCursor.current = data.server_time;
+        humanRef.current = data.human;
+        setMessages(data.messages.map(toWidgetMessage));
+        setConversationId(savedId);
+        return true;
+      } catch {
+        forgetConversation(businessId);
+        return false;
+      }
+    }
 
     async function loadGreeting() {
       try {
@@ -274,7 +356,9 @@ function ChatWidget() {
       }
     }
 
-    void loadGreeting();
+    void (async () => {
+      if (!(await resumeSavedChat())) await loadGreeting();
+    })();
   }, [businessId]);
 
   useEffect(() => {
@@ -365,6 +449,7 @@ function ChatWidget() {
       };
       data.message_ids.forEach((id) => seenIds.current.add(id));
       setConversationId(data.conversation_id);
+      saveConversation(businessId, data.conversation_id);
       if (data.reply !== null) {
         const reply = data.reply;
         setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: "ai", body: reply }]);

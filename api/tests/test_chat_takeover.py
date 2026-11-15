@@ -332,6 +332,59 @@ async def test_polling_returns_new_ai_and_team_messages_and_who_is_in_the_chat(
     assert conv.visitor_seen_at is not None
 
 
+async def test_resuming_a_chat_returns_every_message_including_the_customers(
+    db: AsyncSession, client: AsyncClient
+) -> None:
+    """The widget reopened on another page of the site asks for the whole chat
+    (include_customer=true, no cursor): it gets the greeting, the customer's
+    message and the AI's reply, oldest first, so the visitor sees the same
+    conversation they left."""
+    _, conv = await _chat(db)
+    times = [datetime(2026, 11, 15, 9, 0, second, tzinfo=UTC) for second in range(3)]
+    db.add_all(
+        [
+            Message(
+                conversation_id=conv.id,
+                direction="out",
+                sender_type="ai",
+                body="Hi! How can I help?",
+                created_at=times[0],
+            ),
+            Message(
+                conversation_id=conv.id,
+                direction="in",
+                sender_type="customer",
+                body="My AC is out",
+                created_at=times[1],
+            ),
+            Message(
+                conversation_id=conv.id,
+                direction="out",
+                sender_type="ai",
+                body="Sorry to hear that. What's your name?",
+                created_at=times[2],
+            ),
+        ]
+    )
+    await db.commit()
+
+    response = await client.get(
+        "/api/v1/chat/messages",
+        params={
+            "business_id": str(BIZ_ID),
+            "conversation_id": str(conv.id),
+            "include_customer": "true",
+        },
+    )
+
+    assert response.status_code == 200
+    assert [(m["sender_type"], m["body"]) for m in response.json()["messages"]][-3:] == [
+        ("ai", "Hi! How can I help?"),
+        ("customer", "My AC is out"),
+        ("ai", "Sorry to hear that. What's your name?"),
+    ]
+
+
 @pytest.mark.parametrize(
     ("params", "expected"),
     [

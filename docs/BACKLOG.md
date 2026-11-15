@@ -552,7 +552,7 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     deploy failure loud — surface a sync error in Settings rather than relying on the
     "Last synced" timestamp (`settings-tabs.tsx:2157`) being noticed. Documented in
     `docs/ARCHITECTURE_DETAILS.md` §11; found 2026-07-26.
-20. **Web chat restarts from scratch on any page navigation** — the widget holds
+20. ~~**Web chat restarts from scratch on any page navigation**~~ — **FIXED 2026-11-15**: the widget saves the conversation id in `sessionStorage` (one key per business), and on load asks `GET /chat/messages?include_customer=true` for the whole chat and shows it again. A saved id the server no longer knows is dropped and the visitor starts fresh. Original entry: — the widget holds
     `conversationId` in React state only (`web/app/app/widget/page.tsx:81`); nothing
     persists it (no `sessionStorage`, `localStorage`, or cookie anywhere in `web/`).
     `widget.js:13-20` injects the iframe on every host page load, so the component
