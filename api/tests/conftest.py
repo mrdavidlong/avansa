@@ -4,8 +4,8 @@ For unit tests we run against an ephemeral SQLite-async database — fast and
 hermetic. Tests that need pgvector or PG-specific behavior should be marked
 ``@pytest.mark.pg`` and run against a real Postgres in CI.
 
-Note: SQLite doesn't support JSONB, gen_random_uuid(), or pgvector. We patch
-around that in a `before_create` event listener:
+Note: SQLite doesn't support JSONB, gen_random_uuid(), or pgvector. Importing
+evals.isolated_db gives those columns SQLite variants before any model is built:
   - JSONB → JSON (transparent to the ORM)
   - Vector → Text (embedding tests are skipped in this suite; the column exists
     but stores nothing useful — that's intentional)
@@ -34,8 +34,9 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-# Importing evals.isolated_db registers the SQLite type-compat listener on
-# Base.metadata (PG UUID/JSONB/Vector → SQLite types) — shared with the eval
+# Importing evals.isolated_db gives Base.metadata's Postgres-only columns
+# SQLite variants (PG UUID/JSONB/Vector → SQLite types), before any model is
+# built — shared with the eval
 # harness so tests and evals build the schema identically.
 from app.models import Base
 from evals.isolated_db import SQLITE_MEMORY_URL

@@ -37,19 +37,6 @@ from app.services.sms import SmsResult
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("owner_phone_on_alert_list")]
 
 
-@pytest.fixture(autouse=True)
-def _schema_before_any_model(engine) -> None:  # noqa: ANN001
-    """Create the test schema before any test here builds a model object.
-
-    The suite's SQLite type swap (evals/isolated_db.py) runs at the first
-    create_all, but SQLAlchemy caches column types when it first configures
-    the mappers, which building any model triggers. A test that builds a
-    Business before any schema exists leaves later tests binding UUIDs in
-    the wrong format, so their lookups silently match nothing (BACKLOG,
-    "SQLite type swap is order-dependent").
-    """
-
-
 _GAS_SAFETY_START = "If you smell gas, please leave the building now."
 
 
