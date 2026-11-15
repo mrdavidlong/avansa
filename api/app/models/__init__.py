@@ -9,7 +9,7 @@ We keep all entities in one module for now because:
 - Splitting is cheap to do later when files get noisy
 """
 
-from datetime import datetime, time
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -25,13 +25,13 @@ from sqlalchemy import (
     Text,
     Time,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, UUIDPKMixin
-
 
 DEFAULT_BUSINESS_HOURS: dict[str, dict[str, str]] = {
     "monday": {"open": "09:00", "close": "17:00"},
@@ -488,8 +488,44 @@ class Conversation(Base, UUIDPKMixin, TimestampMixin):
         return (self.state_json or {}).get(OWNER_NOTIFICATIONS_KEY, [])
 
 
+# The latest time handed out by next_message_time() in this process.
+_last_message_time: datetime | None = None
+
+
+def next_message_time() -> datetime:
+    """A creation time for a new message, strictly later than the last one.
+
+    Messages are read back ordered by `created_at`. The database default is
+    the transaction's start time, so every message saved in one request (a
+    web chat's greeting, the customer's message and the reply; a whole phone
+    transcript at the end of the call) used to get the same time, and their
+    order fell back to whatever Postgres returned. Stamping each one in
+    Python, in the order they're added, and nudging forward by a microsecond
+    when the clock hasn't moved, keeps them in the order they were said.
+
+    Returns an aware UTC datetime. Per process only, which is enough: the
+    rows that need ordering against each other are saved by one request.
+    """
+    global _last_message_time
+    stamp = datetime.now(UTC)
+    if _last_message_time is not None and stamp <= _last_message_time:
+        stamp = _last_message_time + timedelta(microseconds=1)
+    _last_message_time = stamp
+    return stamp
+
+
 class Message(Base, UUIDPKMixin, TimestampMixin):
     __tablename__ = "messages"
+
+    # Overrides TimestampMixin's created_at to add a per-message Python-side
+    # time (see next_message_time); the database default stays as a fallback
+    # for rows inserted outside the ORM.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        default=next_message_time,
+    )
 
     conversation_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), index=True

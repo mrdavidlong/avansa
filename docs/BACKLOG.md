@@ -408,14 +408,14 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
   groundedness 2). The `handoff_to_human` description lists "commercial jobs"
   as an out-of-scope example, which likely plants it. Fix: neutral examples
   in that description, and "out of scope" decided from the service catalog.
-- **P3 — Phone transcript messages all share one timestamp** (found
-  2026-11-08). The Vapi end-of-call report saves every transcript line in one
-  transaction, and `created_at` is the transaction's `now()`, so ordering by
-  time ties and falls back to insert order, which Postgres doesn't promise.
-  The Inbox and the claim page read oldest first and come out right today;
-  anything that reads newest first and reverses gets them backwards (the claim
-  page did, caught by a regression test). Fix: stamp each line from Vapi's
-  per-message time, or add a sequence column.
+- ~~**P3 — Phone transcript messages all share one timestamp**~~ —
+  **FIXED 2026-11-15.** Each phone transcript line is saved with Vapi's own
+  `time` for it (when it was spoken), and every message without an explicit
+  time gets a Python-side `created_at` from `app.models.next_message_time()`,
+  strictly increasing in the order messages are added. So messages saved in
+  one request (a web chat turn: greeting, customer, reply; a whole phone
+  transcript) no longer tie, and ordering by time is reliable in both
+  directions. No migration (the database default stays as a fallback).
 - ~~**P3 — Test suite: the SQLite type swap is order-dependent**~~ —
   **FIXED 2026-11-15.** `evals/isolated_db.py` now gives each Postgres-only
   column a SQLite *variant* once, at import, before any model is built,
