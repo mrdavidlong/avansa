@@ -1380,6 +1380,18 @@ another dev business, provision it a line again from the admin page.
 Ideas from the founder that aren't in PRD V1 scope. Each needs sign-off and a
 PRD entry before any build work.
 
+- **Tell the customer when the owner moves their booking** (found 2026-11-16
+  building the calendar view). PRD §8's owner-edit flow says an edit
+  "notifies customer", but nothing does today: not the booking page, not
+  drag-to-move on `/calendar`, not `POST /bookings/{id}/reschedule`. Google
+  events carry no attendees, so Google doesn't email them either. For now the
+  calendar's confirm dialog tells the owner to let the customer know. A fix
+  would text the new time via `send_sms` (opt-out ledger already enforced) from
+  the shared reschedule path, so every surface gets it. It texts a
+  customer-given number, so it needs the founder's go-ahead and the SMS
+  test-mode guard first. Priority: medium (owners can forget to tell
+  customers, and a customer who shows up at the old time is a trust hit).
+
 - **Onboarding API + one-page onboarding form** (requested 2026-10-02). Today a
   business is onboarded by hand: write a TOML spec, then run
   `api/scripts/onboard_business.py` (docs/OPERATIONS.md §8). Turn that into a

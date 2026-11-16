@@ -55,6 +55,7 @@ Answer → qualify → book → follow up → sync. Live in an hour. Visible rec
 | Inbox | Unified conversation workbench | Chat / phone summary / SMS / missed calls; human takeover; quick reply |
 | Leads | Pipeline of opportunities | List, stage, intake, customer history, suggested booking |
 | Bookings | Appointment operations | List, edit, reschedule, cancel, reassign, sync state, setup |
+| Calendar | See the week at a glance | Week/day grid of bookings beside the owner's Google Calendar events (read-only); drag a booking to move it |
 | Follow-ups | Outreach queue | Due / overdue / scheduled / sent; missed-call recovery; quote follow-up |
 | Settings | Business setup | Service catalog, calendar integration, knowledge sources, channels |
 
@@ -253,6 +254,14 @@ Google Calendar is opt-in per business via Settings → Appointment Booking (the
 *Avansa → GCal:* Every create/reschedule/cancel in Avansa is immediately reflected in Google Calendar via the GoogleCalendarAdapter.
 
 *GCal → Avansa:* When a technician moves or deletes an event directly in Google Calendar, Avansa is notified via Google Calendar push notifications and updates or cancels the matching booking automatically. Requires `WEBHOOK_URL` to be set to a publicly reachable URL (ngrok in dev, deployed API in prod). See ARCHITECTURE.md §4 for the full flow and sync-loop prevention design.
+
+### 8.7.1 Calendar view (`/calendar`)
+
+A week or day grid of the business's bookings, drawn in the business's timezone. When Google Calendar is connected, the owner's **other** events on that calendar (dentist, supplier visit, day off) appear beside the bookings, so the owner can see why a time isn't offered. Events marked busy show as striped blocks. Events marked free (including declined invites) show as dashed blocks, because they don't block the AI's availability. Each booking's own Google event is hidden so it doesn't appear twice.
+
+- **Bookings are editable.** Click opens the booking. Drag (mouse or pen) moves it to a new time or day after a confirm dialog, through the same reschedule path as the booking page: overlap checks, Google sync. The customer isn't notified automatically, and the dialog says so. Only upcoming, scheduled bookings can be dragged. On touch screens, a tap opens the booking instead, so a swipe can't move one by accident.
+- **Google events are read-only, by decision (2026-11-16).** Avansa never edits, moves or deletes the owner's own Google events. A wrong delete of someone's personal appointment breaks trust (§11). Editing them properly means recurring series, attendee invites and reminders, which is a calendar client and outside our scope (§9). The owner only needs to *see* them here. Clicking one shows its details and an "Open in Google Calendar" link.
+- **A failed Google read is never silent.** If Google can't be read, the bookings still show, with a banner saying to reconnect (revoked access) or refresh (outage). The page never shows a calendar that looks complete but is missing the Google events.
 
 ### 8.8 Phone integration via call forwarding (V1 default)
 Most service businesses don't want to switch phone numbers. Avansa accommodates this with conditional call forwarding:
