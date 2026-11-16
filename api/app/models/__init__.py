@@ -399,6 +399,74 @@ class EmailUnsubscribe(Base, UUIDPKMixin, TimestampMixin):
     reason: Mapped[str] = mapped_column(String(16), nullable=False)  # EMAIL_UNSUBSCRIBE_REASONS
 
 
+# Where a campaign is.
+#   sending — recipients are being emailed in batches (paused overnight)
+#   sent    — every recipient was handled
+#   paused  — stopped: spam complaints passed the limit, or the owner paused it
+CAMPAIGN_STATUSES: tuple[str, ...] = ("sending", "sent", "paused")
+
+
+class Campaign(Base, UUIDPKMixin, TimestampMixin):
+    """One email an owner sends to a chosen set of contacts (Contacts M6).
+
+    One-off by design: no schedules, sequences or automations
+    (docs/plans/contacts-and-campaigns.md, scope line). The recipient list is
+    snapshotted at creation in CampaignRecipient, then sent in batches by the
+    scheduler within business hours.
+    """
+
+    __tablename__ = "campaigns"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    created_by_user_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    created_by_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    # The owner's text; the legally required footer is added per recipient at send time.
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    # The contact filters used to pick recipients, for the record (stage, lost_reason, ...).
+    filters_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="sending")  # CAMPAIGN_STATUSES
+    paused_reason: Mapped[str | None] = mapped_column(Text)
+    recipients_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sent_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skipped_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    bounce_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    complaint_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CampaignRecipient(Base, UUIDPKMixin, TimestampMixin):
+    """One person a campaign goes to, and what happened.
+
+    Kept per address (not just per contact) because the weekly limit and the
+    unsubscribe list are about addresses, and so the record survives the
+    contact being deleted.
+    """
+
+    __tablename__ = "campaign_recipients"
+    __table_args__ = (Index("ix_campaign_recipients_business_email_sent", "business_id", "email", "sent_at"),)
+
+    campaign_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("campaigns.id", ondelete="CASCADE"), index=True
+    )
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    customer_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("customers.id", ondelete="SET NULL")
+    )
+    email: Mapped[str] = mapped_column(String(255), nullable=False)  # lowercased
+    first_name: Mapped[str | None] = mapped_column(String(120))  # for "Hi <first name>,"
+    # pending | sent | skipped | failed
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    # Why it was skipped or failed: unsubscribed | recently_emailed | send_error | ...
+    skip_reason: Mapped[str | None] = mapped_column(String(32))
+    resend_id: Mapped[str | None] = mapped_column(String(64))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 # Where a contact came from.
 #   conversation — the AI met them (call, chat)
 #   import       — the owner's CSV upload

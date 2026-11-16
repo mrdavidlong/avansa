@@ -5,8 +5,10 @@
 2026-11-16. The decisions below are Claude's recommendations, which David
 accepted ("go with your rec"); he can override any of them.
 
-**Build status:** M1–M5 built 2026-11-16 (M5's email is off in prod until the Resend
-domain and webhooks are set up: docs/OPERATIONS.md §9) (M2 without returning-caller
+**Build status:** all six milestones built and shipped 2026-11-16. Customer email
+(M5) and campaigns (M6) are off in prod until the Resend domain and webhooks
+are set up: docs/OPERATIONS.md §9. Returning-caller recognition (M2) is
+deferred to BACKLOG. (M2 without returning-caller
 recognition, deferred to BACKLOG) (see "Decisions made while building").
 David chose a full run on 2026-11-16: every milestone merges once tests and
 CI pass, no checkpoints.
@@ -600,4 +602,37 @@ explain. Each entry: the decision, then why.
 - **Owner alert for a new email uses the "lead" alert setting** (on by
   default): a customer waiting on an email answer is the same urgency as a
   new lead, and escalation alerts stay reserved for real escalations.
+
+### M6
+
+- **Lives under Contacts** ("Email campaigns" next to "Import contacts"), not
+  a new sidebar item: campaigns are something you do to contacts, and the
+  sidebar is already long. Owner only, every endpoint.
+- **Recipients are snapshotted at creation**, then re-checked per email at
+  send time (unsubscribed since, or emailed by another campaign this week),
+  because a big list sends over several minutes and some across a night.
+- **Sending**: 50 emails per scheduler run, a minute apart, only 9am–8pm in
+  the business's time zone; outside that the batch moves to 9am. Not re-run
+  after a restart (a cut-off batch may already have emailed people); the
+  campaign shows what's left and the owner can resume.
+- **"Hi <first name>," and the footer are added per recipient**; the owner
+  writes the middle (the page says so and previews the exact email). The
+  footer has the promo notice, business name and mailing address, and the
+  unsubscribe link; the List-Unsubscribe headers come from M5.
+- **The mailing address is its own setting** (`settings_json.mailing_address`),
+  asked for on the compose page. The existing `settings_json.address` is the
+  service area the AI mentions ("Seattle, WA"), not a postal address.
+- **The AI draft is optional and never sent unseen.** Told not to invent
+  prices, discounts, dates or guarantees; the live check (3/3) also checks
+  for no greeting (we add it), no markdown, and no dollar amounts or "% off"
+  the owner didn't give.
+- **Complaint pause**: complaints over 0.3% of a campaign's sends (Gmail's
+  limit; on a small list that's one complaint) pause every campaign of the
+  business, with the reason shown, until the owner clicks Resume. Bounces
+  only count.
+- **"No job in N days" includes contacts with no recorded job**, so
+  "customers not seen in a year" also reaches imported past customers whose
+  file had no service date.
+- **Default audience is "Customers only"** on the compose page: the plan's
+  goal is bringing past customers back, and it's the safer starting list.
 

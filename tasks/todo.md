@@ -1,13 +1,14 @@
 # Todo — Contacts and email campaigns (planned 2026-11-16)
 
-Plan: `docs/plans/contacts-and-campaigns.md`. Checkpoint with David after M1, M3, M4.
+Plan: `docs/plans/contacts-and-campaigns.md`. Full run approved 2026-11-16 (no checkpoints).
+Open for David: Resend setup for customer email (docs/OPERATIONS.md §9); returning-caller greeting (BACKLOG).
 
 - [x] M1 Contacts page (migration `contact_edits`)
 - [x] M2 Caller types + Filtered view + nav link (returning-caller greeting deferred to BACKLOG)
 - [x] M3 Lead outcomes: Booked / Quoted / Completed / Lost (migration)
 - [x] M4 CSV import, duplicates, merge (migration)
 - [x] M5 Email sending + replies to the AI (off in prod until David sets up Resend: OPERATIONS §9)
-- [ ] M6 Email campaigns
+- [x] M6 Email campaigns (off in prod until email is set up)
 
 ---
 

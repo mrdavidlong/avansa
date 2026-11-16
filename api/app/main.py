@@ -28,6 +28,7 @@ from app.services import scheduler
 from app.services.calendar_jobs import ensure_watch_renewal_scheduled
 from app.services.calendar_jobs import register_jobs as register_calendar_jobs
 from app.services.caller_type_jobs import register_jobs as register_caller_type_jobs
+from app.services.campaigns import register_jobs as register_campaign_jobs
 from app.services.email import email_creds_loaded
 from app.services.escalation_jobs import register_jobs
 from app.services.sms import sms_creds_loaded
@@ -125,6 +126,7 @@ async def lifespan(_app: FastAPI):
     register_jobs()
     register_calendar_jobs()
     register_caller_type_jobs()
+    register_campaign_jobs()
     if settings.scheduler_enabled:
         # Starts (or restarts) the recurring Google Calendar watch check.
         await ensure_watch_renewal_scheduled()
