@@ -6,7 +6,7 @@ Plan: `docs/plans/contacts-and-campaigns.md`. Checkpoint with David after M1, M3
 - [ ] M2 Caller-type tagging
 - [ ] M3 Lead outcomes: Won / Lost (checkpoint)
 - [ ] M4 CSV import and duplicate matching (checkpoint)
-- [ ] M5 Email sending (provider + domain decisions first)
+- [ ] M5 Email sending (Resend; mirror avansa-assistant's inbound + events webhooks)
 - [ ] M6 Email campaigns
 
 ---
