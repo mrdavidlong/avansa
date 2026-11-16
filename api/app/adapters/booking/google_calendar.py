@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import date, datetime, time, timezone
 from typing import Any
 from uuid import UUID
@@ -165,6 +166,25 @@ def _blocks_time(event: dict[str, Any], avansa_event_ids: set[str]) -> bool:
     )
 
 
+async def _avansa_event_ids(session: AsyncSession, business_id: UUID) -> set[str]:
+    """Google event ids of the business's own Avansa bookings.
+
+    Every synced booking has a matching event on the connected calendar;
+    callers skip those so a booking isn't counted (or shown) twice.
+    """
+    return set(
+        (
+            await session.scalars(
+                select(Booking.external_booking_id).where(
+                    Booking.business_id == business_id,
+                    Booking.external_system == EXTERNAL_SYSTEM,
+                    Booking.external_booking_id.is_not(None),
+                )
+            )
+        ).all()
+    )
+
+
 async def google_busy_windows(
     session: AsyncSession,
     business_id: UUID,
@@ -200,17 +220,7 @@ async def google_busy_windows(
     )
     if integration is None:
         return []
-    avansa_event_ids = set(
-        (
-            await session.scalars(
-                select(Booking.external_booking_id).where(
-                    Booking.business_id == business_id,
-                    Booking.external_system == EXTERNAL_SYSTEM,
-                    Booking.external_booking_id.is_not(None),
-                )
-            )
-        ).all()
-    )
+    avansa_event_ids = await _avansa_event_ids(session, business_id)
     try:
         events = await asyncio.to_thread(_list_calendar_events, integration, start_utc, end_utc)
     except Exception as exc:
@@ -224,6 +234,110 @@ async def google_busy_windows(
         if window is not None:
             windows.append(window)
     return windows
+
+@dataclass(frozen=True)
+class GoogleCalendarItem:
+    """One event from the owner's Google Calendar, shaped for the dashboard calendar view.
+
+    Read-only by design: the dashboard shows these for context ("why is
+    Tuesday blocked?") and links out to Google to change them.
+    """
+
+    id: str  # Google's event id (per occurrence for recurring events)
+    title: str  # the event's summary, or "Busy" when Google hides it (private events)
+    start: datetime  # aware UTC
+    end: datetime  # aware UTC; exclusive
+    all_day: bool  # Google "date" event rather than a timed "dateTime" one
+    busy: bool  # whether it blocks AI availability (see `_blocks_time`)
+    html_link: str | None  # opens the event in Google Calendar
+
+
+class GoogleCalendarReadError(Exception):
+    """The connected Google Calendar couldn't be read.
+
+    `needs_reconnect` is True when Google refused our credentials (revoked or
+    expired access), so the owner must reconnect in Settings; False for
+    anything else (outage, rate limit), where trying again later may work.
+    """
+
+    def __init__(self, message: str, *, needs_reconnect: bool) -> None:
+        super().__init__(message)
+        self.needs_reconnect = needs_reconnect
+
+
+async def list_google_calendar_items(
+    session: AsyncSession,
+    business_id: UUID,
+    start_utc: datetime,
+    end_utc: datetime,
+    tz: pytz.BaseTzInfo,
+) -> list[GoogleCalendarItem] | None:
+    """The owner's own Google Calendar events in a window, for the dashboard calendar view.
+
+    Why: owners keep personal blocks, supplier visits and time off on the
+    calendar they connected. Showing those beside Avansa's bookings explains
+    the AI's availability without the owner switching apps.
+
+    Avansa's own booking events are left out (the booking itself is already
+    on the calendar view), as are cancelled events. Free, all-day and declined
+    events are kept but marked `busy=False`, matching what availability does.
+
+    Read-only: unlike the adapter, this never drops the integration on an
+    auth failure. It serves a GET, and the next booking write handles a dead
+    integration the usual way.
+
+    Args:
+        session: Open session (reads the integration and Avansa's own event ids).
+        business_id: The business whose calendar to read.
+        start_utc, end_utc: The window to show (aware UTC; end exclusive).
+        tz: The business's timezone, for all-day events.
+
+    Returns:
+        The events sorted by start, or None when Google Calendar isn't
+        connected. At most `MAX_BUSY_EVENTS` events are read.
+
+    Raises:
+        GoogleCalendarReadError: Google couldn't be read. Logged at error
+            level here; the caller shows the owner a banner rather than an
+            empty calendar that looks complete.
+    """
+    integration = await session.scalar(
+        select(Integration).where(
+            Integration.business_id == business_id, Integration.provider == EXTERNAL_SYSTEM
+        )
+    )
+    if integration is None:
+        return None
+    avansa_event_ids = await _avansa_event_ids(session, business_id)
+    try:
+        events = await asyncio.to_thread(_list_calendar_events, integration, start_utc, end_utc)
+    except RefreshError as exc:
+        log.error("Google calendar view read failed (auth) for business %s: %s", business_id, exc)
+        raise GoogleCalendarReadError(str(exc), needs_reconnect=True) from exc
+    except Exception as exc:
+        log.error("Google calendar view read failed for business %s: %s", business_id, exc)
+        raise GoogleCalendarReadError(str(exc), needs_reconnect=False) from exc
+
+    items = []
+    for event in events:
+        if event.get("id") in avansa_event_ids or event.get("status") == "cancelled":
+            continue
+        window = _event_window(event, tz)
+        if window is None:
+            continue
+        items.append(
+            GoogleCalendarItem(
+                id=event.get("id", ""),
+                title=event.get("summary") or "Busy",
+                start=window[0],
+                end=window[1],
+                all_day="date" in event.get("start", {}),
+                busy=_blocks_time(event, avansa_event_ids=set()),
+                html_link=event.get("htmlLink"),
+            )
+        )
+    return sorted(items, key=lambda item: item.start)
+
 
 # Keys from intake_json that are shown in dedicated fields — skip them in the details block.
 _INTAKE_HEADER_KEYS = {"service_type", "urgency", "address"}
