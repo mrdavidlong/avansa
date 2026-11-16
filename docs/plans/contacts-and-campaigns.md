@@ -1,12 +1,14 @@
 # Plan: Contacts and customer email campaigns
 
 **Status: planned 2026-11-16, nothing built yet.** Designed with David over
-2026-11-15/16. The decisions below are Claude's recommendations, which David
+2026-11-15/16, reviewed against the code and industry practice on
+2026-11-16. The decisions below are Claude's recommendations, which David
 accepted ("go with your rec"); he can override any of them.
 
 **How this runs:** stop for David's review after **M1, M3 and M4** (owner-facing
-UX: the list, the Won/Lost tap, the import flow). M2, M5 and M6 run straight
-through once tests pass.
+UX: the list, the outcome taps, the import flow). M2, M5 and M6 run straight
+through once tests pass, except that any PR with a migration or a prompt
+change is held for review as usual (named in each milestone).
 
 This plan folds in three backlog items, which now point here:
 - #30 "Customers tab / lighter CRM surface" (prospect ask, 2026-09-28)
@@ -18,119 +20,204 @@ This plan folds in three backlog items, which now point here:
 - **Owners keep asking** to see all their customers in one place, not only
   as leads and bookings reached through a conversation.
 - **The AI gets better.** A returning caller can be greeted by name, with
-  their address and past jobs known.
+  their address and past jobs known (M2; the AI does not do this today).
 - **Owners need to fix data.** Today only the AI's `update_customer_contact`
   tool can change a customer; a misheard name can't be corrected by hand.
+- **Unsold estimates are where the money is.** ServiceTitan's own playbook
+  centers follow-up on estimates that weren't sold, cleared daily and
+  followed up after 48 hours. Owners can't follow up on what isn't recorded,
+  so the Quoted stage (M3) matters more than it looks.
 - **Campaigns turn Avansa from cost savings into revenue.** Missed-call
   recovery saves jobs; bringing past customers back books new ones. The AI
   answering replies and booking is what a generic email tool can't do.
 
 ## Scope line (PRD §9 and §18, reworded 2026-11-16)
 
-In: a contact list over the existing `Customer` model, derived statuses,
-lead outcomes, CSV import, and one-off email campaigns whose replies the AI
+In: a contact list over the existing `Customer` model, derived stages, lead
+outcomes, CSV import, and one-off email campaigns whose replies the AI
 handles.
 
 Out, still: pipelines, tags, custom fields, drip sequences or automations,
-newsletters, a journey builder, lead scoring, and **marketing texts** (SMS
+newsletters, a journey builder, lead scoring, **marketing texts** (SMS
 campaigns need written consent and a separate carrier registration; revisit
-only with double opt-in, see "Consent rules").
+only with double opt-in, see "Consent rules"), and **a property/location
+layer** (one address per contact; landlords and multi-property customers are
+what field-service tools like ServiceTitan model with separate location
+records, and that's their job, not ours).
 
 Tags are the first thing owners will ask for to "pick certain contacts."
-Answer with filters (service, last job, status) instead.
+Answer with filters (stage, service, last job, source) instead.
 
 ## What a contact is
 
-Two questions, and the owner answers neither by hand.
+Four categories. All are filled in automatically or by one owner tap; the
+owner never maintains a pipeline.
 
-**1. Is this a real contact at all?** When a conversation ends, the AI tags
-it with a caller type: `prospect`, `existing_customer`, `vendor_solicitor`,
-`spam`, `wrong_number` or `other`. Only `prospect` and `existing_customer`
-make someone show up in Contacts. The others go to a **Filtered** view, one
-click to restore; nothing is deleted. Why it matters: Invoca's 2026
-home-services benchmark found only ~38% of answered calls are leads.
+### 1. Stage: how far their latest request got
 
-**2. Where are they in their lifecycle?** Derived, never set by hand:
+One pill per row in the list.
 
-| Status | Rule |
-|---|---|
-| **Prospect** | Has a lead, no completed job |
-| **Customer** | At least one completed booking, **or** a lead the owner marked Won, **or** a conversation tagged `existing_customer` |
+| Stage | Meaning | Set by |
+|---|---|---|
+| **Contacted** | Talked to us, no service request | Automatic: a conversation with no lead |
+| **Lead** | Asked for service, nothing scheduled | Automatic: an open lead |
+| **Booked** | A visit or job is scheduled | Automatic from a booking in `calendar` mode; otherwise the owner taps it |
+| **Quoted** | Got an estimate, hasn't decided | Owner taps it (optional: a repair fixed on the spot skips it) |
+| **Completed** | The work was done | Automatic from a completed booking, or the owner taps it |
+| **Lost** | Didn't go ahead | Owner taps it and picks a reason |
+
+"Completed" rather than "Job done" so it reads right for a dental cleaning
+or a massage too (vertical-neutral).
+
+**Why owner taps:** in `none`, `preferred_time` and `booking_link` modes the
+job never touches our calendar, and nothing sets `Booking.status =
+"completed"` automatically even in `calendar` mode. Without taps, most
+contacts would never move past Lead. A job sync from Jobber/Housecall Pro
+would be the full fix; it's a separate integration, not in this plan.
+
+### 2. Badge: Customer
+
+Shown when the person has ever had a Completed request, or told the AI "you
+were out here before" (M2). It stays when their latest request is a new
+Lead, so a returning customer with a new problem shows both. One badge only:
+"VIP" or "Repeat" badges would be tags again.
 
 No "Lapsed" status: nothing in this plan acts on it, and a sortable
-**Last job** column covers "who haven't we seen in a while." Add it back as a
-filter if campaigns need it.
+**Last job** column covers "who haven't we seen in a while."
 
-**Why three signals for Customer:** in `none`, `preferred_time` and
-`booking_link` modes the job never touches our calendar, and nothing sets
-`Booking.status = "completed"` automatically even in `calendar` mode. A job
-sync from Jobber/Housecall Pro would be the full fix; it's a separate
-integration, not in this plan.
+### 3. Filtered: not real contacts
 
-**Someone who got a quote but didn't hire** is a Prospect whose lead is
-marked Lost (M3). That's a lead outcome, not a kind of contact.
+Kept out of the list and the stage counts, in a **Filtered** view with a
+one-click "This is a real contact" restore. Nothing is deleted.
+
+- **Spam / robocall**
+- **Vendor or salesperson** (SEO pitches, suppliers)
+- **Wrong number**
+- **Job seeker** ("are you hiring?"), common in home services
+
+**When the AI isn't sure, the person stays in the list as Contacted.**
+Showing a questionable caller is better than hiding a real customer. Why the
+filter matters: Invoca's 2026 home-services benchmark found only ~38% of
+answered calls are leads.
+
+### 4. Lost reasons (one tap when marking Lost)
+
+Price · Went with someone else · Just wanted an estimate · Decided not to do
+it (timing, sold the house, fixed it themselves) · Never responded ·
+Outside our area or a service we don't offer · Other (optional note).
+
+These feed follow-ups and the recovered-revenue numbers, and M6 filters on
+them (e.g. "Price" losses for a seasonal offer).
 
 ## Milestones
 
-### M1 — Contacts page (checkpoint)
+### M1 — Contacts page (checkpoint; migration, hold PR)
 
-- `GET /api/v1/contacts` (search, status filter, sort by last contact or
-  last job) and `GET /api/v1/contacts/{id}` (the contact plus their
-  conversations, leads and bookings). Built over the existing `customers`
-  table; no new contact table.
+- **Every real conversation gets a contact.** Today a `Customer` row is only
+  created by the lead tools (`lead_tools.py`), so someone who called and
+  asked a question, a Contacted person, has no row. M1 links a conversation
+  to a contact as soon as we know a phone number (caller ID or SMS) or a
+  name, using the same phone + compatible-name matching `lead_tools` already
+  uses. Web chats with neither stay contact-less.
+- `GET /api/v1/contacts` (search; stage, Customer and source filters with
+  counts; sort by last contact or last job) and `GET /api/v1/contacts/{id}`
+  (the contact plus their conversations, leads and bookings). Built over the
+  existing `customers` table; no new contact table.
 - `PATCH /api/v1/contacts/{id}`: owner edits name, phone, email, address.
-- "Contacts" in the left nav; list page and detail page.
-- **Status** is computed in the query from leads and bookings (M2 and M3 add
-  their signals when they land).
+- "Contacts" in the left nav; list page (stage pill, Customer badge, latest
+  request, last contact, stage chips with counts) and detail page.
+- **Stage** is computed in the query from leads and bookings; M2 and M3 add
+  their signals when they land.
+- **Transcripts are purged after 7 days** (ARCHITECTURE §11), so the detail
+  page shows each conversation's summary and outcome, and the transcript
+  only while it exists.
 - **Phone edits** are allowed with a warning. A standing SMS opt-out stays
   on the old number, because carriers enforce opt-outs on the number pair
-  (`SmsOptOut`); the edit never moves or drops it.
-- **Audit:** every edit is logged with who made it, owner or AI (PRD §11).
+  (`SmsOptOut`); the edit never moves or drops it. The warning also says
+  future calls from the old number won't match this contact.
+- **Edit history** (PRD §11): there's no audit table today (`tool_logs` only
+  covers AI tool calls), so M1 adds a small `contact_edits` table: who
+  (owner user or the AI), when, field, old and new value. Shown on the
+  detail page.
+- **Who can see it:** owners and staff can view and edit contacts; import
+  (M4) and campaigns (M6) are owner-only (`users.role`).
 - **Tenant isolation:** every query filters by `business_id`, with tests that
   one business can't read or edit another's contacts.
-- Done when: the owner can find, open and fix any customer the AI has met.
+- Done when: the owner can find, open and fix anyone the AI has talked to.
 
-### M2 — Caller-type tagging
+### M2 — Caller types and returning-caller recognition (prompt changes; hold PR)
 
-- At conversation end (where the summary is written), the AI also returns
-  the caller type. Stored on the conversation.
-- Contacts hides people whose only conversations are non-contact types;
-  the Filtered view lists them with a "This is a real contact" restore.
-- `existing_customer` feeds the Customer status.
-- This is a prompt change: add eval cases (spam call, vendor pitch, wrong
-  number, returning customer) to the golden set before merging.
-- Done when: robocalls and sales pitches no longer clutter Contacts.
+- **Caller type per conversation:** `prospect`, `existing_customer`, `spam`,
+  `vendor`, `wrong_number`, `job_seeker`, or `unsure`. Scored at the end of
+  every conversation by piggybacking on the existing per-conversation
+  sentiment pass (`app/agents/sentiment.py`, which already runs at Vapi
+  end-of-call). Not on the lead summary: summaries only exist for
+  conversations with a lead, and spam calls never have one. Stored in a real
+  column, not `state_json`, because the list filters on it.
+- A contact is Filtered only when **all** their conversations are spam,
+  vendor, wrong number or job seeker; `unsure` counts as real.
+- `existing_customer` sets the Customer badge.
+- **Returning-caller recognition:** when a call or text comes from a known
+  contact's number, the AI gets their name and last request, so it can say
+  "Hi Sarah, is this about the AC we looked at last month?" and skip asking
+  for details it has. Only on an exact phone match with one contact; with
+  several contacts on one number (a household), it confirms who's calling
+  first. The AI never reads out an address or past job before the caller
+  confirms who they are.
+- Both parts change the prompt: add eval cases (spam call, vendor pitch,
+  wrong number, job seeker, returning customer, household number) to the
+  golden set, and redeploy every live Vapi assistant on merge.
+- Done when: robocalls and pitches no longer clutter Contacts, and a
+  returning caller is greeted by name.
 
-### M3 — Lead outcomes: Won / Lost (checkpoint)
+### M3 — Lead outcomes: Booked / Quoted / Completed / Lost (checkpoint; migration, hold PR)
 
-- Add a lead outcome: `won` or `lost`, with a lost reason: price, went with
-  someone else, just wanted an estimate, no response, other.
-- One tap on the lead page and the leads list.
-- Won feeds the Customer status. Lost leads show on the contact as
-  "estimate, didn't proceed."
-- Feeds the recovered-revenue report with real conversion numbers, and a
-  "lost estimates" list for follow-ups.
-- Migration: hold the PR for review (Railway runs migrations on deploy).
-- Done when: the owner can record what happened after the AI took the lead.
+- One-tap buttons on the lead page and the leads list. Lost asks for a
+  reason (the list above).
+- Taps never undo facts: a booking on our calendar still shows as Booked,
+  and the owner can move a stage back (a "Lost" customer who calls back
+  becomes a new Lead on a new request, not an edited old one).
+- **Quoted, no decision for 2+ days** gets its own filter, the follow-up
+  list ServiceTitan's playbook says to clear daily. It's what PRD §8.5's
+  quote follow-ups act on.
+- Feeds conversion numbers (leads → completed) into the Overview and the
+  recovered-revenue report.
+- Done when: the owner can record what happened after the AI took the lead,
+  and see which quotes are waiting.
 
-### M4 — CSV import and duplicate matching (checkpoint)
+### M4 — CSV import and duplicates (checkpoint; migration, hold PR)
 
-- Upload a `.csv`, map columns (name, phone, email, address), preview, import.
-- **Duplicate matching** at import: same normalized phone or same lowercased
-  email as an existing contact updates that contact instead of creating a
-  second one. The preview shows "N new, M matched, K skipped (no phone or
-  email)."
-- A manual **Merge** button on the contact page for the duplicates matching
-  misses (a call from one number, a chat with no number).
-- Each contact records where it came from: `source = import | conversation
-  | owner`, plus the import batch, so consent rules can be enforced per
-  contact.
-- The owner must tick the import confirmation (wording below) before the
-  upload runs.
+- Upload a `.csv`, map columns (name, phone, email, address, optional last
+  service date), preview, import. Phones normalized to E.164.
+- **Matching rules**, conservative because one phone often belongs to a
+  household (the AI already lets several people share a number):
+  - **Same email** (lowercased): the same person; update the existing
+    contact.
+  - **Same phone and a compatible name** (the rule `lead_tools` uses): the
+    same person; update.
+  - **Same phone, different name**: not merged; shown in the preview as
+    "possible duplicate" for the owner to decide.
+  - Updates fill empty fields only; they never overwrite a value the owner
+    or the AI already set.
+  - The preview shows "N new, M matched, K need a look, J skipped (no phone
+    or email)."
+- **Imported stage:** imported people have no conversation, so no stage
+  pill. If the owner confirms "these are past customers" (or the file has a
+  last service date), they get the Customer badge and a Last job date.
+- **Merge** button on the contact page for duplicates the rules miss. The
+  owner picks each field's value (name, phone, email, address) side by side
+  rather than "newest wins"; conversations, leads, bookings and edit history
+  move to the surviving contact. The phone that isn't kept stops matching
+  future calls, and the merge screen says so.
+- Each contact records where it came from: `source = conversation | import
+  | owner`, plus the import batch and the owner's confirmation (who, when,
+  the exact wording), so consent rules can be enforced per contact.
+- Owner-only. Tenant-scoped, with isolation tests.
 - Done when: an owner's existing customer list is in Avansa without
-  duplicating anyone the AI already met.
+  duplicating anyone the AI already met or merging two people who share a
+  phone.
 
-### M5 — Email sending (the channel campaigns need)
+### M5 — Email sending (the channel campaigns need; prompt change, hold PR)
 
 **Provider: Resend (decided 2026-11-16).** Not a new dependency: the Front
 Office already sends owner alerts through it (`app/services/email.py`, raw
@@ -142,7 +229,7 @@ inventing new ones:
 | Need | Assistant code to mirror | Here |
 |---|---|---|
 | Webhook authenticity | `email.webhook_signature_valid` (Svix signature + age check); the endpoint answers 503 while its secret is unset | Same, for both webhooks below |
-| Replies reach the AI | `POST /assistant/email/inbound`: Resend `email.received`, fetch the email, drop it unless DKIM or DMARC passed (`forwarded.py`), handle in a background task | `POST /api/v1/email/inbound` opens or continues a conversation (source `email`) for the business the reply address names |
+| Replies reach the AI | `POST /assistant/email/inbound`: Resend `email.received`, fetch the email, drop it unless DKIM or DMARC passed (`forwarded.py`), handle in a background task | `POST /api/v1/email/inbound` opens or continues a conversation (channel `email`) for the business the reply address names |
 | Retried webhooks | `ForwardedEmail.resend_email_id` unique key, so a retry isn't handled twice | Same key on the inbound message |
 | Bounces and complaints | `POST /assistant/email/events` (bounced / suppressed / failed) | Also `email.complained`: a bounce or complaint adds the address to the unsubscribe ledger and counts toward the 0.3% pause |
 | Setup runbook | `docs/OPERATIONS.md` (DNS records, webhook steps, "when an email doesn't arrive") | Same style in `docs/OPERATIONS.md` |
@@ -165,19 +252,31 @@ inventing new ones:
   Resend before, so check what's free.
 - **Reply-to is our receiving address, not the owner's inbox**, with a
   per-business token in it (e.g. `reply+<token>@...`), so a reply reaches the
-  AI and the right business. The owner sees the thread in the Inbox and gets
-  the usual alerts.
+  AI and the right business. The token is random, not the business id, so
+  it can't be guessed to inject mail into another business's Inbox. The AI's
+  answer goes out from the same address with proper threading headers
+  (`In-Reply-To`, `References`), so it lands in the same thread.
+- **Owner-approval mode applies** (PRD §11): while a business is in its
+  first-14-days approval mode, the AI drafts email replies and the owner
+  approves them; afterwards they send directly. The owner sees every thread
+  in the Inbox and gets the usual alerts.
+- **Email in the prompt:** the agent needs an email branch (no "I'll text
+  you," no spoken-style phrasing, sign-off with the business name). Eval
+  cases for an email reply before merge.
 - An **email unsubscribe ledger**, per business, checked on every send, the
   way `send_sms` checks `SmsOptOut`.
 - This pulls part of backlog #27 (email channel) forward; PRD §9 is
   reworded to match.
-- Done when: a test email sends from a business, a reply reaches the AI,
-  and an unsubscribe blocks the next send.
+- Done when: a test email sends from a business, a reply reaches the AI and
+  gets a threaded answer, and an unsubscribe blocks the next send.
 
 ### M6 — Email campaigns
 
-- The owner picks contacts with filters (status, service, last job, source)
-  and writes one email; the AI can draft it. Preview, send.
+- Owner-only. The owner picks contacts with filters (stage, Customer badge,
+  lost reason, service, last job, source) and writes one email; the AI can
+  draft it, and the owner always sees and approves the final text. Preview
+  with the recipient count after unsubscribes and limits are applied, then
+  send.
 - No schedules, sequences or automations: one send at a time.
 - Replies land in the Inbox and the AI answers and can book, using the
   business's booking mode as usual.
@@ -197,11 +296,12 @@ Because there's no lawyer, the design stays conservative.
 |---|---|
 | **Imported contacts get email only, ever**, unless they opt in to texts themselves | Marketing texts without prior express written consent carry $500–$1,500 per text under the TCPA |
 | **No marketing texts in this plan** | Also needs a separate 10DLC marketing campaign, and the shared Twilio number carries every tenant's reputation |
-| Sender is the business by name, replies go to the AI (see M5), the business's postal address is in every footer | CAN-SPAM requires a truthful sender and a physical address |
-| **No campaign can send until the business has a postal address** on file | It's required in every email |
+| Sender is the business by name; replies go to the AI (M5) | CAN-SPAM requires a truthful sender |
+| Every campaign email **says it's a promotional message** from the business | CAN-SPAM requires commercial email to be identified as an advertisement unless the recipient opted in |
+| **No campaign can send until the business has a postal address** on file. A street address, a USPS PO box, or a private mailbox (e.g. a UPS Store box) all count | CAN-SPAM requires one in every commercial email; the FTC accepts a registered PO box or private mailbox, so a home-based owner never has to publish their home address |
 | One-click unsubscribe link **and** the `List-Unsubscribe` / `List-Unsubscribe-Post` headers; honored immediately, per business | Gmail/Yahoo require one-click; CAN-SPAM allows 10 business days, instant removes the question |
 | A reply that says anything like "stop emailing me" unsubscribes them; the AI detects it | Covers opt-outs in any wording |
-| At most **1 campaign email per contact per week**, sent **9am–8pm** in the contact's time zone (the business's if unknown) | Deliverability, and the strictest state quiet hours |
+| At most **1 campaign email per contact per week**, sent **9am–8pm in the business's time zone** | Deliverability and the strictest state quiet hours. We don't store a contact's time zone, and customers are local to the business |
 | If complaints on a campaign pass **0.3%**, that business's campaign sending pauses automatically | Gmail's spam-rate threshold; one tenant can't damage the sending domain for all |
 | Consent and unsubscribes are per business, never shared across Avansa businesses | Each business is its own sender |
 
@@ -216,8 +316,9 @@ Because there's no lawyer, the design stays conservative.
 
 **Campaign email footer:**
 
-> You're getting this because you've worked with or contacted [Business].
-> [Business] · [street address, city, state ZIP]
+> This is a promotional email from [Business]. You're getting it because
+> you've worked with or contacted us.
+> [Business] · [street address or PO box, city, state ZIP]
 > [Unsubscribe] (one click, no login)
 
 **Text opt-in, for later only** (not built in this plan; an unchecked box in
@@ -237,20 +338,24 @@ For phone callers, a follow-up text where only a YES reply counts:
 | Item | Pick | Why |
 |---|---|---|
 | Nav label | **Contacts** | It holds prospects too |
-| Statuses | Prospect / Customer only | Lapsed has no consumer yet |
-| Spam and vendors | Hidden in Filtered, restorable | A wrong tag can be undone |
+| Stages | Contacted / Lead / Booked / Quoted / Completed / Lost, plus a Customer badge | Mirrors how home-service tools track work (lead → estimate → sold → done) without a pipeline to maintain |
+| Lapsed | Not a status; a Last job column instead | Nothing acts on it yet |
+| Spam, vendors, wrong numbers, job seekers | Hidden in Filtered, restorable; unsure stays visible | A wrong tag can be undone; never hide a real customer |
+| Contacts without a lead | Created from caller ID / SMS number or a captured name | Otherwise Contacted people don't exist |
 | Phone edit | Allowed with a warning; opt-out stays on the old number | Carriers key opt-outs on the number |
-| Duplicates | Matched at import; manual merge in M4 | Import is where they appear |
+| Duplicates | Email, or phone + compatible name; phone with a different name needs the owner | Households share phones |
+| Merge | Owner picks each field side by side | Survivorship beats "newest wins" |
+| Addresses | One per contact, no property layer | That's field-service software's job |
+| Roles | Staff can view and edit contacts; import and campaigns are owner-only | Sending to the whole list is the owner's call |
 | Campaign channel | Email only | Consent; see above |
 | Legal review | Skipped (David, 2026-11-16) | Conservative rules above instead |
-| Run mode | Checkpoints after M1, M3, M4 | Those are the owner-facing UX |
+| Run mode | Checkpoints after M1, M3, M4; migration and prompt PRs held | Owner-facing UX, and the standing merge policy |
 | Email provider | Resend, `/emails` API | Already used for owner alerts; contacts and unsubscribes stay in our DB |
 | Sending domain | Shared campaign subdomain, separate from alerts | No owner DNS work; protects alert delivery |
 
 ## Open decisions
 
-None. The email provider (Resend) and sending domain (a shared campaign
-subdomain) were decided 2026-11-16; see M5.
+None.
 
 ## Follow-ups recorded elsewhere
 
@@ -259,3 +364,13 @@ subdomain) were decided 2026-11-16; see M5.
   list in `tasks/home-page.md` (Google and Twilio have it on file), so it's
   in BACKLOG rather than edited here.
 - Job sync from Jobber/Housecall Pro to mark jobs completed: not planned.
+
+## Sources (research, 2026-11-15/16)
+
+- Invoca, 2026 Home Services Benchmarks: https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026
+- Jobber lead management: https://help.getjobber.com/en/articles/lead-management/
+- ServiceTitan follow-ups on unsold estimates: https://help.servicetitan.com/how-to/follow-up-sell-open-estimate and https://www.servicetitan.com/blog/webinar-recap-follow-ups-101-back-2-basics
+- ServiceTitan customer and location records: https://help.servicetitan.com/construction/docs/customer-and-location-records-home.md
+- Duplicate matching and survivorship: https://www.stacksync.com/blog/eliminating-duplicate-records-when-you-sync-crm-systems-best-practices-for-clean-data
+- FTC CAN-SPAM guide (postal address, ad identification): https://www.ftc.gov/business-guidance/resources/can-spam-act-compliance-guide-business
+- Resend email types (`/emails` vs Broadcasts, unsubscribe headers): https://resend.com/docs/email-types
