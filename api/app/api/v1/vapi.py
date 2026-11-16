@@ -30,6 +30,7 @@ from app.agents import run_vapi_tool_call
 from app.agents.config import AgentConfigService
 from app.agents.sentiment import ensure_conversation_sentiment
 from app.agents.summarize import ensure_lead_summary
+from app.agents.tools.lead_tools import link_conversation_to_caller
 from app.core.config import settings
 from app.core.database import get_db
 from app.models import Agent, Booking, Business, Conversation, Lead, Message
@@ -438,6 +439,18 @@ async def vapi_webhook(
 
         conv = await _get_or_create_conversation(business_uuid, call_id, db)
         conv.status = "closed"
+        # Every call from a real number gets a contact, so a caller who only
+        # asked a question still shows on the Contacts page. Best-effort: a
+        # failure here must not lose the transcript below.
+        try:
+            await link_conversation_to_caller(db, conv, (call.get("customer") or {}).get("number"))
+        except Exception as exc:
+            log.warning(
+                "vapi.end_of_call.contact_link_error",
+                call_id=call_id,
+                conversation_id=str(conv.id),
+                error=str(exc),
+            )
 
         # Persist transcript messages from the artifact.
         artifact = message.get("artifact", {})

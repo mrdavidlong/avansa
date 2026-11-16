@@ -2,7 +2,7 @@
 
 Plan: `docs/plans/contacts-and-campaigns.md`. Checkpoint with David after M1, M3, M4.
 
-- [ ] M1 Contacts page (checkpoint; migration)
+- [x] M1 Contacts page (migration `contact_edits`)
 - [ ] M2 Caller types + returning-caller recognition (prompt; Vapi redeploy)
 - [ ] M3 Lead outcomes: Booked / Quoted / Completed / Lost (checkpoint; migration)
 - [ ] M4 CSV import, duplicates, merge (checkpoint; migration)

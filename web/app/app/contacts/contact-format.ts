@@ -1,0 +1,67 @@
+// Shared labels and formatting for the Contacts pages.
+import { type ContactStage } from "@/lib/api";
+
+// The stage filter chips, in the order the owner reads a request's progress.
+export const CONTACT_STAGE_ORDER: ContactStage[] = ["contacted", "lead", "booked"];
+
+export const contactStageLabel: Record<ContactStage, string> = {
+  contacted: "Contacted",
+  lead: "Lead",
+  booked: "Booked",
+};
+
+export const contactStageClass: Record<ContactStage, string> = {
+  contacted: "bg-slate-100 text-slate-700",
+  lead: "bg-amber-50 text-amber-700",
+  booked: "bg-blue-50 text-blue-700",
+};
+
+// Contact-page field names, as the edit history shows them.
+export const contactFieldLabel: Record<string, string> = {
+  name: "Name",
+  phone: "Phone",
+  email: "Email",
+  address: "Address",
+};
+
+/** "+14255550101" -> "(425) 555-0101"; anything else (international) unchanged. */
+export function formatPhone(phone: string | null): string {
+  if (!phone) return "";
+  const match = phone.match(/^\+1(\d{3})(\d{3})(\d{4})$/);
+  return match ? `(${match[1]}) ${match[2]}-${match[3]}` : phone;
+}
+
+/**
+ * A short relative time for "last contact" ("2h ago", "3d ago", "Oct 4").
+ * Dates older than a month show the date in the business's timezone, since
+ * the server renders in UTC on Vercel.
+ */
+export function formatRelative(iso: string | null, tz: string | null, now: Date = new Date()): string {
+  if (!iso) return "—";
+  const then = new Date(iso);
+  const minutes = Math.round((now.getTime() - then.getTime()) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return then.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: then.getFullYear() === now.getFullYear() ? undefined : "numeric",
+    timeZone: tz ?? "UTC",
+  });
+}
+
+/** A date and time in the business's timezone, e.g. "Nov 16, 2026, 2:30 PM". */
+export function formatDateTime(iso: string, tz: string | null): string {
+  return new Date(iso).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: tz ?? "UTC",
+  });
+}

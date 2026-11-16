@@ -5,7 +5,11 @@
 2026-11-16. The decisions below are Claude's recommendations, which David
 accepted ("go with your rec"); he can override any of them.
 
-**How this runs:** stop for David's review after **M1, M3 and M4** (owner-facing
+**Build status:** M1 built 2026-11-16 (see "Decisions made while building").
+David chose a full run on 2026-11-16: every milestone merges once tests and
+CI pass, no checkpoints.
+
+**How this runs (original plan, superseded by the full run):** stop for David's review after **M1, M3 and M4** (owner-facing
 UX: the list, the outcome taps, the import flow). M2, M5 and M6 run straight
 through once tests pass, except that any PR with a migration or a prompt
 change is held for review as usual (named in each milestone).
@@ -426,3 +430,35 @@ None.
 - Duplicate matching and survivorship: https://www.stacksync.com/blog/eliminating-duplicate-records-when-you-sync-crm-systems-best-practices-for-clean-data
 - FTC CAN-SPAM guide (postal address, ad identification): https://www.ftc.gov/business-guidance/resources/can-spam-act-compliance-guide-business
 - Resend email types (`/emails` vs Broadcasts, unsubscribe headers): https://resend.com/docs/email-types
+
+## Decisions made while building
+
+David asked for a full overnight run (2026-11-16) and for Claude to decide and
+explain. Each entry: the decision, then why.
+
+### M1
+
+- **No nav link yet; it ships with M2.** Instead of a hidden-nav setting, M1
+  leaves "Contacts" out of the sidebar (the page works at `/contacts`), and
+  M2's PR adds the link once robocalls are filtered. Why: same effect, no
+  setting to build and later remove.
+- **Contacts need a phone number; a name alone doesn't make one.** Web chats
+  that only captured a name stay contact-less (the Inbox still shows the name
+  from `conversations.captured_name`). Why: contacts are matched by phone, so
+  name-only contacts would pile up as duplicates with nothing to merge on.
+- **Calls are linked at end of call** (`link_conversation_to_caller`, called
+  from the Vapi end-of-call report) using the existing phone + compatible-name
+  matching, with the strict US/E.164 normalizer (`normalize_phone`) so a
+  garbled caller ID never creates a contact. A call the lead tools already
+  linked is left alone.
+- **Staff can edit contacts; only owners delete.** Fixing a misheard name is
+  everyday front-office work; deleting someone's whole history isn't.
+- **An edit is validated in full before anything changes**, so a bad phone in
+  the same save as a name change saves neither.
+- **"Last contact" is when their latest conversation started**, not its last
+  message, so scoring or tagging a conversation later never reorders the list.
+- **Delete is two clicks on the page, not a browser confirm dialog**, and the
+  server enforces the upcoming-booking block too.
+- **New table `contact_edits` turns on row-level security in its migration**,
+  as the Supabase lock-down migration requires of every later table.
+

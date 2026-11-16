@@ -113,6 +113,98 @@ export interface CustomerSummary {
   address: string | null;
 }
 
+// ── Contacts (docs/plans/contacts-and-campaigns.md) ──────────────────────────
+
+/** How far a contact's most recent request got; null when they have no conversation or lead. */
+export type ContactStage = "contacted" | "lead" | "booked";
+
+/** One row of the Contacts list: the person plus their derived stage and dates. */
+export interface ContactRow {
+  id: string;
+  name: string | null;
+  phone: string | null; // E.164
+  email: string | null;
+  address: string | null;
+  created_at: string;
+  stage: ContactStage | null;
+  is_customer: boolean; // ever had work completed: the Customer badge
+  last_contact_at: string | null; // when their most recent conversation started
+  last_job_at: string | null; // start of their most recent completed booking
+  latest_service: string | null; // service on their most recent lead
+}
+
+/** A page of contacts plus the counts behind the filter chips. */
+export interface ContactList {
+  contacts: ContactRow[];
+  total: number; // matching the current filters, for paging
+  all_count: number; // every contact matching the search
+  customer_count: number; // contacts with the Customer badge
+  stage_counts: Record<ContactStage, number>;
+}
+
+export interface ContactConversation {
+  id: string;
+  channel: string; // chat | phone | sms
+  status: string;
+  created_at: string;
+  lead_id: string | null;
+  escalation_status: string | null;
+  message_count: number; // 0 once the 7-day transcript purge ran
+}
+
+export interface ContactLead {
+  id: string;
+  stage: string;
+  service_name: string | null;
+  conversation_summary: string | null;
+  created_at: string;
+}
+
+export interface ContactBooking {
+  id: string;
+  start_time: string;
+  status: string;
+  service_name: string | null;
+  business_timezone: string; // IANA zone
+}
+
+/** One entry in a contact's edit history. */
+export interface ContactEditEntry {
+  id: string;
+  edited_by: "owner" | "ai";
+  edited_by_email: string | null;
+  field: string;
+  old_value: string | null;
+  new_value: string | null;
+  created_at: string;
+}
+
+export interface ContactDetail extends ContactRow {
+  conversations: ContactConversation[];
+  leads: ContactLead[];
+  bookings: ContactBooking[];
+  edits: ContactEditEntry[]; // newest first
+}
+
+/** Fields an owner can fix. Send only what changed; null clears a field. */
+export interface ContactUpdate {
+  name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+}
+
+export type ContactSort = "last_contact" | "last_job" | "name";
+
+export interface ContactListParams {
+  q?: string;
+  stage?: ContactStage;
+  customersOnly?: boolean;
+  sort?: ContactSort;
+  limit?: number;
+  offset?: number;
+}
+
 export interface Lead {
   id: string;
   business_id: string;
@@ -469,6 +561,29 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
       request<Lead[]>(`/api/v1/leads${stage ? `?stage=${stage}` : ""}`),
 
     getLead: (id: string) => request<Lead>(`/api/v1/leads/${id}`),
+
+    listContacts: (opts: ContactListParams = {}) => {
+      const params = new URLSearchParams();
+      if (opts.q) params.set("q", opts.q);
+      if (opts.stage) params.set("stage", opts.stage);
+      if (opts.customersOnly) params.set("customers_only", "true");
+      if (opts.sort) params.set("sort", opts.sort);
+      if (opts.limit) params.set("limit", String(opts.limit));
+      if (opts.offset) params.set("offset", String(opts.offset));
+      const qs = params.toString();
+      return request<ContactList>(`/api/v1/contacts${qs ? `?${qs}` : ""}`);
+    },
+
+    getContact: (id: string) => request<ContactDetail>(`/api/v1/contacts/${id}`),
+
+    updateContact: (id: string, data: ContactUpdate) =>
+      request<ContactDetail>(`/api/v1/contacts/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(data),
+      }),
+
+    deleteContact: (id: string) =>
+      request<void>(`/api/v1/contacts/${id}`, { method: "DELETE" }),
 
     updateLead: (id: string, data: { stage?: LeadStage; score?: number }) =>
       request<Lead>(`/api/v1/leads/${id}`, {

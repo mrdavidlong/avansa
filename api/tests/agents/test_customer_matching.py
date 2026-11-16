@@ -1,4 +1,4 @@
-"""Tests for recognizing a returning customer (lead_tools._find_or_create_customer).
+"""Tests for recognizing a returning customer (lead_tools.find_or_create_customer).
 
 Regression for 2026-10-01: a caller who gave the same phone number as an
 existing customer but a different name ("Susan", then "Tom") silently renamed
@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import graph as graph_mod
 from app.agents.tools.lead_tools import (
-    _find_or_create_customer,
+    find_or_create_customer,
     _names_compatible,
     clean_customer_name,
 )
@@ -122,7 +122,7 @@ async def test_returning_customer_matching(
     db.add(Customer(business_id=business_id, name=stored_name, phone=PHONE))
     await db.flush()
 
-    await _find_or_create_customer(db, business_id, given_name, PHONE)
+    await find_or_create_customer(db, business_id, given_name, PHONE)
 
     customers = await _customers(db, business_id)
     assert len(customers) == expected_count
@@ -132,10 +132,10 @@ async def test_returning_customer_matching(
 @pytest.mark.asyncio
 async def test_phone_only_returns_the_oldest_customer_with_that_number(db: AsyncSession) -> None:
     business_id = await _business(db)
-    susan = await _find_or_create_customer(db, business_id, "Susan", PHONE)
-    await _find_or_create_customer(db, business_id, "Tom", PHONE)
+    susan = await find_or_create_customer(db, business_id, "Susan", PHONE)
+    await find_or_create_customer(db, business_id, "Tom", PHONE)
 
-    found = await _find_or_create_customer(db, business_id, None, PHONE)
+    found = await find_or_create_customer(db, business_id, None, PHONE)
 
     assert found.id == susan.id
     assert len(await _customers(db, business_id)) == 2
@@ -144,10 +144,10 @@ async def test_phone_only_returns_the_oldest_customer_with_that_number(db: Async
 @pytest.mark.asyncio
 async def test_shared_phone_matches_the_customer_with_the_given_name(db: AsyncSession) -> None:
     business_id = await _business(db)
-    await _find_or_create_customer(db, business_id, "Susan", PHONE)
-    tom = await _find_or_create_customer(db, business_id, "Tom", PHONE)
+    await find_or_create_customer(db, business_id, "Susan", PHONE)
+    tom = await find_or_create_customer(db, business_id, "Tom", PHONE)
 
-    found = await _find_or_create_customer(db, business_id, "Tom", PHONE)
+    found = await find_or_create_customer(db, business_id, "Tom", PHONE)
 
     assert found.id == tom.id
     assert len(await _customers(db, business_id)) == 2
@@ -156,9 +156,9 @@ async def test_shared_phone_matches_the_customer_with_the_given_name(db: AsyncSe
 @pytest.mark.asyncio
 async def test_same_phone_at_another_business_is_a_separate_customer(db: AsyncSession) -> None:
     first_business, second_business = await _business(db), await _business(db)
-    first = await _find_or_create_customer(db, first_business, "Susan", PHONE)
+    first = await find_or_create_customer(db, first_business, "Susan", PHONE)
 
-    second = await _find_or_create_customer(db, second_business, "Susan", PHONE)
+    second = await find_or_create_customer(db, second_business, "Susan", PHONE)
 
     assert second.id != first.id
     assert second.business_id == second_business
@@ -189,7 +189,7 @@ async def test_placeholder_name_is_not_saved_for_a_new_caller(db: AsyncSession) 
     passed "unknown", which was saved as the name and texted as "Hi unknown"."""
     business_id = await _business(db)
 
-    customer = await _find_or_create_customer(db, business_id, "unknown", PHONE)
+    customer = await find_or_create_customer(db, business_id, "unknown", PHONE)
 
     assert customer.name is None
 
@@ -199,9 +199,9 @@ async def test_placeholder_name_matches_the_caller_already_on_file(db: AsyncSess
     """ "unknown" is no name, so it reuses Pat's record (not a second customer)
     and leaves Pat's name alone."""
     business_id = await _business(db)
-    pat = await _find_or_create_customer(db, business_id, "Pat", PHONE)
+    pat = await find_or_create_customer(db, business_id, "Pat", PHONE)
 
-    found = await _find_or_create_customer(db, business_id, "unknown", PHONE)
+    found = await find_or_create_customer(db, business_id, "unknown", PHONE)
 
     assert found.id == pat.id
     assert [c.name for c in await _customers(db, business_id)] == ["Pat"]

@@ -44,6 +44,7 @@ the linked PRD/BACKLOG sections.
 | Web chat agent | ✅ V1 | LangGraph agent answers, captures leads, and books |
 | Phone / voice agent (Vapi) | ✅ V1 | Same config and tools, spoken over the phone |
 | Lead capture & intake | ✅ V1 | Collects name/phone/service + free-form details |
+| Contacts | 🚧 In progress | `/contacts`: everyone the front office talked to, over the `customers` table, with a derived **stage** (Contacted / Lead / Booked from the most recent lead) and a **Customer** badge (a completed booking), search, chip counts, edit (recorded in `contact_edits`, owner and AI edits alike) and owner-only delete (blocked by an upcoming booking; SMS opt-outs survive). Every call from a usable caller ID is linked to a contact at end of call (`lead_tools.link_conversation_to_caller`). Logic in `app/services/contacts.py`. Plan: [plans/contacts-and-campaigns.md](plans/contacts-and-campaigns.md) |
 | Appointment booking (native calendar) | ✅ V1 | Built-in availability + booking |
 | Google Calendar two-way sync | ✅ V1 | Opt-in per business |
 | Knowledge base (document search) | ✅ V1 | Owner adds URLs/PDFs/text; agent searches them |
@@ -169,6 +170,7 @@ completely separate.
 | `conversations` | One chat or phone thread between a customer and the AI. |
 | `messages` | The individual turns inside a conversation (each customer / AI / owner utterance). |
 | `leads` | A captured service request — the intake record ("customer X wants service Y"). |
+| `contact_edits` | Edit history for a contact (`customers` row): who (`owner` = a signed-in team member, or `ai`), which field, old and new value. Written by `PATCH /contacts/{id}` and the AI's `update_customer_contact`; deleted with the contact. |
 | `service_catalog_items` | The services a business offers (name, price range, duration). |
 | `providers` | The people/resources who do the work (e.g. technicians) and can be booked. `skills_json` lists what each can do; a service's `required_skills_json` limits who is offered for it (`provider_can_perform()`; empty = anyone). |
 | `provider_availability` | Each provider's weekly working hours. |
@@ -1410,6 +1412,7 @@ Full number port-in (a business moving its existing number to us): V1.1.
 | Business | `GET /business`, `PATCH /business` |
 | Inbox | `GET /conversations`, `GET /conversations/{id}` — the detail call also **scores sentiment lazily** if it's missing or stale (see §11); the write is idempotent and its failure is swallowed, so it can never break the inbox |
 | Leads | `GET /leads`, `POST /leads`, `PATCH /leads/{id}` |
+| Contacts | `GET /contacts` (search `q`, `stage`, `customers_only`, `sort`, paging; returns chip counts), `GET /contacts/{id}` (conversations, leads, bookings, edit history), `PATCH /contacts/{id}` (owner or staff; recorded), `DELETE /contacts/{id}` (owner only; 409 while an upcoming booking exists) |
 | Bookings | `GET /bookings`, `POST /bookings`, `POST /bookings/{id}/cancel` · `/reschedule` · `/resync` (retry a failed Google sync) |
 | Availability | `GET /availability` — open slots for a service + date range |
 | Calendar | `GET /calendar?start_date=&end_date=` — the dashboard calendar: non-cancelled bookings overlapping business-local days (at most 42), plus the connected Google Calendar's other events, read-only (`google.status` is `not_connected` / `ok` / `error`, so a failed Google read still returns bookings) |

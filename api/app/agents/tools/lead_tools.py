@@ -19,7 +19,7 @@ from app.agents.context import (
     db_session,
     serialize_session,
 )
-from app.agents.tools.phone import INVALID_PHONE_MESSAGE, resolve_customer_phone
+from app.agents.tools.phone import INVALID_PHONE_MESSAGE, normalize_phone, resolve_customer_phone
 from app.agents.tools.tool_logger import write_tool_log
 from app.models import (
     Business,
@@ -29,6 +29,7 @@ from app.models import (
     ServiceCatalogItem,
     business_booking_mode,
 )
+from app.services.contacts import AI_EDITOR, record_contact_edits
 from app.services.escalation import open_escalation
 from app.services.owner_notifications import notify_owner
 
@@ -98,7 +99,7 @@ def _names_compatible(stored: str | None, given: str | None) -> bool:
     return longer[: len(shorter)] == shorter
 
 
-async def _find_or_create_customer(
+async def find_or_create_customer(
     db: Any, business_id: Any, name: str | None, phone: str
 ) -> Customer:
     """Find the returning customer this caller is, or create a new one.
@@ -184,6 +185,46 @@ async def _find_or_create_customer(
             phone=customer.phone,
             source=current_source.get(),
         )
+    return customer
+
+
+async def link_conversation_to_caller(
+    db: Any, conversation: Conversation, caller_number: str | None
+) -> Customer | None:
+    """Link a finished call to a contact by its caller ID, if it has no contact yet.
+
+    Why: a Customer used to be created only by the lead tools, so someone who
+    called with a question (no lead) never appeared on the Contacts page.
+    Every call from a real number now gets a contact; robocalls are filtered
+    out separately (caller types, docs/plans/contacts-and-campaigns.md M2).
+
+    Uses the same matching as the lead tools (``find_or_create_customer``):
+    the conversation's captured name if any, otherwise the oldest contact with
+    this number. A conversation the tools already linked is left alone.
+
+    Args:
+        db: The request's session.
+        conversation: The call's conversation.
+        caller_number: Vapi's ``call.customer.number``; None or anything that
+            doesn't normalize (a blocked/anonymous caller ID) links nothing.
+
+    Returns:
+        The linked contact, or None when nothing was linked.
+    """
+    if conversation.customer_id is not None:
+        return None
+    phone = normalize_phone(caller_number)
+    if phone is None:
+        return None
+    token = current_source.set("vapi_inbound")
+    try:
+        customer = await find_or_create_customer(
+            db, conversation.business_id, conversation.captured_name, phone
+        )
+    finally:
+        current_source.reset(token)
+    conversation.customer_id = customer.id
+    await db.flush()
     return customer
 
 
@@ -419,7 +460,7 @@ async def create_lead(
                 error="invalid_phone",
             )
             return INVALID_PHONE_MESSAGE
-        customer = await _find_or_create_customer(db, biz_uuid, customer_name, resolved_phone)
+        customer = await find_or_create_customer(db, biz_uuid, customer_name, resolved_phone)
         _backfill_customer_address(customer, address)
 
         # Resolve service_type to a ServiceCatalogItem if possible.
@@ -661,7 +702,7 @@ async def update_lead_change_request(
                 error="invalid_phone",
             )
             return INVALID_PHONE_MESSAGE
-        customer = await _find_or_create_customer(db, biz_uuid, customer_name, resolved_phone)
+        customer = await find_or_create_customer(db, biz_uuid, customer_name, resolved_phone)
 
         svc_result = await db.execute(
             select(ServiceCatalogItem).where(
@@ -928,6 +969,8 @@ async def update_customer_contact(
         )
 
     changed: list[str] = []
+    # field -> (old, new), for the contact's edit history on the Contacts page.
+    edits: dict[str, tuple[str | None, str | None]] = {}
     if phone.strip():
         new_phone = resolve_customer_phone(phone)
         if new_phone is None:
@@ -942,14 +985,17 @@ async def update_customer_contact(
             )
             return INVALID_PHONE_MESSAGE
         if new_phone != customer.phone:
+            edits["phone"] = (customer.phone, new_phone)
             customer.phone = new_phone
             changed.append("phone")
     new_name = name.strip()
     if new_name and new_name != (customer.name or ""):
+        edits["name"] = (customer.name, new_name)
         customer.name = new_name
         changed.append("name")
     new_email = email.strip()
     if new_email and new_email != (customer.email or ""):
+        edits["email"] = (customer.email, new_email)
         customer.email = new_email
         changed.append("email")
 
@@ -957,6 +1003,7 @@ async def update_customer_contact(
         return "internal_update_customer_contact_result:\nstatus=noop (nothing changed)"
 
     await db.flush()
+    await record_contact_edits(db, customer, edits, AI_EDITOR)
 
     log.info("agent.update_customer_contact", business_id=business_id, changed=changed)
     await write_tool_log(

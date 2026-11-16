@@ -1,0 +1,348 @@
+"""Contacts: the people a business's front office has dealt with.
+
+A contact is a `Customer` row (no separate table). This module derives what
+the Contacts page shows about each one, in SQL so the list can filter, count
+and sort without loading every row:
+
+- **stage**: how far their most recent request got (Contacted, Lead, Booked,
+  ...), see docs/plans/contacts-and-campaigns.md "What a contact is".
+- **is_customer**: whether they've ever had work completed (the Customer badge).
+- **last_contact_at / last_job_at**: for sorting and "who haven't we seen".
+
+It also holds the edit-history writer (`record_contact_edits`), shared by the
+dashboard and the AI's `update_customer_contact` tool so both land in one
+history, and contact deletion.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+import structlog
+from sqlalchemy import ColumnElement, Select, case, delete, exists, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import (
+    CONTACT_EDITABLE_FIELDS,
+    CONTACT_EDITORS,
+    Booking,
+    ContactEdit,
+    Conversation,
+    Customer,
+    Followup,
+    Lead,
+    ServiceCatalogItem,
+)
+
+log = structlog.get_logger()
+
+# The stages a contact can be in, in the order the page shows its filter chips.
+CONTACT_STAGES: tuple[str, ...] = ("contacted", "lead", "booked")
+
+# Lead.stage values that mean "asked for service, nothing scheduled yet".
+OPEN_LEAD_STAGES: tuple[str, ...] = ("new", "qualified")
+
+# Sort orders the list accepts, keyed by the `sort` query value.
+CONTACT_SORTS: tuple[str, ...] = ("last_contact", "last_job", "name")
+
+
+class ContactDeleteBlockedError(Exception):
+    """Raised when a contact can't be deleted because they have an upcoming booking."""
+
+
+def _latest_lead_stage() -> Any:
+    """Scalar subquery: the stage of the contact's most recent lead, or NULL if none."""
+    return (
+        select(Lead.stage)
+        .where(Lead.customer_id == Customer.id)
+        .order_by(Lead.created_at.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
+def _latest_lead_service() -> Any:
+    """Scalar subquery: the service name on the contact's most recent lead, or NULL."""
+    return (
+        select(ServiceCatalogItem.name)
+        .join(Lead, Lead.service_id == ServiceCatalogItem.id)
+        .where(Lead.customer_id == Customer.id)
+        .order_by(Lead.created_at.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
+def _stage_expression() -> ColumnElement[str | None]:
+    """The contact's stage as a SQL CASE, NULL for someone with no conversation or lead.
+
+    A contact's stage comes from their most recent lead. "Contacted" means they
+    talked to us but never had a lead at all. Someone with neither (e.g. a
+    record from before conversations were linked) has no stage.
+    """
+    latest_stage = _latest_lead_stage()
+    has_conversation = exists().where(Conversation.customer_id == Customer.id)
+    return case(
+        (latest_stage.in_(OPEN_LEAD_STAGES), "lead"),
+        (latest_stage == "booked", "booked"),
+        (has_conversation, "contacted"),
+        else_=None,
+    )
+
+
+def _is_customer_expression() -> ColumnElement[bool]:
+    """True when the contact has ever had a completed booking (the Customer badge)."""
+    return exists().where(Booking.customer_id == Customer.id, Booking.status == "completed")
+
+
+def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
+    """One row per contact of `business_id`, with the derived columns the list uses.
+
+    Args:
+        business_id: The tenant. Every row is filtered to it (tenant isolation).
+        search: Optional text to match against name, email, or phone digits,
+            case-insensitively. Blank means no search.
+
+    Returns:
+        A SQLAlchemy subquery with columns id, name, phone, email, address,
+        created_at, stage, is_customer, last_contact_at, last_job_at,
+        latest_service.
+    """
+    last_contact_at = (
+        select(func.max(Conversation.created_at))
+        .where(Conversation.customer_id == Customer.id)
+        .scalar_subquery()
+    )
+    last_job_at = (
+        select(func.max(Booking.start_time))
+        .where(Booking.customer_id == Customer.id, Booking.status == "completed")
+        .scalar_subquery()
+    )
+    stmt: Select[Any] = select(
+        Customer.id,
+        Customer.name,
+        Customer.phone,
+        Customer.email,
+        Customer.address,
+        Customer.created_at,
+        _stage_expression().label("stage"),
+        _is_customer_expression().label("is_customer"),
+        last_contact_at.label("last_contact_at"),
+        last_job_at.label("last_job_at"),
+        _latest_lead_service().label("latest_service"),
+    ).where(Customer.business_id == business_id)
+
+    term = (search or "").strip().lower()
+    if term:
+        like = f"%{term}%"
+        conditions = [func.lower(Customer.name).like(like), func.lower(Customer.email).like(like)]
+        # Phones are stored as E.164 (+14255550100); match on digits so
+        # "425-555" and "(425) 555" both find it.
+        digits = "".join(ch for ch in term if ch.isdigit())
+        if len(digits) >= 3:
+            conditions.append(Customer.phone.like(f"%{digits}%"))
+        stmt = stmt.where(or_(*conditions))
+    return stmt.subquery("contacts")
+
+
+@dataclass(frozen=True)
+class ContactListResult:
+    """One page of the contact list plus the counts behind the filter chips."""
+
+    rows: list[dict[str, Any]]  # each row: the contacts_subquery columns, by name
+    total: int  # contacts matching the current stage/customer filters
+    stage_counts: dict[str, int]  # stage -> contacts in it, ignoring the stage filter
+    customer_count: int  # contacts with the Customer badge, ignoring the filters
+    all_count: int  # every contact matching the search
+
+
+async def list_contacts(
+    db: AsyncSession,
+    business_id: UUID,
+    *,
+    search: str | None = None,
+    stage: str | None = None,
+    customers_only: bool = False,
+    sort: str = "last_contact",
+    limit: int = 50,
+    offset: int = 0,
+) -> ContactListResult:
+    """List a business's contacts for the Contacts page.
+
+    Args:
+        db: The request's session.
+        business_id: The tenant; only its contacts are returned.
+        search: Free text matched against name, email and phone.
+        stage: One of CONTACT_STAGES to filter on, or None for all.
+        customers_only: Only contacts with the Customer badge.
+        sort: One of CONTACT_SORTS. "last_contact" and "last_job" are newest
+            first with never-contacted / no-job contacts last; "name" is A-Z.
+        limit: Page size (the endpoint caps it).
+        offset: Rows to skip, for paging.
+
+    Returns:
+        ContactListResult. Chip counts ignore the stage filter, so every chip
+        keeps its number while one is selected.
+
+    Raises:
+        ValueError: `stage` or `sort` isn't a known value.
+    """
+    if stage is not None and stage not in CONTACT_STAGES:
+        raise ValueError(f"unknown stage {stage!r}")
+    if sort not in CONTACT_SORTS:
+        raise ValueError(f"unknown sort {sort!r}")
+
+    contacts = contacts_subquery(business_id, search)
+
+    counts_rows = (
+        await db.execute(select(contacts.c.stage, func.count()).group_by(contacts.c.stage))
+    ).all()
+    stage_counts = {name: 0 for name in CONTACT_STAGES}
+    all_count = 0
+    for stage_name, count in counts_rows:
+        all_count += count
+        if stage_name in stage_counts:
+            stage_counts[stage_name] = count
+    customer_count = (
+        await db.execute(select(func.count()).where(contacts.c.is_customer))
+    ).scalar_one()
+
+    filtered = select(contacts)
+    if stage is not None:
+        filtered = filtered.where(contacts.c.stage == stage)
+    if customers_only:
+        filtered = filtered.where(contacts.c.is_customer)
+    total = (await db.execute(select(func.count()).select_from(filtered.subquery()))).scalar_one()
+
+    if sort == "name":
+        order = [func.lower(contacts.c.name).asc().nulls_last(), contacts.c.created_at.desc()]
+    elif sort == "last_job":
+        order = [contacts.c.last_job_at.desc().nulls_last(), contacts.c.created_at.desc()]
+    else:
+        order = [contacts.c.last_contact_at.desc().nulls_last(), contacts.c.created_at.desc()]
+    page = (await db.execute(filtered.order_by(*order).limit(limit).offset(offset))).mappings()
+    return ContactListResult(
+        rows=[dict(row) for row in page],
+        total=total,
+        stage_counts=stage_counts,
+        customer_count=customer_count,
+        all_count=all_count,
+    )
+
+
+async def get_contact_row(
+    db: AsyncSession, business_id: UUID, contact_id: UUID
+) -> dict[str, Any] | None:
+    """The derived row for one contact, or None if it isn't this business's."""
+    contacts = contacts_subquery(business_id)
+    row = (
+        (await db.execute(select(contacts).where(contacts.c.id == contact_id)))
+        .mappings()
+        .one_or_none()
+    )
+    return dict(row) if row is not None else None
+
+
+@dataclass(frozen=True)
+class Editor:
+    """Who is making a contact edit, for the edit history."""
+
+    kind: str  # one of CONTACT_EDITORS
+    user_id: UUID | None = None  # the signed-in user, for "owner" edits
+    email: str | None = None  # that user's email, kept so history reads after they leave
+
+
+AI_EDITOR = Editor(kind="ai")
+
+
+async def record_contact_edits(
+    db: AsyncSession,
+    customer: Customer,
+    changes: dict[str, tuple[str | None, str | None]],
+    editor: Editor,
+) -> None:
+    """Write one ContactEdit row per changed field.
+
+    Args:
+        db: The session; rows are added, not committed.
+        customer: The contact that changed.
+        changes: field name (one of CONTACT_EDITABLE_FIELDS) -> (old value,
+            new value). Fields whose value didn't actually change are skipped.
+        editor: Who made the change.
+
+    Raises:
+        ValueError: an unknown field name or editor kind (a programming error).
+    """
+    if editor.kind not in CONTACT_EDITORS:
+        raise ValueError(f"unknown editor {editor.kind!r}")
+    for field_name, (old_value, new_value) in changes.items():
+        if field_name not in CONTACT_EDITABLE_FIELDS:
+            raise ValueError(f"unknown contact field {field_name!r}")
+        if old_value == new_value:
+            continue
+        db.add(
+            ContactEdit(
+                business_id=customer.business_id,
+                customer_id=customer.id,
+                edited_by=editor.kind,
+                edited_by_user_id=editor.user_id,
+                edited_by_email=editor.email,
+                field=field_name,
+                old_value=old_value,
+                new_value=new_value,
+            )
+        )
+    await db.flush()
+
+
+async def delete_contact(db: AsyncSession, customer: Customer, now: datetime | None = None) -> None:
+    """Delete a contact and everything about them: conversations, leads, bookings, follow-ups.
+
+    For "please delete my information" requests. SMS opt-outs (keyed on the
+    phone number) and any other opt-out ledgers aren't tied to the contact, so
+    they survive and the person is never contacted again by mistake.
+
+    Args:
+        db: The session; deletes are flushed, not committed.
+        customer: The contact to delete (already checked to be the caller's tenant).
+        now: The current time (tests pass a fixed one); defaults to now in UTC.
+
+    Raises:
+        ContactDeleteBlockedError: they have a scheduled booking that hasn't
+            started yet. The owner cancels it first, so a technician isn't
+            sent to a job that vanished and no calendar event is left behind.
+    """
+    now = now or datetime.now(UTC)
+    upcoming = (
+        await db.execute(
+            select(Booking.id).where(
+                Booking.customer_id == customer.id,
+                Booking.status == "scheduled",
+                Booking.start_time > now,
+            )
+        )
+    ).first()
+    if upcoming is not None:
+        raise ContactDeleteBlockedError("contact has an upcoming booking")
+
+    lead_ids = select(Lead.id).where(Lead.customer_id == customer.id)
+    booking_ids = select(Booking.id).where(Booking.customer_id == customer.id)
+    # Queued follow-ups first, or a reminder could still go out to the deleted person.
+    await db.execute(
+        delete(Followup).where(
+            or_(Followup.lead_id.in_(lead_ids), Followup.booking_id.in_(booking_ids))
+        )
+    )
+    # Messages, escalation claim links and delivery receipts cascade from conversations.
+    await db.execute(delete(Conversation).where(Conversation.customer_id == customer.id))
+    await db.execute(delete(Booking).where(Booking.customer_id == customer.id))
+    await db.execute(delete(Lead).where(Lead.customer_id == customer.id))
+    business_id = customer.business_id
+    customer_id = customer.id
+    await db.delete(customer)
+    await db.flush()
+    # No name or number in the log: the person asked to be forgotten.
+    log.info("contacts.deleted", business_id=str(business_id), customer_id=str(customer_id))

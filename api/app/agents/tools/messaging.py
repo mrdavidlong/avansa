@@ -15,7 +15,7 @@ from app.agents.context import (
     db_session,
     serialize_session,
 )
-from app.agents.tools.lead_tools import _find_or_create_customer, clean_customer_name
+from app.agents.tools.lead_tools import find_or_create_customer, clean_customer_name
 from app.agents.tools.phone import resolve_customer_phone
 from app.agents.tools.tool_logger import write_tool_log
 from app.core.config import settings
@@ -160,7 +160,7 @@ async def handoff_to_human(
 
     if conv is not None and already_escalated and not emergency_upgrade:
         if callback_number_added:
-            customer = await _find_or_create_customer(
+            customer = await find_or_create_customer(
                 db, UUID(business_id), customer_name or None, customer_phone
             )
             conv.customer_id = customer.id
@@ -194,7 +194,7 @@ async def handoff_to_human(
         # to call back, and callers often answer "name and number?" with just
         # the number. Requiring both dropped that number from the dashboard.
         if conv.customer_id is None and customer_phone:
-            customer = await _find_or_create_customer(
+            customer = await find_or_create_customer(
                 db, UUID(business_id), customer_name or None, customer_phone
             )
             conv.customer_id = customer.id

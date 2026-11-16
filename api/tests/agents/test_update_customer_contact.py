@@ -22,7 +22,7 @@ from app.agents.context import (
 )
 from app.agents.tools import get_tools
 from app.agents.tools.lead_tools import update_customer_contact
-from app.models import Business, Conversation, Customer, ToolLog
+from app.models import Business, ContactEdit, Conversation, Customer, ToolLog
 
 
 async def _seed(db: AsyncSession, *, with_customer: bool = True) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID | None]:
@@ -158,3 +158,28 @@ async def test_guides_when_no_customer_yet(db: AsyncSession) -> None:
         _reset(tokens)
 
     assert "create_lead" in result
+
+
+@pytest.mark.asyncio
+async def test_ai_changes_land_in_the_contact_edit_history(db: AsyncSession) -> None:
+    """A caller corrects their number and name with the AI: both changes are in the
+    contact's edit history as edited_by="ai", with the old and new values, so the
+    Contacts page shows owner and AI edits in one place."""
+    business_id, conversation_id, customer_id = await _seed(db)
+    tokens = _ctx(business_id, conversation_id, db)
+    try:
+        await update_customer_contact.ainvoke({"phone": "4258308220", "name": "Patricia"})
+    finally:
+        _reset(tokens)
+
+    edits = (
+        await db.execute(select(ContactEdit).where(ContactEdit.customer_id == customer_id))
+    ).scalars().all()
+    by_field = {edit.field: edit for edit in edits}
+    assert set(by_field) == {"phone", "name"}
+    assert (by_field["phone"].old_value, by_field["phone"].new_value) == (
+        "+14255550100",
+        "+14258308220",
+    )
+    assert (by_field["name"].old_value, by_field["name"].new_value) == ("Pat", "Patricia")
+    assert all(edit.edited_by == "ai" and edit.edited_by_user_id is None for edit in edits)
