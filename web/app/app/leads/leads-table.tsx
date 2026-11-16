@@ -42,6 +42,9 @@ const stageBadgeClass: Record<string, string> = {
   new: "bg-slate-100 text-slate-700",
   qualified: "bg-emerald-50 text-emerald-700",
   booked: "bg-blue-50 text-blue-700",
+  quoted: "bg-violet-50 text-violet-700",
+  completed: "bg-emerald-50 text-emerald-700",
+  lost: "bg-rose-50 text-rose-700",
 };
 
 const SOURCE_LABELS: Record<string, string> = {

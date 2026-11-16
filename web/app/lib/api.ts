@@ -104,7 +104,18 @@ export interface AgentUpdate {
 
 export type BookingStatus = "scheduled" | "completed" | "cancelled" | "no_show";
 
-export type LeadStage = "new" | "qualified" | "booked";
+// Where a lead stands. The AI sets new / qualified / booked; the owner taps the rest.
+export type LeadStage = "new" | "qualified" | "booked" | "quoted" | "completed" | "lost";
+
+// Why a lead was lost, picked when marking it Lost.
+export type LostReason =
+  | "price"
+  | "competitor"
+  | "estimate_only"
+  | "decided_not_to"
+  | "no_response"
+  | "out_of_scope"
+  | "other";
 
 export interface CustomerSummary {
   id: string;
@@ -116,7 +127,7 @@ export interface CustomerSummary {
 // ── Contacts (docs/plans/contacts-and-campaigns.md) ──────────────────────────
 
 /** How far a contact's most recent request got; null when they have no conversation or lead. */
-export type ContactStage = "contacted" | "lead" | "booked";
+export type ContactStage = "contacted" | "lead" | "booked" | "quoted" | "completed" | "lost";
 
 /** One row of the Contacts list: the person plus their derived stage and dates. */
 export interface ContactRow {
@@ -127,6 +138,8 @@ export interface ContactRow {
   address: string | null;
   created_at: string;
   stage: ContactStage | null;
+  stage_changed_at: string | null; // when their latest lead's stage last changed
+  lost_reason: LostReason | null; // their latest lead's, when Lost
   is_customer: boolean; // work completed, or said they're a past customer: the Customer badge
   is_filtered: boolean; // hidden: all their conversations were spam, vendors, wrong numbers or job seekers
   last_contact_at: string | null; // when their most recent conversation started
@@ -140,6 +153,7 @@ export interface ContactList {
   total: number; // matching the current filters, for paging
   all_count: number; // every visible contact matching the search
   filtered_count: number; // contacts hidden as spam, vendors, wrong numbers, job seekers
+  quote_waiting_count: number; // quoted 2+ days ago with no answer: the follow-up list
   customer_count: number; // contacts with the Customer badge
   stage_counts: Record<ContactStage, number>;
 }
@@ -205,6 +219,7 @@ export interface ContactListParams {
   stage?: ContactStage;
   customersOnly?: boolean;
   filtered?: boolean; // list the hidden contacts instead
+  quoteWaiting?: boolean; // only quotes with no answer for 2+ days
   sort?: ContactSort;
   limit?: number;
   offset?: number;
@@ -216,6 +231,9 @@ export interface Lead {
   customer_id: string | null;
   customer: CustomerSummary | null;
   stage: LeadStage;
+  stage_changed_at: string | null; // when the stage last changed
+  lost_reason: LostReason | null; // set when stage is "lost"
+  lost_note: string | null;
   service_id: string | null;
   service_name: string | null;
   source: string | null;
@@ -459,6 +477,8 @@ export interface OverviewData {
   followups_overdue: number;
   sync_errors: number;
   bookings_from_recovery_today: number;
+  quotes_waiting: number; // leads quoted 2+ days ago with no answer
+  jobs_completed_30d: number; // leads marked Completed in the last 30 days
   recent_activity: ActivityItem[];
 }
 
@@ -573,6 +593,7 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
       if (opts.stage) params.set("stage", opts.stage);
       if (opts.customersOnly) params.set("customers_only", "true");
       if (opts.filtered) params.set("filtered", "true");
+      if (opts.quoteWaiting) params.set("quote_waiting", "true");
       if (opts.sort) params.set("sort", opts.sort);
       if (opts.limit) params.set("limit", String(opts.limit));
       if (opts.offset) params.set("offset", String(opts.offset));
@@ -594,7 +615,10 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
     deleteContact: (id: string) =>
       request<void>(`/api/v1/contacts/${id}`, { method: "DELETE" }),
 
-    updateLead: (id: string, data: { stage?: LeadStage; score?: number }) =>
+    updateLead: (
+      id: string,
+      data: { stage?: LeadStage; lost_reason?: LostReason; lost_note?: string; score?: number },
+    ) =>
       request<Lead>(`/api/v1/leads/${id}`, {
         method: "PATCH",
         body: JSON.stringify(data),

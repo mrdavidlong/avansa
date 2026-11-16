@@ -70,6 +70,7 @@ async def list_contacts_endpoint(
     stage: str | None = None,
     customers_only: bool = False,
     filtered: bool = False,
+    quote_waiting: bool = False,
     sort: str = "last_contact",
     limit: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(0, ge=0),
@@ -79,7 +80,8 @@ async def list_contacts_endpoint(
     Query params: `q` searches name, email and phone; `stage` is one of
     contacted | lead | booked; `customers_only` keeps only contacts with the
     Customer badge; `filtered` lists the hidden contacts (spam, vendors,
-    wrong numbers, job seekers) instead; `sort` is last_contact (default) |
+    wrong numbers, job seekers) instead; `quote_waiting` keeps only contacts
+    quoted 2+ days ago with no answer (the follow-up list); `sort` is last_contact (default) |
     last_job | name.
 
     Raises:
@@ -100,6 +102,7 @@ async def list_contacts_endpoint(
         stage=stage,
         customers_only=customers_only,
         filtered=filtered,
+        quote_waiting=quote_waiting,
         sort=sort,
         limit=limit,
         offset=offset,
@@ -111,6 +114,7 @@ async def list_contacts_endpoint(
         customer_count=result.customer_count,
         stage_counts=result.stage_counts,
         filtered_count=result.filtered_count,
+        quote_waiting_count=result.quote_waiting_count,
     )
 
 

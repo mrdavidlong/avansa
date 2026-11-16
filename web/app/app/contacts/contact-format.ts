@@ -1,19 +1,36 @@
 // Shared labels and formatting for the Contacts pages.
-import { type ContactStage } from "@/lib/api";
+import { type ContactStage, type LostReason } from "@/lib/api";
 
 // The stage filter chips, in the order the owner reads a request's progress.
-export const CONTACT_STAGE_ORDER: ContactStage[] = ["contacted", "lead", "booked"];
+export const CONTACT_STAGE_ORDER: ContactStage[] = ["contacted", "lead", "booked", "quoted", "completed", "lost"];
 
 export const contactStageLabel: Record<ContactStage, string> = {
   contacted: "Contacted",
   lead: "Lead",
   booked: "Booked",
+  quoted: "Quoted",
+  completed: "Completed",
+  lost: "Lost",
 };
 
 export const contactStageClass: Record<ContactStage, string> = {
   contacted: "bg-slate-100 text-slate-700",
   lead: "bg-amber-50 text-amber-700",
   booked: "bg-blue-50 text-blue-700",
+  quoted: "bg-violet-50 text-violet-700",
+  completed: "bg-emerald-50 text-emerald-700",
+  lost: "bg-rose-50 text-rose-700",
+};
+
+// Why a lead was lost, as the owner picks and reads it.
+export const lostReasonLabel: Record<LostReason, string> = {
+  price: "Price",
+  competitor: "Went with someone else",
+  estimate_only: "Just wanted an estimate",
+  decided_not_to: "Decided not to do it",
+  no_response: "Never responded",
+  out_of_scope: "Outside our area or services",
+  other: "Other",
 };
 
 // What kind of caller a conversation was, as the contact page shows it.

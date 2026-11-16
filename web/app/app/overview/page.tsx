@@ -40,7 +40,10 @@ export default async function OverviewPage() {
       label: "Total Leads",
       tooltip: "All leads ever created from any channel (web chat, AI phone, missed-call SMS).",
       value: data ? String(data.total_leads) : "—",
-      notes: [{ text: data ? `+${data.leads_last_30d} last 30 days` : "", className: "text-emerald-600" }],
+      notes: [
+        { text: data ? `+${data.leads_last_30d} last 30 days` : "", className: "text-emerald-600" },
+        { text: data ? `${data.jobs_completed_30d} jobs completed last 30 days` : "", className: "text-slate-500" },
+      ],
       href: "/leads",
     },
     {
@@ -70,6 +73,12 @@ export default async function OverviewPage() {
           badge: "Overdue",
           color: "rose",
           href: "/followups" as const,
+        },
+        data.quotes_waiting > 0 && {
+          text: `${data.quotes_waiting} quote${data.quotes_waiting !== 1 ? "s" : ""} waiting 2+ days for an answer — worth a follow-up call`,
+          badge: "Follow up",
+          color: "amber",
+          href: "/contacts?quotes=waiting" as const,
         },
         data.sync_errors > 0 && {
           text: `${data.sync_errors} booking${data.sync_errors !== 1 ? "s" : ""} failed to sync to Google Calendar`,

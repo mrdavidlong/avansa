@@ -151,7 +151,7 @@ class CustomerRead(ORMSchema, CustomerBase):
 
 # How far a contact's most recent request got; None when they have no
 # conversation or lead at all (docs/plans/contacts-and-campaigns.md).
-ContactStage = Literal["contacted", "lead", "booked"]
+ContactStage = Literal["contacted", "lead", "booked", "quoted", "completed", "lost"]
 
 
 class ContactRow(BaseModel):
@@ -164,6 +164,8 @@ class ContactRow(BaseModel):
     address: str | None
     created_at: datetime
     stage: ContactStage | None
+    stage_changed_at: datetime | None  # when their latest lead's stage last changed
+    lost_reason: str | None  # their latest lead's lost reason, when Lost
     is_customer: bool  # work completed, or said they're a past customer: the Customer badge
     # Hidden from the list: every conversation was spam, a vendor, a wrong
     # number or a job seeker, and no team member said they're real.
@@ -180,6 +182,7 @@ class ContactListRead(BaseModel):
     total: int  # contacts matching the current filters (for paging)
     all_count: int  # every visible contact matching the search, any stage
     filtered_count: int  # contacts hidden as spam, vendors, wrong numbers, job seekers
+    quote_waiting_count: int  # quoted 2+ days ago with no answer: the follow-up list
     customer_count: int  # contacts with the Customer badge
     stage_counts: dict[str, int]  # stage name -> number of contacts in it
 
@@ -373,8 +376,16 @@ class CustomerSummary(BaseModel):
     address: str | None
 
 
+# Where a lead stands; see app.models.LEAD_STAGES.
+LeadStage = Literal["new", "qualified", "booked", "quoted", "completed", "lost"]
+# Why a lead was lost; see app.models.LOST_REASONS.
+LostReason = Literal[
+    "price", "competitor", "estimate_only", "decided_not_to", "no_response", "out_of_scope", "other"
+]
+
+
 class LeadBase(BaseModel):
-    stage: Literal["new", "qualified", "booked"] = "new"
+    stage: LeadStage = "new"
     source: str | None = None
     intake_json: dict[str, Any] = Field(default_factory=dict)
     conversation_summary: str | None = None
@@ -394,11 +405,19 @@ class LeadRead(ORMSchema, LeadBase):
     service_id: UUID | None
     service_name: str | None = None
     conversation_summary_updated_at: datetime | None = None
+    stage_changed_at: datetime | None = None  # when the stage last changed
+    lost_reason: LostReason | None = None  # set when stage is "lost"
+    lost_note: str | None = None  # the owner's optional note on a lost lead
     created_at: datetime
 
 
 class LeadUpdate(BaseModel):
-    stage: Literal["new", "qualified", "booked"] | None = None
+    """A change to a lead. Moving it to "lost" needs a lost_reason; moving it
+    anywhere else clears the reason and note."""
+
+    stage: LeadStage | None = None
+    lost_reason: LostReason | None = None
+    lost_note: str | None = None
     score: int | None = None
     intake_json: dict[str, Any] | None = None
     conversation_summary: str | None = None
@@ -751,6 +770,8 @@ class OverviewResponse(BaseModel):
     followups_overdue: int
     sync_errors: int
     bookings_from_recovery_today: int
+    quotes_waiting: int  # leads quoted 2+ days ago with no answer
+    jobs_completed_30d: int  # leads the owner marked Completed in the last 30 days
     recent_activity: list[ActivityItem]
 
 

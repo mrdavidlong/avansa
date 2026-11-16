@@ -17,7 +17,7 @@ history, and contact deletion.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -41,10 +41,14 @@ from app.models import (
 log = structlog.get_logger()
 
 # The stages a contact can be in, in the order the page shows its filter chips.
-CONTACT_STAGES: tuple[str, ...] = ("contacted", "lead", "booked")
+CONTACT_STAGES: tuple[str, ...] = ("contacted", "lead", "booked", "quoted", "completed", "lost")
 
 # Lead.stage values that mean "asked for service, nothing scheduled yet".
 OPEN_LEAD_STAGES: tuple[str, ...] = ("new", "qualified")
+
+# How long a quote can wait for an answer before it shows under "Quotes waiting"
+# (ServiceTitan's playbook follows up unsold estimates after 48 hours).
+QUOTE_FOLLOW_UP_AFTER = timedelta(days=2)
 
 # Sort orders the list accepts, keyed by the `sort` query value.
 CONTACT_SORTS: tuple[str, ...] = ("last_contact", "last_job", "name")
@@ -54,10 +58,10 @@ class ContactDeleteBlockedError(Exception):
     """Raised when a contact can't be deleted because they have an upcoming booking."""
 
 
-def _latest_lead_stage() -> Any:
-    """Scalar subquery: the stage of the contact's most recent lead, or NULL if none."""
+def _latest_lead_column(column: Any) -> Any:
+    """Scalar subquery: `column` of the contact's most recent lead, or NULL if none."""
     return (
-        select(Lead.stage)
+        select(column)
         .where(Lead.customer_id == Customer.id)
         .order_by(Lead.created_at.desc())
         .limit(1)
@@ -80,24 +84,45 @@ def _latest_lead_service() -> Any:
 def _stage_expression() -> ColumnElement[str | None]:
     """The contact's stage as a SQL CASE, NULL for someone with no conversation or lead.
 
-    A contact's stage comes from their most recent lead. "Contacted" means they
-    talked to us but never had a lead at all. Someone with neither (e.g. a
-    record from before conversations were linked) has no stage.
+    A contact's stage comes from their most recent lead, read together with
+    that lead's bookings, in this order:
+    1. Completed: the owner marked it Completed, or one of its bookings was completed.
+    2. Lost / Quoted: the owner's tap.
+    3. Booked, unless every booking it had was cancelled or a no-show: then
+       it's back to Lead. Cancellations happen in several places (the AI, the
+       dashboard, Google Calendar), so this is derived rather than written back.
+    4. Lead: new or qualified.
+    5. Contacted: conversations but never a lead.
+    Someone with neither (e.g. an imported or older record) has no stage.
     """
-    latest_stage = _latest_lead_stage()
+    latest_stage = _latest_lead_column(Lead.stage)
+    latest_lead_id = _latest_lead_column(Lead.id)
     has_conversation = exists().where(Conversation.customer_id == Customer.id)
+    latest_has_completed_booking = exists().where(
+        Booking.lead_id == latest_lead_id, Booking.status == "completed"
+    )
+    latest_has_bookings = exists().where(Booking.lead_id == latest_lead_id)
+    latest_has_live_booking = exists().where(
+        Booking.lead_id == latest_lead_id, Booking.status.in_(("scheduled", "completed"))
+    )
     return case(
-        (latest_stage.in_(OPEN_LEAD_STAGES), "lead"),
+        (or_(latest_stage == "completed", latest_has_completed_booking), "completed"),
+        (latest_stage == "lost", "lost"),
+        (latest_stage == "quoted", "quoted"),
+        (and_(latest_stage == "booked", latest_has_bookings, ~latest_has_live_booking), "lead"),
         (latest_stage == "booked", "booked"),
+        (latest_stage.in_(OPEN_LEAD_STAGES), "lead"),
         (has_conversation, "contacted"),
         else_=None,
     )
 
 
 def _is_customer_expression() -> ColumnElement[bool]:
-    """True for the Customer badge: a completed booking, or they told the AI they're a past customer."""
+    """True for the Customer badge: work completed (a booking or a lead marked
+    Completed), or they told the AI they're a past customer."""
     return or_(
         exists().where(Booking.customer_id == Customer.id, Booking.status == "completed"),
+        exists().where(Lead.customer_id == Customer.id, Lead.stage == "completed"),
         exists().where(
             Conversation.customer_id == Customer.id,
             Conversation.caller_type == "existing_customer",
@@ -141,18 +166,32 @@ def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
 
     Returns:
         A SQLAlchemy subquery with columns id, name, phone, email, address,
-        created_at, stage, is_customer, is_filtered, last_contact_at,
-        last_job_at, latest_service.
+        created_at, stage, stage_changed_at (when their latest lead's stage
+        last changed), lost_reason (their latest lead's, when Lost),
+        is_customer, is_filtered, last_contact_at, last_job_at, latest_service.
     """
     last_contact_at = (
         select(func.max(Conversation.created_at))
         .where(Conversation.customer_id == Customer.id)
         .scalar_subquery()
     )
-    last_job_at = (
+    # Last job: the later of their last completed booking and the last lead the
+    # owner marked Completed (most jobs never touch our calendar).
+    last_completed_booking = (
         select(func.max(Booking.start_time))
         .where(Booking.customer_id == Customer.id, Booking.status == "completed")
         .scalar_subquery()
+    )
+    last_completed_lead = (
+        select(func.max(Lead.stage_changed_at))
+        .where(Lead.customer_id == Customer.id, Lead.stage == "completed")
+        .scalar_subquery()
+    )
+    last_job_at = case(
+        (last_completed_lead.is_(None), last_completed_booking),
+        (last_completed_booking.is_(None), last_completed_lead),
+        (last_completed_booking >= last_completed_lead, last_completed_booking),
+        else_=last_completed_lead,
     )
     stmt: Select[Any] = select(
         Customer.id,
@@ -162,6 +201,8 @@ def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
         Customer.address,
         Customer.created_at,
         _stage_expression().label("stage"),
+        _latest_lead_column(Lead.stage_changed_at).label("stage_changed_at"),
+        _latest_lead_column(Lead.lost_reason).label("lost_reason"),
         _is_customer_expression().label("is_customer"),
         _is_filtered_expression().label("is_filtered"),
         last_contact_at.label("last_contact_at"),
@@ -192,6 +233,7 @@ class ContactListResult:
     customer_count: int  # contacts with the Customer badge, ignoring the filters
     all_count: int  # every visible contact matching the search
     filtered_count: int  # contacts hidden as spam, vendors, wrong numbers, job seekers
+    quote_waiting_count: int  # visible contacts quoted 2+ days ago with no answer
 
 
 async def list_contacts(
@@ -202,9 +244,11 @@ async def list_contacts(
     stage: str | None = None,
     customers_only: bool = False,
     filtered: bool = False,
+    quote_waiting: bool = False,
     sort: str = "last_contact",
     limit: int = 50,
     offset: int = 0,
+    now: datetime | None = None,
 ) -> ContactListResult:
     """List a business's contacts for the Contacts page.
 
@@ -216,10 +260,13 @@ async def list_contacts(
         customers_only: Only contacts with the Customer badge.
         filtered: Show the hidden contacts (spam, vendors, ...) instead of the
             visible ones. The stage and customer filters still apply.
+        quote_waiting: Only contacts whose latest lead has been Quoted for
+            longer than QUOTE_FOLLOW_UP_AFTER with no answer: the follow-up list.
         sort: One of CONTACT_SORTS. "last_contact" and "last_job" are newest
             first with never-contacted / no-job contacts last; "name" is A-Z.
         limit: Page size (the endpoint caps it).
         offset: Rows to skip, for paging.
+        now: The current time (tests pass a fixed one), for quote_waiting.
 
     Returns:
         ContactListResult. Chip counts ignore the stage filter, so every chip
@@ -254,12 +301,22 @@ async def list_contacts(
     filtered_count = (
         await db.execute(select(func.count()).where(contacts.c.is_filtered))
     ).scalar_one()
+    waiting_since = (now or datetime.now(UTC)) - QUOTE_FOLLOW_UP_AFTER
+    is_quote_waiting = and_(
+        contacts.c.stage == "quoted",
+        or_(contacts.c.stage_changed_at.is_(None), contacts.c.stage_changed_at < waiting_since),
+    )
+    quote_waiting_count = (
+        await db.execute(select(func.count()).where(visible, is_quote_waiting))
+    ).scalar_one()
 
     matching = select(contacts).where(contacts.c.is_filtered if filtered else visible)
     if stage is not None:
         matching = matching.where(contacts.c.stage == stage)
     if customers_only:
         matching = matching.where(contacts.c.is_customer)
+    if quote_waiting:
+        matching = matching.where(is_quote_waiting)
     total = (await db.execute(select(func.count()).select_from(matching.subquery()))).scalar_one()
 
     if sort == "name":
@@ -276,6 +333,7 @@ async def list_contacts(
         customer_count=customer_count,
         all_count=all_count,
         filtered_count=filtered_count,
+        quote_waiting_count=quote_waiting_count,
     )
 
 

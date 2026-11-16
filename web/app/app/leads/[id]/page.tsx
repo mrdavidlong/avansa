@@ -1,23 +1,20 @@
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { type Booking, type Lead, type LeadStage, type ConversationWithMessages } from "@/lib/api";
+import { type Booking, type Lead, type ConversationWithMessages } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 import { EscalationToggle } from "@/components/escalation-toggle";
 import { TranscriptRefresh } from "./transcript-refresh";
+import { LeadOutcome } from "./lead-outcome";
 import { requireAuth } from "@/lib/require-auth";
 
 const stageBadgeClass: Record<string, string> = {
   new: "bg-slate-100 text-slate-700",
   qualified: "bg-emerald-50 text-emerald-700",
   booked: "bg-blue-50 text-blue-700",
-};
-
-const stageLabels: Record<string, string> = {
-  new: "New",
-  qualified: "Qualified",
-  booked: "Booked",
+  quoted: "bg-violet-50 text-violet-700",
+  completed: "bg-emerald-50 text-emerald-700",
+  lost: "bg-rose-50 text-rose-700",
 };
 
 const channelBadgeClass: Record<string, string> = {
@@ -78,14 +75,6 @@ export default async function LeadDetailPage({
 }) {
   requireAuth();
   const { id } = await params;
-
-  // Close over id for the server action.
-  async function updateStage(formData: FormData) {
-    "use server";
-    const stage = formData.get("stage") as LeadStage;
-    await (await serverApi()).updateLead(id, { stage });
-    redirect(`/leads/${id}`);
-  }
 
   let lead;
   let conversation: ConversationWithMessages | null = null;
@@ -329,29 +318,16 @@ export default async function LeadDetailPage({
           <Card>
             <CardHeader>
               <h2 className="text-sm font-semibold text-slate-900">
-                Update Stage
+                What happened?
               </h2>
             </CardHeader>
             <CardContent>
-              <form action={updateStage} className="flex flex-col gap-3">
-                <select
-                  name="stage"
-                  defaultValue={lead.stage}
-                  className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-300"
-                >
-                  {Object.entries(stageLabels).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="submit"
-                  className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 transition-colors"
-                >
-                  Update Stage
-                </button>
-              </form>
+              <LeadOutcome
+                leadId={lead.id}
+                stage={lead.stage}
+                lostReason={lead.lost_reason}
+                lostNote={lead.lost_note}
+              />
             </CardContent>
           </Card>
         </div>

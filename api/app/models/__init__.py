@@ -651,6 +651,33 @@ class Message(Base, UUIDPKMixin, TimestampMixin):
 
 # ── Leads ───────────────────────────────────────────────────────
 
+# Where a service request stands. The AI sets new / qualified / booked; the
+# owner taps the rest from the lead page (Contacts M3), since in most booking
+# modes the job happens outside Avansa and we'd never learn the outcome.
+#   new, qualified — asked for service, nothing scheduled
+#   booked         — a visit or job is scheduled
+#   quoted         — got an estimate, hasn't decided
+#   completed      — the work was done
+#   lost           — didn't go ahead (see LOST_REASONS)
+LEAD_STAGES: tuple[str, ...] = ("new", "qualified", "booked", "quoted", "completed", "lost")
+# Why a lead was lost, picked by the owner when marking it Lost.
+#   price            — too expensive
+#   competitor       — went with someone else
+#   estimate_only    — just wanted an estimate
+#   decided_not_to   — timing, sold the house, fixed it themselves
+#   no_response      — never responded
+#   out_of_scope     — outside the service area, or a service not offered
+#   other            — anything else (lost_note says what)
+LOST_REASONS: tuple[str, ...] = (
+    "price",
+    "competitor",
+    "estimate_only",
+    "decided_not_to",
+    "no_response",
+    "out_of_scope",
+    "other",
+)
+
 
 class Lead(Base, UUIDPKMixin, TimestampMixin):
     __tablename__ = "leads"
@@ -664,7 +691,14 @@ class Lead(Base, UUIDPKMixin, TimestampMixin):
     customer: Mapped["Customer | None"] = relationship(
         "Customer", lazy="raise", foreign_keys=[customer_id]
     )
-    stage: Mapped[str] = mapped_column(String(32), nullable=False, default="new")
+    stage: Mapped[str] = mapped_column(String(32), nullable=False, default="new")  # LEAD_STAGES
+    # When `stage` last changed; drives "quoted, no answer for 2+ days".
+    # None for leads from before this column (2026-11-16) whose stage hasn't moved since.
+    stage_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # One of LOST_REASONS when stage is "lost", else None.
+    lost_reason: Mapped[str | None] = mapped_column(String(32))
+    # The owner's optional note on a lost lead ("went with a cheaper quote from ABC").
+    lost_note: Mapped[str | None] = mapped_column(Text)
     service_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("service_catalog_items.id", ondelete="SET NULL")
     )

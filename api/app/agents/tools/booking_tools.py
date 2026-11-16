@@ -26,6 +26,7 @@ from app.models import (
     provider_can_perform,
 )
 from app.services.owner_notifications import notify_owner
+from app.services.lead_outcomes import set_lead_stage
 
 if TYPE_CHECKING:
     from datetime import date
@@ -1594,7 +1595,7 @@ async def create_booking(
 
         # Advance the lead stage.
         if lead:
-            lead.stage = "booked"
+            set_lead_stage(lead, "booked")
             log.info(
                 "db.lead.stage_update",
                 lead_id=lead_id,

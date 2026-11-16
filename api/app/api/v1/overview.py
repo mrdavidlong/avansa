@@ -14,6 +14,7 @@ from app.core.auth import AuthUser, get_current_user
 from app.core.database import get_db
 from app.models import Booking, Business, Followup, Lead
 from app.schemas import ActivityItem, OverviewResponse
+from app.services.contacts import QUOTE_FOLLOW_UP_AFTER
 
 router = APIRouter()
 
@@ -148,6 +149,29 @@ async def get_overview(
         )
     ).scalar_one()
 
+    # ── Lead outcomes (owner taps, Contacts M3) ──────────────────────────────
+    # Jobs the owner marked done in the last 30 days: the real conversion number,
+    # since most jobs never touch our calendar.
+    jobs_completed_30d: int = (
+        await db.execute(
+            select(func.count()).where(
+                Lead.business_id == bid,
+                Lead.stage == "completed",
+                Lead.stage_changed_at >= thirty_days_ago,
+            )
+        )
+    ).scalar_one()
+    # Quotes with no answer for QUOTE_FOLLOW_UP_AFTER: worth a follow-up call.
+    quotes_waiting: int = (
+        await db.execute(
+            select(func.count()).where(
+                Lead.business_id == bid,
+                Lead.stage == "quoted",
+                Lead.stage_changed_at < now - QUOTE_FOLLOW_UP_AFTER,
+            )
+        )
+    ).scalar_one()
+
     # ── Sync errors ──────────────────────────────────────────────────────────
     sync_errors: int = (
         await db.execute(
@@ -249,6 +273,8 @@ async def get_overview(
         recovered_revenue_30d=recovered_30d * AVG_TICKET_USD,
         followups_overdue=followups_overdue,
         sync_errors=sync_errors,
+        jobs_completed_30d=jobs_completed_30d,
+        quotes_waiting=quotes_waiting,
         bookings_from_recovery_today=bookings_from_recovery_today,
         recent_activity=activity[:6],
     )
