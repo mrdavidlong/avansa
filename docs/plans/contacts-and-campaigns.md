@@ -5,7 +5,7 @@
 2026-11-16. The decisions below are Claude's recommendations, which David
 accepted ("go with your rec"); he can override any of them.
 
-**Build status:** M1 and M2 built 2026-11-16 (M2 without returning-caller
+**Build status:** M1, M2 and M3 built 2026-11-16 (M2 without returning-caller
 recognition, deferred to BACKLOG) (see "Decisions made while building").
 David chose a full run on 2026-11-16: every milestone merges once tests and
 CI pass, no checkpoints.
@@ -496,4 +496,32 @@ explain. Each entry: the decision, then why.
   contacts at all, so there's little old noise to hide. Classification applies
   from this deploy on.
 - **The Contacts link is in the sidebar now**, after Leads.
+
+### M3
+
+- **Outcomes stored on `leads.stage`**, extended with quoted / completed /
+  lost, plus `stage_changed_at`, `lost_reason`, `lost_note`. One field, so
+  the Leads page and Contacts agree.
+- **Cancellations are derived, not written back.** Bookings are cancelled
+  from four places (the AI's tool, the dashboard, the Google Calendar sync,
+  the adapters); hooking each risked missing one. Contacts reads a booked
+  lead whose bookings were all cancelled or no-shows as Lead. The Leads page
+  still shows the raw stage there, as it did before.
+- **Completion is written both ways, in the two places it happens**: the
+  owner's Completed tap marks the lead's already-started bookings completed
+  (a future booking is a separate visit, so it's left alone), and marking a
+  booking completed on the bookings page marks its lead Completed.
+- **Taps are on the lead page only**, replacing the old stage dropdown
+  ("What happened?": Booked / Quoted / Completed / Lost, Lost asks for a
+  reason and an optional note). Not on the leads list: four buttons per row
+  would crowd a table owners scan. Easy to add if wanted.
+- **"Quotes waiting 2+ days"** is a Contacts chip (shown only when there are
+  some) and a "Needs attention" item on the Overview linking to it. The owner
+  follows up themselves; no texts are sent.
+- **Overview**: a "jobs completed last 30 days" line under Total Leads. The
+  Revenue Recovered estimate is unchanged (recovered leads × $450); switching
+  it to completed jobs would change a number owners already watch, so that's
+  left for a deliberate decision.
+- **Last job** is the later of the last completed booking and the last lead
+  marked Completed, since most jobs never touch our calendar.
 

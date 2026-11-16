@@ -167,7 +167,14 @@ async def test_empty_business_lists_nothing(
     body = resp.json()
     assert body["contacts"] == []
     assert body["total"] == 0
-    assert body["stage_counts"] == {"contacted": 0, "lead": 0, "booked": 0}
+    assert body["stage_counts"] == {
+        "contacted": 0,
+        "lead": 0,
+        "booked": 0,
+        "quoted": 0,
+        "completed": 0,
+        "lost": 0,
+    }
     assert body["customer_count"] == 0
 
 
@@ -234,7 +241,14 @@ async def test_stage_filter_keeps_every_chip_count(
     body = (await client.get("/api/v1/contacts", params={"stage": "lead"})).json()
     assert [row["name"] for row in body["contacts"]] == ["Tom Rivera"]
     assert body["total"] == 1
-    assert body["stage_counts"] == {"contacted": 1, "lead": 1, "booked": 0}
+    assert body["stage_counts"] == {
+        "contacted": 1,
+        "lead": 1,
+        "booked": 0,
+        "quoted": 0,
+        "completed": 0,
+        "lost": 0,
+    }
     assert body["all_count"] == 2
 
 

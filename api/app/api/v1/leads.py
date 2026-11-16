@@ -12,6 +12,7 @@ from app.core.auth import AuthUser, get_current_user
 from app.core.database import get_db
 from app.models import Lead
 from app.schemas import LeadCreate, LeadRead, LeadUpdate
+from app.services.lead_outcomes import LeadOutcomeError, record_lead_outcome
 
 router = APIRouter()
 
@@ -101,7 +102,20 @@ async def update_lead(
     lead = result.scalar_one_or_none()
     if lead is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lead not found")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    stage = updates.pop("stage", None)
+    lost_reason = updates.pop("lost_reason", None)
+    lost_note = updates.pop("lost_note", None)
+    if stage is not None:
+        # Outcome taps (Booked / Quoted / Completed / Lost) keep the lead and its
+        # bookings consistent and stamp when the stage changed.
+        try:
+            await record_lead_outcome(db, lead, stage, lost_reason=lost_reason, lost_note=lost_note)
+        except LeadOutcomeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+            ) from exc
+    for field, value in updates.items():
         setattr(lead, field, value)
     await db.flush()
     stmt = (

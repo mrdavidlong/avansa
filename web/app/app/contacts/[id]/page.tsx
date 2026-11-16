@@ -25,7 +25,14 @@ function historyValue(field: string, value: string | null): string {
   return field === "phone" ? formatPhone(value) : value;
 }
 
-const leadStageLabel: Record<string, string> = { new: "New", qualified: "Qualified", booked: "Booked" };
+const leadStageLabel: Record<string, string> = {
+  new: "New",
+  qualified: "Qualified",
+  booked: "Booked",
+  quoted: "Quoted",
+  completed: "Completed",
+  lost: "Lost",
+};
 
 async function getContact(id: string): Promise<{ contact: ContactDetail | null; tz: string | null }> {
   try {

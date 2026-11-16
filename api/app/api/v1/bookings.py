@@ -25,6 +25,7 @@ from app.core.auth import AuthUser, get_current_user
 from app.core.database import get_db
 from app.models import Booking
 from app.schemas import BookingCreate, BookingRead, BookingReschedule, BookingUpdate
+from app.services.lead_outcomes import complete_lead_for_booking
 
 router = APIRouter()
 
@@ -170,6 +171,8 @@ async def update_booking(
             for field, value in remaining.items():
                 setattr(booking, field, value)
             await db.flush()
+            if remaining.get("status") == "completed":
+                await complete_lead_for_booking(db, booking)
         return (await db.execute(
             select(Booking)
             .where(Booking.id == booking_id)
@@ -180,6 +183,9 @@ async def update_booking(
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(booking, field, value)
     await db.flush()
+    if payload.status == "completed":
+        # The job's done: its lead is Completed too (Contacts M3).
+        await complete_lead_for_booking(db, booking)
     return (await db.execute(
         select(Booking)
         .where(Booking.id == booking_id)
