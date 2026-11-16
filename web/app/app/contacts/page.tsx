@@ -120,12 +120,20 @@ export default async function ContactsPage({
         title="Contacts"
         description="Everyone your front office has talked to, and how far their latest request got."
         action={
-          <Link
-            href="/contacts/import"
-            className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-          >
-            Import contacts
-          </Link>
+          <div className="flex gap-2">
+            <Link
+              href="/contacts/campaigns"
+              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Email campaigns
+            </Link>
+            <Link
+              href="/contacts/import"
+              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Import contacts
+            </Link>
+          </div>
         }
       />
 

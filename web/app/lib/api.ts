@@ -249,6 +249,49 @@ export interface ContactImportResult {
   created_at: string;
 }
 
+// ── Email campaigns (Contacts M6) ──────────────────────────────────────────
+
+/** Which contacts a campaign goes to. Omitted fields don't filter. */
+export interface CampaignFilters {
+  stage?: ContactStage;
+  customers_only?: boolean;
+  lost_reason?: LostReason;
+  no_job_in_days?: number; // last job longer ago than this, or never
+  source?: "conversation" | "import" | "owner";
+}
+
+/** Who a campaign would reach. */
+export interface CampaignPreview {
+  will_send: number;
+  matching: number;
+  no_email: number;
+  unsubscribed: number;
+  recently_emailed: number; // got a campaign email in the last 7 days
+}
+
+export interface Campaign {
+  id: string;
+  subject: string;
+  body: string;
+  filters_json: Record<string, unknown>;
+  status: "sending" | "sent" | "paused";
+  paused_reason: string | null;
+  recipients_count: number;
+  sent_count: number;
+  skipped_count: number;
+  bounce_count: number;
+  complaint_count: number;
+  created_by_email: string;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface CampaignSettings {
+  email_ready: boolean; // customer email is set up
+  mailing_address: string | null; // required in every footer
+  paused_reason: string | null; // set when too many spam complaints paused campaigns
+}
+
 /** Fields an owner can fix. Send only what changed; null clears a field. */
 export interface ContactUpdate {
   name?: string | null;
@@ -705,6 +748,35 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
         method: "PUT",
         body: JSON.stringify({ replies_need_approval: repliesNeedApproval }),
       }),
+
+    listCampaigns: () => request<Campaign[]>("/api/v1/campaigns"),
+
+    getCampaignSettings: () => request<CampaignSettings>("/api/v1/campaigns/settings"),
+
+    saveMailingAddress: (mailingAddress: string) =>
+      request<CampaignSettings>("/api/v1/campaigns/settings", {
+        method: "PUT",
+        body: JSON.stringify({ mailing_address: mailingAddress }),
+      }),
+
+    previewCampaign: (filters: CampaignFilters) =>
+      request<CampaignPreview>("/api/v1/campaigns/preview", {
+        method: "POST",
+        body: JSON.stringify(filters),
+      }),
+
+    draftCampaign: (goal: string) =>
+      request<{ subject: string; body: string }>("/api/v1/campaigns/draft", {
+        method: "POST",
+        body: JSON.stringify({ goal }),
+      }),
+
+    startCampaign: (data: { subject: string; body: string; filters: CampaignFilters }) =>
+      request<Campaign>("/api/v1/campaigns", { method: "POST", body: JSON.stringify(data) }),
+
+    pauseCampaign: (id: string) => request<Campaign>(`/api/v1/campaigns/${id}/pause`, { method: "POST" }),
+
+    resumeCampaign: (id: string) => request<Campaign>(`/api/v1/campaigns/${id}/resume`, { method: "POST" }),
 
     deleteContact: (id: string) =>
       request<void>(`/api/v1/contacts/${id}`, { method: "DELETE" }),

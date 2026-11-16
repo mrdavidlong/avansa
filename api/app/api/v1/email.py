@@ -32,6 +32,7 @@ from app.core.auth import AuthUser, get_current_user, require_owner
 from app.core.config import settings
 from app.core.database import get_db
 from app.models import Business, Conversation
+from app.services.campaigns import record_campaign_event
 from app.services.customer_email import (
     ReceivedEmailError,
     UnsubscribeLinkError,
@@ -199,6 +200,16 @@ async def email_events(request: Request, db: AsyncSession = Depends(get_db)) -> 
         address = bare_address(str(raw))
         if address:
             await record_unsubscribe(db, business_id, address, reason)
+    # Count it against its campaign; too many complaints pause the business's campaigns.
+    campaign_id_raw = _event_tag(data, "campaign_id")
+    if campaign_id_raw:
+        try:
+            campaign_id = UUID(campaign_id_raw)
+        except ValueError:
+            campaign_id = None
+        business = await db.get(Business, business_id)
+        if campaign_id is not None and business is not None:
+            await record_campaign_event(db, business, campaign_id, reason)
     return {"ok": True}
 
 
