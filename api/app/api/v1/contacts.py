@@ -1,0 +1,293 @@
+"""Contact endpoints: the Contacts page (docs/plans/contacts-and-campaigns.md, M1).
+
+- GET    /contacts         list with search, stage filter, chip counts, sorting
+- GET    /contacts/{id}    one contact with conversations, leads, bookings, edit history
+- PATCH  /contacts/{id}    owner or staff fixes name, phone, email, address
+- DELETE /contacts/{id}    owner deletes the contact and everything about them
+
+Every query is scoped to the signed-in user's business; another business's
+contact id answers 404, the same as one that doesn't exist.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.tools.phone import normalize_phone
+from app.core.auth import AuthUser, get_current_user, require_owner
+from app.core.database import get_db
+from app.models import (
+    Booking,
+    Business,
+    ContactEdit,
+    Conversation,
+    Customer,
+    Lead,
+    Message,
+    ServiceCatalogItem,
+)
+from app.schemas import (
+    ContactBookingRead,
+    ContactConversationRead,
+    ContactDetailRead,
+    ContactEditRead,
+    ContactLeadRead,
+    ContactListRead,
+    ContactRow,
+    ContactUpdate,
+)
+from app.services.contacts import (
+    CONTACT_SORTS,
+    CONTACT_STAGES,
+    ContactDeleteBlockedError,
+    Editor,
+    delete_contact,
+    get_contact_row,
+    list_contacts,
+    record_contact_edits,
+)
+
+router = APIRouter()
+
+# Largest page the list returns, so one request can't pull a whole big list.
+MAX_PAGE_SIZE = 200
+DEFAULT_PAGE_SIZE = 50
+
+
+@router.get("", response_model=ContactListRead)
+async def list_contacts_endpoint(
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    q: str | None = None,
+    stage: str | None = None,
+    customers_only: bool = False,
+    sort: str = "last_contact",
+    limit: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(0, ge=0),
+) -> ContactListRead:
+    """List the business's contacts.
+
+    Query params: `q` searches name, email and phone; `stage` is one of
+    contacted | lead | booked; `customers_only` keeps only contacts with the
+    Customer badge; `sort` is last_contact (default) | last_job | name.
+
+    Raises:
+        HTTPException 422: an unknown stage or sort value.
+    """
+    if stage is not None and stage not in CONTACT_STAGES:
+        raise HTTPException(
+            status_code=422, detail=f"stage must be one of {', '.join(CONTACT_STAGES)}"
+        )
+    if sort not in CONTACT_SORTS:
+        raise HTTPException(
+            status_code=422, detail=f"sort must be one of {', '.join(CONTACT_SORTS)}"
+        )
+    result = await list_contacts(
+        db,
+        user.business_id,
+        search=q,
+        stage=stage,
+        customers_only=customers_only,
+        sort=sort,
+        limit=limit,
+        offset=offset,
+    )
+    return ContactListRead(
+        contacts=[ContactRow(**row) for row in result.rows],
+        total=result.total,
+        all_count=result.all_count,
+        customer_count=result.customer_count,
+        stage_counts=result.stage_counts,
+    )
+
+
+async def _get_owned_customer(db: AsyncSession, user: AuthUser, contact_id: UUID) -> Customer:
+    """The contact if it belongs to the user's business; 404 otherwise (no tenant leak)."""
+    customer = await db.get(Customer, contact_id)
+    if customer is None or customer.business_id != user.business_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
+    return customer
+
+
+async def _contact_detail(db: AsyncSession, user: AuthUser, contact_id: UUID) -> ContactDetailRead:
+    """Build the full contact page payload."""
+    row = await get_contact_row(db, user.business_id, contact_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
+
+    message_counts = (
+        select(Message.conversation_id, func.count(Message.id).label("message_count"))
+        .group_by(Message.conversation_id)
+        .subquery()
+    )
+    conversation_rows = (
+        await db.execute(
+            select(Conversation, func.coalesce(message_counts.c.message_count, 0))
+            .outerjoin(message_counts, message_counts.c.conversation_id == Conversation.id)
+            .where(
+                Conversation.customer_id == contact_id, Conversation.business_id == user.business_id
+            )
+            .order_by(Conversation.created_at.desc())
+        )
+    ).all()
+    conversations = [
+        ContactConversationRead(
+            id=conv.id,
+            channel=conv.channel,
+            status=conv.status,
+            created_at=conv.created_at,
+            lead_id=conv.lead_id,
+            escalation_status=conv.escalation_status,
+            message_count=count,
+        )
+        for conv, count in conversation_rows
+    ]
+
+    lead_rows = (
+        await db.execute(
+            select(Lead, ServiceCatalogItem.name)
+            .outerjoin(ServiceCatalogItem, ServiceCatalogItem.id == Lead.service_id)
+            .where(Lead.customer_id == contact_id, Lead.business_id == user.business_id)
+            .order_by(Lead.created_at.desc())
+        )
+    ).all()
+    leads = [
+        ContactLeadRead(
+            id=lead.id,
+            stage=lead.stage,
+            service_name=service_name,
+            conversation_summary=lead.conversation_summary,
+            created_at=lead.created_at,
+        )
+        for lead, service_name in lead_rows
+    ]
+
+    business = await db.get(Business, user.business_id)
+    timezone = business.timezone if business is not None else "UTC"
+    booking_rows = (
+        await db.execute(
+            select(Booking, ServiceCatalogItem.name)
+            .outerjoin(ServiceCatalogItem, ServiceCatalogItem.id == Booking.service_id)
+            .where(Booking.customer_id == contact_id, Booking.business_id == user.business_id)
+            .order_by(Booking.start_time.desc())
+        )
+    ).all()
+    bookings = [
+        ContactBookingRead(
+            id=booking.id,
+            start_time=booking.start_time,
+            status=booking.status,
+            service_name=service_name,
+            business_timezone=timezone,
+        )
+        for booking, service_name in booking_rows
+    ]
+
+    edits = (
+        (
+            await db.execute(
+                select(ContactEdit)
+                .where(
+                    ContactEdit.customer_id == contact_id,
+                    ContactEdit.business_id == user.business_id,
+                )
+                .order_by(ContactEdit.created_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    return ContactDetailRead(
+        **row,
+        conversations=conversations,
+        leads=leads,
+        bookings=bookings,
+        edits=[ContactEditRead.model_validate(edit) for edit in edits],
+    )
+
+
+@router.get("/{contact_id}", response_model=ContactDetailRead)
+async def get_contact(
+    contact_id: UUID,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ContactDetailRead:
+    """One contact with their conversations, leads, bookings and edit history. 404 if not found."""
+    return await _contact_detail(db, user, contact_id)
+
+
+@router.patch("/{contact_id}", response_model=ContactDetailRead)
+async def update_contact(
+    contact_id: UUID,
+    payload: ContactUpdate,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ContactDetailRead:
+    """Fix a contact's name, phone, email or address, recording each change in the edit history.
+
+    Only fields present in the body change; null or "" clears one. A phone
+    change doesn't touch SMS opt-outs: those are keyed on the old number,
+    which is what carriers enforce.
+
+    Raises:
+        HTTPException 404: not this business's contact.
+        HTTPException 422: the phone isn't a usable number (from Pydantic
+            for a malformed email).
+    """
+    customer = await _get_owned_customer(db, user, contact_id)
+    updates: dict[str, Any] = payload.model_dump(exclude_unset=True)
+    changes: dict[str, tuple[str | None, str | None]] = {}
+    for field_name, raw_value in updates.items():
+        value = raw_value.strip() if isinstance(raw_value, str) else raw_value
+        value = value or None
+        if field_name == "phone" and value is not None:
+            normalized = normalize_phone(value)
+            if normalized is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="That doesn't look like a phone number.",
+                )
+            value = normalized
+        if field_name == "email" and value is not None:
+            value = str(value).lower()
+        old_value = getattr(customer, field_name)
+        if old_value != value:
+            changes[field_name] = (old_value, value)
+    # Applied only after every field validated, so a bad phone saves nothing.
+    for field_name, (_old_value, new_value) in changes.items():
+        setattr(customer, field_name, new_value)
+    if changes:
+        await record_contact_edits(
+            db, customer, changes, Editor(kind="owner", user_id=user.id, email=user.email)
+        )
+    return await _contact_detail(db, user, contact_id)
+
+
+@router.delete("/{contact_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_contact_endpoint(
+    contact_id: UUID,
+    user: AuthUser = Depends(require_owner),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Delete a contact and their conversations, leads, bookings and queued follow-ups. Owner only.
+
+    Raises:
+        HTTPException 403: not an owner (from require_owner).
+        HTTPException 404: not this business's contact.
+        HTTPException 409: they have an upcoming booking; cancel it first.
+    """
+    customer = await _get_owned_customer(db, user, contact_id)
+    try:
+        await delete_contact(db, customer)
+    except ContactDeleteBlockedError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This contact has an upcoming booking. Cancel it before deleting them.",
+        ) from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

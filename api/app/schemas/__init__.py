@@ -147,6 +147,102 @@ class CustomerRead(ORMSchema, CustomerBase):
     created_at: datetime
 
 
+# ── Contacts (the Contacts page) ─────────────────────────────────
+
+# How far a contact's most recent request got; None when they have no
+# conversation or lead at all (docs/plans/contacts-and-campaigns.md).
+ContactStage = Literal["contacted", "lead", "booked"]
+
+
+class ContactRow(BaseModel):
+    """One contact as the list shows it: their details plus derived stage and dates."""
+
+    id: UUID
+    name: str | None
+    phone: str | None  # E.164
+    email: str | None
+    address: str | None
+    created_at: datetime
+    stage: ContactStage | None
+    is_customer: bool  # ever had work completed: the Customer badge
+    last_contact_at: datetime | None  # when their most recent conversation started
+    last_job_at: datetime | None  # start of their most recent completed booking
+    latest_service: str | None  # service on their most recent lead, e.g. "AC repair"
+
+
+class ContactListRead(BaseModel):
+    """A page of contacts plus the counts behind the filter chips."""
+
+    contacts: list[ContactRow]
+    total: int  # contacts matching the current filters (for paging)
+    all_count: int  # every contact matching the search, any stage
+    customer_count: int  # contacts with the Customer badge
+    stage_counts: dict[str, int]  # stage name -> number of contacts in it
+
+
+class ContactConversationRead(BaseModel):
+    """One conversation on a contact's page."""
+
+    id: UUID
+    channel: str  # chat | phone | sms
+    status: str
+    created_at: datetime
+    lead_id: UUID | None
+    escalation_status: str | None
+    # Messages left; 0 once the 7-day transcript purge has run (ARCHITECTURE §11).
+    message_count: int
+
+
+class ContactLeadRead(BaseModel):
+    """One service request on a contact's page."""
+
+    id: UUID
+    stage: str
+    service_name: str | None
+    conversation_summary: str | None  # survives the transcript purge
+    created_at: datetime
+
+
+class ContactBookingRead(BaseModel):
+    """One booking on a contact's page."""
+
+    id: UUID
+    start_time: datetime
+    status: str
+    service_name: str | None
+    business_timezone: str  # IANA zone, so the page shows the business's local time
+
+
+class ContactEditRead(ORMSchema):
+    """One entry in a contact's edit history."""
+
+    id: UUID
+    edited_by: Literal["owner", "ai"]
+    edited_by_email: str | None
+    field: str
+    old_value: str | None
+    new_value: str | None
+    created_at: datetime
+
+
+class ContactDetailRead(ContactRow):
+    """Everything the contact page shows about one person."""
+
+    conversations: list[ContactConversationRead]
+    leads: list[ContactLeadRead]
+    bookings: list[ContactBookingRead]
+    edits: list[ContactEditRead]  # newest first
+
+
+class ContactUpdate(BaseModel):
+    """An owner's edit to a contact. Send only the fields that changed; null clears one."""
+
+    name: str | None = None
+    phone: str | None = None  # any common format; stored as E.164
+    email: EmailStr | None = None
+    address: str | None = None
+
+
 # ── Conversation / message ───────────────────────────────────────
 
 

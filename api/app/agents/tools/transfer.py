@@ -16,7 +16,7 @@ from app.agents.context import (
     db_session,
     serialize_session,
 )
-from app.agents.tools.lead_tools import _find_or_create_customer
+from app.agents.tools.lead_tools import find_or_create_customer
 from app.agents.tools.phone import resolve_customer_phone
 from app.agents.tools.tool_logger import write_tool_log
 from app.models import Business, Conversation, Customer
@@ -107,7 +107,7 @@ async def transfer_to_team(
         current_caller_number.get() or ""
     )
     if conversation.customer_id is None and phone:
-        customer = await _find_or_create_customer(db, business.id, customer_name or None, phone)
+        customer = await find_or_create_customer(db, business.id, customer_name or None, phone)
         conversation.customer_id = customer.id
     name = customer_name or None
     if name is None and conversation.customer_id is not None:

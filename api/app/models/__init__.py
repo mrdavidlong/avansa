@@ -354,6 +354,43 @@ class Customer(Base, UUIDPKMixin, TimestampMixin):
     external_ids_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
 
 
+# Who changed a contact field. "owner" covers any signed-in team member (owner
+# or staff) editing from the dashboard; "ai" is the receptionist's
+# update_customer_contact tool.
+CONTACT_EDITORS: tuple[str, ...] = ("owner", "ai")
+# The contact fields whose changes are recorded in ContactEdit.
+CONTACT_EDITABLE_FIELDS: tuple[str, ...] = ("name", "phone", "email", "address")
+
+
+class ContactEdit(Base, UUIDPKMixin, TimestampMixin):
+    """One change to one field of a contact (a `Customer` row): the edit history.
+
+    PRD §11 asks for a full audit trail. A misheard name fixed by the owner,
+    or a caller correcting their own number with the AI, should both be
+    traceable, so the contact page shows who changed what and when. Deleting
+    the contact deletes its history with it (the person asked to be forgotten).
+    """
+
+    __tablename__ = "contact_edits"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    customer_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("customers.id", ondelete="CASCADE"), index=True
+    )
+    # One of CONTACT_EDITORS.
+    edited_by: Mapped[str] = mapped_column(String(16), nullable=False)
+    # The signed-in user who made an "owner" edit; None for the AI.
+    edited_by_user_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    # Email of that user at the time, so the history still reads after they leave the team.
+    edited_by_email: Mapped[str | None] = mapped_column(String(255))
+    # One of CONTACT_EDITABLE_FIELDS.
+    field: Mapped[str] = mapped_column(String(32), nullable=False)
+    old_value: Mapped[str | None] = mapped_column(Text)
+    new_value: Mapped[str | None] = mapped_column(Text)
+
+
 # Stored in SmsOptOut.from_number when we don't know which Avansa number the
 # STOP was sent to (a webhook missing `To`, or dev with Twilio unconfigured).
 # The read path treats it as matching every sending number, so an unknown
