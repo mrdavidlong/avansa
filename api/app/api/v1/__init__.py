@@ -9,6 +9,7 @@ from app.api.v1 import (
     availability,
     bookings,
     business,
+    calendar,
     chat,
     claims,
     conversations,
@@ -33,6 +34,7 @@ api_v1.include_router(conversations.router, prefix="/conversations", tags=["conv
 api_v1.include_router(leads.router, prefix="/leads", tags=["leads"])
 api_v1.include_router(bookings.router, prefix="/bookings", tags=["bookings"])
 api_v1.include_router(availability.router, prefix="/availability", tags=["availability"])
+api_v1.include_router(calendar.router, prefix="/calendar", tags=["calendar"])
 api_v1.include_router(followups.router, prefix="/followups", tags=["followups"])
 api_v1.include_router(me.router, prefix="/me", tags=["me"])
 api_v1.include_router(admin.router, prefix="/admin", tags=["admin"])

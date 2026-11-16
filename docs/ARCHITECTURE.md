@@ -1412,6 +1412,7 @@ Full number port-in (a business moving its existing number to us): V1.1.
 | Leads | `GET /leads`, `POST /leads`, `PATCH /leads/{id}` |
 | Bookings | `GET /bookings`, `POST /bookings`, `POST /bookings/{id}/cancel` · `/reschedule` · `/resync` (retry a failed Google sync) |
 | Availability | `GET /availability` — open slots for a service + date range |
+| Calendar | `GET /calendar?start_date=&end_date=` — the dashboard calendar: non-cancelled bookings overlapping business-local days (at most 42), plus the connected Google Calendar's other events, read-only (`google.status` is `not_connected` / `ok` / `error`, so a failed Google read still returns bookings) |
 | Followups | `GET /followups`, `POST /followups/{id}/approve` · `/dismiss` · `/mark-sent` |
 | Chat (web widget) | `GET /chat/config` — public widget config (the greeting/opening message shown before the visitor types); `POST /chat/message` — one chat turn |
 | Agents (authoring) | `GET /agents`, `PATCH /agents/{id}`, `POST /agents/deploy`, `/provision-phone`; `GET /agents/preview/system-prompt` and `/preview/vapi-assistant` (the `*` = those two — they render the exact chat prompt / voice-assistant config without any external call) |

@@ -461,6 +461,45 @@ class SlotRead(BaseModel):
     provider_name: str
 
 
+# ── Calendar view ────────────────────────────────────────────────
+
+
+class CalendarGoogleEvent(BaseModel):
+    """A read-only event from the owner's Google Calendar, shown beside bookings."""
+
+    id: str  # Google's event id
+    title: str  # event summary, or "Busy" when Google hides it
+    start: datetime
+    end: datetime  # exclusive
+    all_day: bool
+    busy: bool  # whether it blocks AI availability (free/declined events don't)
+    html_link: str | None = None  # opens the event in Google Calendar
+
+
+class CalendarGoogleSection(BaseModel):
+    """Google Calendar's part of the calendar view, with how the read went.
+
+    `status` tells the dashboard what to show: "not_connected" (no Google
+    events, no banner), "ok" (`events` is the full list), or "error" (Google
+    couldn't be read; `events` is empty and `error` says what to do), so a
+    failed read never looks like a quiet calendar.
+    """
+
+    status: Literal["not_connected", "ok", "error"]
+    events: list[CalendarGoogleEvent] = Field(default_factory=list)
+    error: str | None = None  # owner-facing message when status == "error"
+
+
+class CalendarRead(BaseModel):
+    """Everything on the dashboard calendar for a date range (GET /calendar)."""
+
+    timezone: str  # the business's IANA timezone; the range and grid are in it
+    start: datetime  # range start: midnight of start_date in `timezone`, as UTC
+    end: datetime  # range end (exclusive): midnight after end_date, as UTC
+    bookings: list[BookingRead]  # non-cancelled bookings overlapping the range
+    google: CalendarGoogleSection
+
+
 # ── Follow-up ────────────────────────────────────────────────────
 
 

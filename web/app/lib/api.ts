@@ -163,6 +163,35 @@ export interface Booking {
   updated_at: string;
 }
 
+/** A read-only event from the owner's Google Calendar, shown on /calendar for context. */
+export interface CalendarGoogleEvent {
+  id: string; // Google's event id
+  title: string; // event summary, or "Busy" when Google hides it
+  start: string; // ISO UTC
+  end: string; // ISO UTC, exclusive
+  all_day: boolean;
+  busy: boolean; // whether it blocks AI availability (free/declined events don't)
+  html_link: string | null; // opens the event in Google Calendar
+}
+
+/**
+ * Everything on the dashboard calendar for a range of days (GET /calendar).
+ * `google.status` says how the Google read went: "not_connected" (nothing to
+ * show), "ok", or "error" (show `google.error`; `events` is empty), so a
+ * failed read never passes for an empty calendar.
+ */
+export interface CalendarData {
+  timezone: string; // the business's IANA timezone; the grid is drawn in it
+  start: string; // ISO UTC, local midnight of the first day
+  end: string; // ISO UTC, local midnight after the last day
+  bookings: Booking[]; // non-cancelled bookings overlapping the range
+  google: {
+    status: "not_connected" | "ok" | "error";
+    events: CalendarGoogleEvent[];
+    error: string | null;
+  };
+}
+
 /**
  * Cached customer-sentiment read for a conversation, scored lazily when the
  * conversation is opened. Every field is nullable because this is stored in a
@@ -460,6 +489,13 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
       request<Booking[]>(`/api/v1/bookings?upcoming_only=${upcomingOnly}`),
 
     getBooking: (id: string) => request<Booking>(`/api/v1/bookings/${id}`),
+
+    // Bookings plus the owner's Google Calendar events for business-local
+    // days startDate..endDate inclusive ("YYYY-MM-DD"; at most 42 days).
+    getCalendar: (startDate: string, endDate: string) =>
+      request<CalendarData>(
+        `/api/v1/calendar?start_date=${startDate}&end_date=${endDate}`,
+      ),
 
     updateBooking: (id: string, data: { status?: BookingStatus; start_time?: string; end_time?: string }) =>
       request<Booking>(`/api/v1/bookings/${id}`, {
