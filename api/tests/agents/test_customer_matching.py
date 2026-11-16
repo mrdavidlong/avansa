@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents import graph as graph_mod
 from app.agents.tools.lead_tools import (
     find_or_create_customer,
-    _names_compatible,
+    names_compatible,
     clean_customer_name,
 )
 from app.models import Business, Conversation, Customer
@@ -42,7 +42,7 @@ PHONE = "+14251112233"
     ],
 )
 def test_names_compatible(stored: str | None, given: str | None, expected: bool) -> None:
-    assert _names_compatible(stored, given) is expected
+    assert names_compatible(stored, given) is expected
 
 
 async def _business(db: AsyncSession) -> uuid.UUID:

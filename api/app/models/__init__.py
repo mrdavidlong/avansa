@@ -355,6 +355,56 @@ class Customer(Base, UUIDPKMixin, TimestampMixin):
     # When a team member said "this is a real contact" on someone the caller-type
     # filter hid (spam, vendor, ...). Set, the contact always shows in Contacts.
     confirmed_real_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Where the contact came from: one of CONTACT_SOURCES. Consent rules for
+    # campaigns depend on it (imported contacts are email-only, never texted).
+    source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="conversation", server_default="conversation"
+    )
+    # The CSV import that created or last filled in this contact, if any.
+    import_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("contact_imports.id", ondelete="SET NULL")
+    )
+    # The owner said this person is a past customer (on import): the Customer badge.
+    is_past_customer: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # Their last service date from the owner's file, when it had one; feeds "Last job".
+    last_service_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# Where a contact came from.
+#   conversation — the AI met them (call, chat)
+#   import       — the owner's CSV upload
+#   owner        — added by hand (reserved; no UI yet)
+CONTACT_SOURCES: tuple[str, ...] = ("conversation", "import", "owner")
+
+
+class ContactImport(Base, UUIDPKMixin, TimestampMixin):
+    """One CSV upload of the owner's existing customer list (Contacts M4).
+
+    Kept as the consent record for everyone it brought in: who uploaded it,
+    when, and the exact confirmation they ticked (that these are their
+    customers, contacted by email only). Campaigns check a contact's source
+    against it, so it outlives any edits to the contacts themselves.
+    """
+
+    __tablename__ = "contact_imports"
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    uploaded_by_user_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    # The uploader's email at the time, so the record still reads after they leave the team.
+    uploaded_by_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    # The exact confirmation text the owner ticked (IMPORT_CONFIRMATION in services/contact_import.py).
+    confirmation_text: Mapped[str] = mapped_column(Text, nullable=False)
+    file_name: Mapped[str | None] = mapped_column(String(255))
+    # The owner said everyone in the file is a past customer.
+    past_customers: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    rows_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # new contacts
+    updated_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # matched, gaps filled
+    skipped_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # no usable phone or email
 
 
 # What kind of caller a conversation was, as the background classifier judged

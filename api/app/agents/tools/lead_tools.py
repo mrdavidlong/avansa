@@ -85,7 +85,7 @@ def _name_tokens(name: str | None) -> list[str]:
     return re.findall(r"[a-z0-9']+", (name or "").lower())
 
 
-def _names_compatible(stored: str | None, given: str | None) -> bool:
+def names_compatible(stored: str | None, given: str | None) -> bool:
     """Whether a name given on this call can belong to an existing customer record.
 
     Compatible when either side is missing, the names are the same, or one is
@@ -105,7 +105,7 @@ async def find_or_create_customer(
     """Find the returning customer this caller is, or create a new one.
 
     A returning customer must match on phone AND have a compatible name (see
-    ``_names_compatible``). Same number with a clearly different name is a
+    ``names_compatible``). Same number with a clearly different name is a
     different person (a household or office sharing a phone, or a tester
     reusing a number) and gets a separate record with the same phone. An
     existing customer's name is never replaced by a different one here.
@@ -147,7 +147,7 @@ async def find_or_create_customer(
         .scalars()
         .all()
     )
-    customer = next((c for c in same_phone if _names_compatible(c.name, name)), None)
+    customer = next((c for c in same_phone if names_compatible(c.name, name)), None)
 
     if customer is None:
         customer = Customer(business_id=business_id, name=name, phone=phone)

@@ -163,6 +163,7 @@ class ContactRow(BaseModel):
     email: str | None
     address: str | None
     created_at: datetime
+    source: str  # conversation | import | owner (app.models.CONTACT_SOURCES)
     stage: ContactStage | None
     stage_changed_at: datetime | None  # when their latest lead's stage last changed
     lost_reason: str | None  # their latest lead's lost reason, when Lost
@@ -243,6 +244,52 @@ class ContactDetailRead(ContactRow):
     leads: list[ContactLeadRead]
     bookings: list[ContactBookingRead]
     edits: list[ContactEditRead]  # newest first
+
+
+class ContactMergeRequest(BaseModel):
+    """Merge another contact into this one. Fields listed in take_from_other use
+    the other contact's value; the rest keep this contact's (empty ones are filled)."""
+
+    other_id: UUID
+    take_from_other: list[Literal["name", "phone", "email", "address"]] = Field(default_factory=list)
+
+
+class ImportRowRead(BaseModel):
+    """One row of an import preview the owner should look at."""
+
+    line: int  # the line in their file (the header is line 1)
+    name: str | None
+    phone: str | None  # E.164
+    email: str | None
+    outcome: Literal["new", "update", "possible_duplicate", "skip"]
+    note: str | None  # why it's skipped, or which value wasn't usable
+    match_name: str | None  # the contact it matches or resembles
+
+
+class ImportPreviewRead(BaseModel):
+    """What importing a file would do, before anything is saved."""
+
+    headers: list[str]  # the file's column names
+    mapping: dict[str, str | None]  # contact field -> the column it reads from
+    rows_total: int
+    new_count: int  # rows that would add a contact
+    update_count: int  # rows matching a contact already here (gaps get filled)
+    possible_duplicate_count: int  # same phone, different name: owner decides
+    skip_count: int  # no usable phone or email
+    possible_duplicates: list[ImportRowRead]  # the first 50
+    skipped: list[ImportRowRead]  # the first 50
+    confirmation_text: str  # what the owner must tick before importing
+
+
+class ContactImportRead(ORMSchema):
+    """The result of an import."""
+
+    id: UUID
+    rows_total: int
+    created_count: int
+    updated_count: int
+    skipped_count: int
+    created_at: datetime
 
 
 class ContactUpdate(BaseModel):

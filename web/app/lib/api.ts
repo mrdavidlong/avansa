@@ -137,6 +137,7 @@ export interface ContactRow {
   email: string | null;
   address: string | null;
   created_at: string;
+  source: "conversation" | "import" | "owner"; // where the contact came from
   stage: ContactStage | null;
   stage_changed_at: string | null; // when their latest lead's stage last changed
   lost_reason: LostReason | null; // their latest lead's, when Lost
@@ -202,6 +203,50 @@ export interface ContactDetail extends ContactRow {
   leads: ContactLead[];
   bookings: ContactBooking[];
   edits: ContactEditEntry[]; // newest first
+}
+
+/** A contact field a CSV column can be mapped to. */
+export type ImportField =
+  | "name"
+  | "first_name"
+  | "last_name"
+  | "phone"
+  | "email"
+  | "address"
+  | "last_service_date";
+
+/** One row of an import preview the owner should look at. */
+export interface ImportPreviewRow {
+  line: number; // the line in their file (the header is line 1)
+  name: string | null;
+  phone: string | null;
+  email: string | null;
+  outcome: "new" | "update" | "possible_duplicate" | "skip";
+  note: string | null;
+  match_name: string | null; // the contact it matches or resembles
+}
+
+/** What importing a file would do, before anything is saved. */
+export interface ImportPreview {
+  headers: string[];
+  mapping: Record<ImportField, string | null>;
+  rows_total: number;
+  new_count: number;
+  update_count: number;
+  possible_duplicate_count: number;
+  skip_count: number;
+  possible_duplicates: ImportPreviewRow[];
+  skipped: ImportPreviewRow[];
+  confirmation_text: string;
+}
+
+export interface ContactImportResult {
+  id: string;
+  rows_total: number;
+  created_count: number;
+  updated_count: number;
+  skipped_count: number;
+  created_at: string;
 }
 
 /** Fields an owner can fix. Send only what changed; null clears a field. */
@@ -611,6 +656,36 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
 
     confirmRealContact: (id: string) =>
       request<ContactDetail>(`/api/v1/contacts/${id}/confirm-real`, { method: "POST" }),
+
+    previewContactImport: (file: File, mapping?: Record<string, string | null>) => {
+      const form = new FormData();
+      form.append("file", file);
+      if (mapping) form.append("mapping", JSON.stringify(mapping));
+      return requestMultipart<ImportPreview>("/api/v1/contacts/import/preview", form);
+    },
+
+    runContactImport: (
+      file: File,
+      opts: {
+        mapping: Record<string, string | null>;
+        pastCustomers: boolean;
+        addPossibleDuplicates: boolean;
+      },
+    ) => {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("mapping", JSON.stringify(opts.mapping));
+      form.append("confirmed", "true");
+      form.append("past_customers", String(opts.pastCustomers));
+      form.append("add_possible_duplicates", String(opts.addPossibleDuplicates));
+      return requestMultipart<ContactImportResult>("/api/v1/contacts/import", form);
+    },
+
+    mergeContact: (id: string, otherId: string, takeFromOther: ("name" | "phone" | "email" | "address")[]) =>
+      request<ContactDetail>(`/api/v1/contacts/${id}/merge`, {
+        method: "POST",
+        body: JSON.stringify({ other_id: otherId, take_from_other: takeFromOther }),
+      }),
 
     deleteContact: (id: string) =>
       request<void>(`/api/v1/contacts/${id}`, { method: "DELETE" }),

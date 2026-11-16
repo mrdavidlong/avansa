@@ -6,6 +6,9 @@
 - DELETE /contacts/{id}    owner deletes the contact and everything about them
 - POST   /contacts/{id}/confirm-real   "this is a real contact": un-hides
   someone the caller-type filter hid
+- POST   /contacts/{id}/merge   owner folds a duplicate into this contact
+- POST   /contacts/import/preview   owner uploads a CSV: what importing would do
+- POST   /contacts/import           owner confirms: the import runs
 
 Every query is scoped to the signed-in user's business; another business's
 contact id answers 404, the same as one that doesn't exist.
@@ -13,11 +16,22 @@ contact id answers 404, the same as one that doesn't exist.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +42,7 @@ from app.models import (
     Booking,
     Business,
     ContactEdit,
+    ContactImport,
     Conversation,
     Customer,
     Lead,
@@ -39,19 +54,38 @@ from app.schemas import (
     ContactConversationRead,
     ContactDetailRead,
     ContactEditRead,
+    ContactImportRead,
     ContactLeadRead,
     ContactListRead,
+    ContactMergeRequest,
     ContactRow,
     ContactUpdate,
+    ImportPreviewRead,
+    ImportRowRead,
+)
+from app.services.contact_import import (
+    IMPORT_CONFIRMATION,
+    MAX_IMPORT_BYTES,
+    PREVIEW_EXAMPLES,
+    ImportFileError,
+    ImportRow,
+    ParsedFile,
+    apply_import,
+    guess_mapping,
+    parse_csv,
+    plan_import,
+    validate_mapping,
 )
 from app.services.contacts import (
     CONTACT_SORTS,
     CONTACT_STAGES,
     ContactDeleteBlockedError,
+    ContactMergeError,
     Editor,
     delete_contact,
     get_contact_row,
     list_contacts,
+    merge_contacts,
     record_contact_edits,
 )
 
@@ -323,3 +357,152 @@ async def confirm_real_contact(
         customer.confirmed_real_at = datetime.now(UTC)
         await db.flush()
     return await _contact_detail(db, user, contact_id)
+
+
+@router.post("/{contact_id}/merge", response_model=ContactDetailRead)
+async def merge_contact(
+    contact_id: UUID,
+    payload: ContactMergeRequest,
+    user: AuthUser = Depends(require_owner),
+    db: AsyncSession = Depends(get_db),
+) -> ContactDetailRead:
+    """Fold another contact into this one and delete it. Owner only.
+
+    Raises:
+        HTTPException 403: not an owner.
+        HTTPException 404: either contact isn't this business's.
+        HTTPException 422: the same contact twice.
+    """
+    keep = await _get_owned_customer(db, user, contact_id)
+    merge_in = await _get_owned_customer(db, user, payload.other_id)
+    try:
+        await merge_contacts(
+            db,
+            keep,
+            merge_in,
+            set(payload.take_from_other),
+            Editor(kind="owner", user_id=user.id, email=user.email),
+        )
+    except ContactMergeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    return await _contact_detail(db, user, contact_id)
+
+
+async def _read_import(
+    file: UploadFile, mapping_json: str | None
+) -> tuple[ParsedFile, dict[str, str | None]]:
+    """Parse the upload and the owner's column mapping (guessed when none is sent).
+
+    Raises:
+        HTTPException 422: the file or mapping can't be used; the detail says why.
+    """
+    try:
+        parsed = parse_csv(await file.read(MAX_IMPORT_BYTES + 1))
+        if mapping_json:
+            try:
+                raw_mapping = json.loads(mapping_json)
+            except ValueError as exc:
+                raise ImportFileError("The column choices didn't come through. Try again.") from exc
+            if not isinstance(raw_mapping, dict):
+                raise ImportFileError("The column choices didn't come through. Try again.")
+        else:
+            raw_mapping = guess_mapping(parsed.headers)
+        mapping = validate_mapping(raw_mapping, parsed.headers)
+    except ImportFileError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    return parsed, mapping
+
+
+def _row_read(row: ImportRow) -> ImportRowRead:
+    return ImportRowRead(
+        line=row.line,
+        name=row.name,
+        phone=row.phone,
+        email=row.email,
+        outcome=row.outcome,  # type: ignore[arg-type]
+        note=row.note,
+        match_name=row.match_name,
+    )
+
+
+@router.post("/import/preview", response_model=ImportPreviewRead)
+async def preview_import(
+    file: Annotated[UploadFile, File()],
+    mapping: Annotated[str | None, Form()] = None,
+    user: AuthUser = Depends(require_owner),
+    db: AsyncSession = Depends(get_db),
+) -> ImportPreviewRead:
+    """What importing this CSV would do, without saving anything. Owner only.
+
+    Form fields: `file` (the CSV) and optional `mapping`, a JSON object of
+    contact field -> column name. Without one, columns are matched by name.
+
+    Raises:
+        HTTPException 403: not an owner.
+        HTTPException 422: the file can't be read, or no column has phones or emails.
+    """
+    parsed, column_mapping = await _read_import(file, mapping)
+    plan = await plan_import(db, user.business_id, parsed, column_mapping)
+    business = await db.get(Business, user.business_id)
+    return ImportPreviewRead(
+        headers=parsed.headers,
+        mapping=column_mapping,
+        rows_total=len(plan.rows),
+        new_count=plan.count("new"),
+        update_count=plan.count("update"),
+        possible_duplicate_count=plan.count("possible_duplicate"),
+        skip_count=plan.count("skip"),
+        possible_duplicates=[_row_read(r) for r in plan.rows if r.outcome == "possible_duplicate"][
+            :PREVIEW_EXAMPLES
+        ],
+        skipped=[_row_read(r) for r in plan.rows if r.outcome == "skip"][:PREVIEW_EXAMPLES],
+        confirmation_text=IMPORT_CONFIRMATION.format(
+            business=business.name if business else "this business"
+        ),
+    )
+
+
+@router.post("/import", response_model=ContactImportRead, status_code=status.HTTP_201_CREATED)
+async def run_import(
+    file: Annotated[UploadFile, File()],
+    confirmed: Annotated[bool, Form()],
+    mapping: Annotated[str | None, Form()] = None,
+    past_customers: Annotated[bool, Form()] = False,
+    add_possible_duplicates: Annotated[bool, Form()] = True,
+    user: AuthUser = Depends(require_owner),
+    db: AsyncSession = Depends(get_db),
+) -> ContactImport:
+    """Import the CSV. Owner only, and only with the confirmation ticked.
+
+    Form fields: `file`, `mapping` (as for the preview), `confirmed` (must be
+    true: the owner ticked IMPORT_CONFIRMATION, stored as the consent record),
+    `past_customers` (everyone gets the Customer badge) and
+    `add_possible_duplicates` (same phone, different name: add as separate
+    contacts, the default, or skip them).
+
+    Raises:
+        HTTPException 403: not an owner.
+        HTTPException 422: not confirmed, or the file/mapping can't be used.
+    """
+    if not confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Tick the confirmation before importing.",
+        )
+    parsed, column_mapping = await _read_import(file, mapping)
+    plan = await plan_import(db, user.business_id, parsed, column_mapping)
+    business = await db.get(Business, user.business_id)
+    return await apply_import(
+        db,
+        business_id=user.business_id,
+        business_name=business.name if business else "this business",
+        uploaded_by=Editor(kind="owner", user_id=user.id, email=user.email),
+        file_name=file.filename,
+        plan=plan,
+        past_customers=past_customers,
+        add_possible_duplicates=add_possible_duplicates,
+    )
