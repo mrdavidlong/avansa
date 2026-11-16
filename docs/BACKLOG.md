@@ -584,11 +584,18 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     a stale thread. Note this is *within-session* continuity only; recognizing a
     returning customer across sessions is item 6. Found 2026-07-26.
 21. **Provider assignment is an accident of sort order, and ignores skills** —
-    **(b) and (c) SHIPPED 2026-11-15:** when several providers are free at a
+    **(a) SHIPPED 2026-11-16:** services carry `required_skills_json` (owner
+    picks from staff skills in Settings → Services & Pricing; empty = anyone,
+    the default for every existing service). Both availability adapters
+    drop providers without every required skill via `provider_can_perform()`,
+    and `create_booking` re-checks through the same path. Staff skills are
+    editable under Appointment Booking; onboarding specs take
+    `required_skills`. **(b) and (c) SHIPPED 2026-11-15:** when several providers are free at a
     time, the one with the fewest booked minutes that day is offered, and
     provider id breaks a remaining tie (`_dedupe_slots_by_time`,
     `_booked_minutes_by_provider_day` in `booking_tools.py`). **(a) skill
-    filtering is still open and blocked on a data decision:** services list
+    filtering was blocked on a data decision (resolved above: a new field
+    rather than reusing roles):** services list
     *roles* in `resources_required_json` (`["technician"]`,
     `["chiropractor"]`) while providers list *skills* in `skills_json`
     (`["chiropractic", "acupuncture"]`); the two vocabularies never match,
@@ -1110,7 +1117,7 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   assertion fails. Fix the test, not the tool: pin "now" to a weekday morning
   in the business's timezone (both `booking_tools` and the native adapter read
   `datetime.now`), or seed a time window that can't run out today.
-- **Calendar mode offers any provider for any service** (found 2026-10-02
+- **SHIPPED 2026-11-16 (see #21a):** **Calendar mode offers any provider for any service** (found 2026-10-02
   onboarding ACE Wellness). `get_availability` in both native adapters
   (`app/agents/adapters/native.py` and `app/adapters/booking/native.py`, which
   duplicate the provider query) loads *every* provider of the business. It

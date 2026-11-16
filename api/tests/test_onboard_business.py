@@ -447,6 +447,35 @@ async def test_seed_rerun_is_idempotent_and_keeps_keys_set_elsewhere(db: AsyncSe
     assert len(await _sources(db, business.id, "text")) == 1
 
 
+async def test_seed_sets_spec_required_skills_and_keeps_owner_choices(
+    db: AsyncSession,
+) -> None:
+    """A spec service with required_skills ["Dry Eye"] is stored as ["dry_eye"].
+    A spec service without the key leaves skills an owner later picked in
+    Settings alone when the spec is re-run."""
+    spec = BusinessSpec.model_validate(
+        _minimal_spec(
+            services=[
+                {"name": "Dry Eye Treatment", "duration_min": 60, "required_skills": ["Dry Eye"]},
+                {"name": "Eye Exam", "duration_min": 60},
+            ]
+        )
+    )
+    await seed_business_records(db, spec)
+    await db.commit()
+    dry_eye = await db.get(ServiceCatalogItem, spec.service_id(spec.services[0]))
+    exam = await db.get(ServiceCatalogItem, spec.service_id(spec.services[1]))
+    assert dry_eye.required_skills_json == ["dry_eye"]
+    assert exam.required_skills_json == []
+
+    exam.required_skills_json = ["glaucoma"]  # the owner's choice in Settings
+    await db.commit()
+    await seed_business_records(db, spec)
+    await db.commit()
+    await db.refresh(exam)
+    assert exam.required_skills_json == ["glaucoma"]
+
+
 async def test_seed_replaces_changed_fact_sheet(db: AsyncSession) -> None:
     await seed_business_records(db, SAM_INCOME_TAX)
     await db.commit()

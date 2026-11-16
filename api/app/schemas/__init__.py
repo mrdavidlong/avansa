@@ -5,11 +5,12 @@ API needs to round-trip. Add nested schemas as the API surface grows.
 """
 
 from datetime import datetime, time
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
 
+from app.models import normalize_skill_tag
 
 # ── Base ─────────────────────────────────────────────────────────
 
@@ -310,6 +311,27 @@ class ServiceCatalogItemRead(ORMSchema):
     price_range_min: float | None
     price_range_max: float | None
     intake_schema_json: dict[str, Any]
+    # Skill tags a provider needs to be booked for this service; [] = anyone.
+    required_skills_json: list[str] = Field(default_factory=list)
+
+
+def _clean_skill_tags(skills: list[str]) -> list[str]:
+    """Store skill tags in canonical form, de-duplicated, first-seen order.
+
+    "Dry Eye", "dry_eye " and "dry eye" all become "dry_eye" (see
+    normalize_skill_tag). Matching would treat them alike anyway; storing one
+    form keeps the Settings pickers from showing the same skill twice.
+    """
+    cleaned: list[str] = []
+    for skill in skills:
+        tag = normalize_skill_tag(skill)
+        if tag and tag not in cleaned:
+            cleaned.append(tag)
+    return cleaned
+
+
+# A list of skill tags, cleaned on the way in (see _clean_skill_tags).
+SkillTags = Annotated[list[str], AfterValidator(_clean_skill_tags)]
 
 
 class ServiceCatalogItemCreate(BaseModel):
@@ -317,6 +339,8 @@ class ServiceCatalogItemCreate(BaseModel):
     duration_min: int = 60
     price_range_min: float | None = None
     price_range_max: float | None = None
+    # Skill tags a provider needs for this service; [] = anyone can do it.
+    required_skills_json: SkillTags = Field(default_factory=list)
 
 
 class ServiceCatalogItemUpdate(BaseModel):
@@ -324,6 +348,8 @@ class ServiceCatalogItemUpdate(BaseModel):
     duration_min: int | None = None
     price_range_min: float | None = None
     price_range_max: float | None = None
+    # Replaces the whole list when sent; [] clears it (anyone can do it).
+    required_skills_json: SkillTags | None = None
 
 
 class ProviderRead(ORMSchema):
@@ -353,10 +379,18 @@ class ProviderAvailabilityUpdate(BaseModel):
     slots: list[AvailabilitySlotInput]
 
 
+class ProviderSkillsUpdate(BaseModel):
+    """New full list of skill tags for a provider (replaces the old list)."""
+
+    skills: SkillTags  # skill tags, e.g. ["dry_eye", "glaucoma"]; [] = none
+
+
 class ProviderWithAvailability(ORMSchema):
     id: UUID
     business_id: UUID
     name: str
+    # Skill tags this provider performs; services can require them.
+    skills: list[str] = Field(default_factory=list)
     availability: list[ProviderAvailabilityRead] = Field(default_factory=list)
 
 

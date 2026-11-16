@@ -71,6 +71,7 @@ from app.models import (  # noqa: E402
     Provider,
     ServiceCatalogItem,
     default_business_settings,
+    normalize_skill_tag,
 )
 from app.services.knowledge_ingestion import (  # noqa: E402
     _fetch_raw_html,
@@ -162,6 +163,9 @@ class ServiceSpec(_SpecModel):
     price_max: Decimal | None = Field(default=None, ge=0)
     intake_questions: list[str] = []  # intake field keys the agent should collect
     resources: list[str] = []  # resource roles required, e.g. "dentist"
+    # Provider skills needed to be booked for it, e.g. ["dry_eye"]; matched
+    # against providers' `skills`. Empty = any provider (see re-run note below).
+    required_skills: list[str] = []
 
     @model_validator(mode="after")
     def _price_range_is_ordered(self) -> ServiceSpec:
@@ -444,6 +448,13 @@ async def seed_business_records(session: AsyncSession, spec: BusinessSpec) -> li
             intake_schema_json={"questions": service.intake_questions},
             resources_required_json=service.resources,
         )
+        # Only a spec that lists required skills sets them. Owners also pick
+        # them in Settings → Services, and a re-run of a spec that never
+        # mentioned skills must not wipe those choices.
+        if service.required_skills:
+            service_fields["required_skills_json"] = [
+                normalize_skill_tag(skill) for skill in service.required_skills
+            ]
         service_row = await upsert(
             session, ServiceCatalogItem, spec.service_id(service), service_fields
         )

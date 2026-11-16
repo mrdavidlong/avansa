@@ -43,6 +43,7 @@ async def create_service(
         duration_min=payload.duration_min,
         price_range_min=payload.price_range_min,
         price_range_max=payload.price_range_max,
+        required_skills_json=payload.required_skills_json,
     )
     db.add(item)
     await db.flush()

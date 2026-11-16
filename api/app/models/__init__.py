@@ -9,6 +9,7 @@ We keep all entities in one module for now because:
 - Splitting is cheap to do later when files get noisy
 """
 
+import re
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
@@ -87,6 +88,44 @@ def business_booking_enabled(business: "Business | None") -> bool:
     Vapi booking-tool guard gate on this.
     """
     return business_booking_mode(business) == "calendar"
+
+
+def normalize_skill_tag(skill: str) -> str:
+    """Canonical form of one skill tag: "Dry Eye " and "dry_eye" → "dry_eye".
+
+    Onboarding specs write tags with underscores while owners type words with
+    spaces in Settings; treating the two the same keeps them one skill.
+    Returns "" for a blank tag.
+    """
+    return re.sub(r"[\s_]+", "_", skill.strip().lower()).strip("_")
+
+
+def _normalize_skills(raw: Any) -> set[str]:
+    """Turn a stored skills value into a set of canonical skill tags.
+
+    Provider.skills_json is a JSON list in practice, but its column default is
+    {} (an empty dict), so anything that isn't a list counts as no skills.
+    """
+    if not isinstance(raw, list):
+        return set()
+    return {tag for tag in (normalize_skill_tag(str(skill)) for skill in raw) if tag}
+
+
+def service_required_skills(service: "ServiceCatalogItem") -> set[str]:
+    """The skill tags a provider needs for this service (empty = anyone)."""
+    return _normalize_skills(service.required_skills_json)
+
+
+def provider_can_perform(provider: "Provider", service: "ServiceCatalogItem") -> bool:
+    """True when the provider has every skill the service requires.
+
+    This is the one booking rule both availability adapters apply, so a
+    customer is never offered (or booked with) someone who doesn't do the
+    service — e.g. a chiropractor for an acupuncture visit. Matching uses
+    normalize_skill_tag, so case, spaces and underscores don't matter. A service with no required skills can be done
+    by any provider.
+    """
+    return service_required_skills(service) <= _normalize_skills(provider.skills_json)
 
 
 # Minutes of gap padded around every booking when generating slots and checking
@@ -595,6 +634,13 @@ class ServiceCatalogItem(Base, UUIDPKMixin, TimestampMixin):
     intake_schema_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     resources_required_json: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict
+    )
+    # Skills a provider must have to be booked for this service, e.g.
+    # ["dry_eye"]. Picked by the owner from the skills their providers already
+    # list (Provider.skills_json). Empty means any provider can do it, which is
+    # also what every service had before this field existed.
+    required_skills_json: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
     )
 
 
