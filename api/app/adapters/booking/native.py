@@ -32,6 +32,7 @@ from app.models import (
     ProviderAvailability,
     ServiceCatalogItem,
     business_appointment_gap_min,
+    provider_can_perform,
 )
 
 # Gap (minutes) between consecutive bookings for the same provider is
@@ -77,7 +78,11 @@ class NativeCalendarAdapter(BookingAdapter):
         prov_stmt = select(Provider).where(Provider.business_id == self.business_id)
         if request.provider_id is not None:
             prov_stmt = prov_stmt.where(Provider.id == request.provider_id)
-        providers = list((await self.session.execute(prov_stmt)).scalars().all())
+        providers = [
+            provider
+            for provider in (await self.session.execute(prov_stmt)).scalars().all()
+            if provider_can_perform(provider, service)
+        ]
         if not providers:
             return []
         provider_ids = [p.id for p in providers]

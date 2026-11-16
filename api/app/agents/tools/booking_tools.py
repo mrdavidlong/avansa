@@ -15,7 +15,16 @@ from app.agents.context import (
     serialize_session,
 )
 from app.agents.tools.tool_logger import write_tool_log
-from app.models import Booking, Business, Conversation, Customer, Lead, Provider, ServiceCatalogItem
+from app.models import (
+    Booking,
+    Business,
+    Conversation,
+    Customer,
+    Lead,
+    Provider,
+    ServiceCatalogItem,
+    provider_can_perform,
+)
 from app.services.owner_notifications import notify_owner
 
 if TYPE_CHECKING:
@@ -862,6 +871,22 @@ async def get_availability(
                     error=f"Unresolved provider_name: {provider_name}",
                 )
                 return requested_provider
+            # Say why up front instead of "no times": the availability walk
+            # drops providers without the service's required skills, so this
+            # person would otherwise just come back with nothing open.
+            if not provider_can_perform(requested_provider, service):
+                await write_tool_log(
+                    db=db,
+                    business_id=business_id,
+                    tool_name="get_availability",
+                    input_data=inputs,
+                    error=f"Provider lacks required skills: {requested_provider.name}",
+                )
+                return (
+                    f"{requested_provider.name} doesn't do {service.name}. "
+                    "Tell the customer that, and offer to check times with another "
+                    "team member (call get_availability again without provider_name)."
+                )
             requested_provider_id = str(requested_provider.id)
 
         business = await db.get(Business, biz_uuid)

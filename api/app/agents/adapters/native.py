@@ -21,6 +21,7 @@ from app.models import (
     ProviderAvailability,
     ServiceCatalogItem,
     business_appointment_gap_min,
+    provider_can_perform,
 )
 
 from .base import AvailabilityRequest, BookingAdapter, BookingPayload, BookingResult, Slot
@@ -79,9 +80,18 @@ class NativeCalendarAdapter(BookingAdapter):
         if request.provider_id is not None:
             provider_query = provider_query.where(Provider.id == _UUID(request.provider_id))
         providers_result = await db.execute(provider_query)
-        providers = providers_result.scalars().all()
+        all_providers = providers_result.scalars().all()
+        # Only providers with every skill the service requires can be offered.
+        # create_booking re-checks the chosen slot against this same method, so
+        # the rule also guards the booking itself.
+        providers = [p for p in all_providers if provider_can_perform(p, service)]
         if not providers:
-            log.warning("availability.no_providers", business_id=request.business_id)
+            log.warning(
+                "availability.no_providers",
+                business_id=request.business_id,
+                service=service.name,
+                providers_without_required_skills=[p.name for p in all_providers],
+            )
             return []
 
         # Load all availability rows for these providers in one query.
