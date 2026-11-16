@@ -5,7 +5,8 @@
 2026-11-16. The decisions below are Claude's recommendations, which David
 accepted ("go with your rec"); he can override any of them.
 
-**Build status:** M1 built 2026-11-16 (see "Decisions made while building").
+**Build status:** M1 and M2 built 2026-11-16 (M2 without returning-caller
+recognition, deferred to BACKLOG) (see "Decisions made while building").
 David chose a full run on 2026-11-16: every milestone merges once tests and
 CI pass, no checkpoints.
 
@@ -461,4 +462,38 @@ explain. Each entry: the decision, then why.
   server enforces the upcoming-booking block too.
 - **New table `contact_edits` turns on row-level security in its migration**,
   as the Supabase lock-down migration requires of every later table.
+
+### M2
+
+- **Returning-caller recognition is deferred** to BACKLOG ("Greet returning
+  callers by name"). The plan assumed the `assistant-request` webhook renders
+  each call's assistant, but live numbers point at saved Vapi assistants, so
+  there's no per-call hook. Both ways to add one change live call flow (a
+  webhook before every answer, or a tool call on every first turn), and that
+  shouldn't ship overnight without a test call on a real phone.
+- **No receptionist prompt change, so no Vapi redeploy.** Caller types are a
+  separate background LLM call after the conversation, like sentiment, not
+  part of the live prompt. The receptionist's behavior is untouched.
+- **A separate classifier, not a field on the sentiment call.** The sentiment
+  module deliberately answers one question; mixing questions onto one prompt
+  went badly before (its docstring). One more cheap background call per
+  conversation.
+- **Conservative prompt, checked live.** It's told that a non-contact label
+  hides a person, so a short or vague real caller is `unsure`, never `spam`.
+  `tests/test_caller_type_live.py` (7 realistic transcripts, marked live_llm)
+  passed against the real model on 2026-11-16.
+- **Hidden only when every conversation is a non-contact type and there's no
+  lead.** One real conversation, an unclassified one, or any lead keeps them
+  visible. "This is a real contact" sets `customers.confirmed_real_at` and
+  wins for good.
+- **Calls are classified at end of call; web chats 30 minutes after the last
+  message** (one pending scheduler task per chat that moves itself if the
+  visitor writes again). A conversation where the customer never said
+  anything isn't sent to the model and stays unclassified (visible): a hang-up
+  might still be a customer worth calling back.
+- **Existing conversations aren't backfilled.** They stay unclassified, which
+  shows them as real contacts; before M1 only people who left details had
+  contacts at all, so there's little old noise to hide. Classification applies
+  from this deploy on.
+- **The Contacts link is in the sidebar now**, after Leads.
 

@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import run_vapi_tool_call
 from app.agents.config import AgentConfigService
+from app.agents.caller_type import ensure_conversation_caller_type
 from app.agents.sentiment import ensure_conversation_sentiment
 from app.agents.summarize import ensure_lead_summary
 from app.agents.tools.lead_tools import link_conversation_to_caller
@@ -523,6 +524,10 @@ async def vapi_webhook(
                 conversation_id=str(conv.id),
                 error=str(exc),
             )
+
+        # What kind of caller this was (prospect, spam, vendor, ...), so the
+        # Contacts page can hide robocalls and pitches. Never raises.
+        await ensure_conversation_caller_type(db, conv)
 
         # Generate the conversation summary on call end. force=True because
         # the end-of-call transcript is the canonical record of the call —

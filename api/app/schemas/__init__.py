@@ -164,7 +164,10 @@ class ContactRow(BaseModel):
     address: str | None
     created_at: datetime
     stage: ContactStage | None
-    is_customer: bool  # ever had work completed: the Customer badge
+    is_customer: bool  # work completed, or said they're a past customer: the Customer badge
+    # Hidden from the list: every conversation was spam, a vendor, a wrong
+    # number or a job seeker, and no team member said they're real.
+    is_filtered: bool
     last_contact_at: datetime | None  # when their most recent conversation started
     last_job_at: datetime | None  # start of their most recent completed booking
     latest_service: str | None  # service on their most recent lead, e.g. "AC repair"
@@ -175,7 +178,8 @@ class ContactListRead(BaseModel):
 
     contacts: list[ContactRow]
     total: int  # contacts matching the current filters (for paging)
-    all_count: int  # every contact matching the search, any stage
+    all_count: int  # every visible contact matching the search, any stage
+    filtered_count: int  # contacts hidden as spam, vendors, wrong numbers, job seekers
     customer_count: int  # contacts with the Customer badge
     stage_counts: dict[str, int]  # stage name -> number of contacts in it
 
@@ -189,7 +193,11 @@ class ContactConversationRead(BaseModel):
     created_at: datetime
     lead_id: UUID | None
     escalation_status: str | None
-    # Messages left; 0 once the 7-day transcript purge has run (ARCHITECTURE §11).
+    # What kind of caller it was (app.models.CALLER_TYPES); None if not classified.
+    caller_type: str | None
+    caller_type_reason: str | None  # the classifier's one-sentence reason
+    # Messages left; 0 once the 7-day transcript purge has run (ARCHITECTURE §11)
+    # or when nothing was saved.
     message_count: int
 
 

@@ -16,6 +16,17 @@ export const contactStageClass: Record<ContactStage, string> = {
   booked: "bg-blue-50 text-blue-700",
 };
 
+// What kind of caller a conversation was, as the contact page shows it.
+export const callerTypeLabel: Record<string, string> = {
+  prospect: "Prospect",
+  existing_customer: "Past customer",
+  spam: "Spam",
+  vendor: "Vendor / sales",
+  wrong_number: "Wrong number",
+  job_seeker: "Job seeker",
+  unsure: "Unclear",
+};
+
 // Contact-page field names, as the edit history shows them.
 export const contactFieldLabel: Record<string, string> = {
   name: "Name",

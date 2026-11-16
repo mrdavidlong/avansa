@@ -352,6 +352,32 @@ class Customer(Base, UUIDPKMixin, TimestampMixin):
     address: Mapped[str | None] = mapped_column(Text)
     preferences_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     external_ids_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # When a team member said "this is a real contact" on someone the caller-type
+    # filter hid (spam, vendor, ...). Set, the contact always shows in Contacts.
+    confirmed_real_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# What kind of caller a conversation was, as the background classifier judged
+# it (app/agents/caller_type.py). Drives which people the Contacts page hides.
+#   prospect          — wants service or asks about it
+#   existing_customer — says the business has worked for them before
+#   spam              — robocall, scam, recorded message
+#   vendor            — selling something to the business (SEO, suppliers)
+#   wrong_number      — meant to reach someone else
+#   job_seeker        — asking about work at the business
+#   unsure            — none of the above clearly fits
+CALLER_TYPES: tuple[str, ...] = (
+    "prospect",
+    "existing_customer",
+    "spam",
+    "vendor",
+    "wrong_number",
+    "job_seeker",
+    "unsure",
+)
+# Caller types that aren't real contacts: a person whose conversations are all
+# one of these is hidden from Contacts (shown under "Filtered").
+NON_CONTACT_CALLER_TYPES: tuple[str, ...] = ("spam", "vendor", "wrong_number", "job_seeker")
 
 
 # Who changed a contact field. "owner" covers any signed-in team member (owner
@@ -469,6 +495,12 @@ class Conversation(Base, UUIDPKMixin, TimestampMixin):
     lead_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL")
     )
+    # One of CALLER_TYPES, or None while not yet classified (or the customer
+    # never said anything). A real column, not state_json, because the
+    # Contacts list filters on it.
+    caller_type: Mapped[str | None] = mapped_column(String(24))
+    # The classifier's one-sentence reason, shown next to a hidden contact.
+    caller_type_reason: Mapped[str | None] = mapped_column(Text)
     channel: Mapped[str] = mapped_column(String(16), nullable=False)  # chat | phone | sms
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="open")
     external_thread_id: Mapped[str | None] = mapped_column(String(255), index=True)

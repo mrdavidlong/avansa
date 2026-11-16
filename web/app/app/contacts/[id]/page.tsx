@@ -6,6 +6,7 @@ import { type ContactDetail } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 import { requireAuth } from "@/lib/require-auth";
 import {
+  callerTypeLabel,
   contactFieldLabel,
   contactStageClass,
   contactStageLabel,
@@ -14,6 +15,7 @@ import {
 } from "../contact-format";
 import { ContactEditor } from "./contact-editor";
 import { DeleteContact } from "./delete-contact";
+import { ConfirmRealContact } from "./confirm-real";
 
 const channelLabel: Record<string, string> = { chat: "Web chat", phone: "Call", sms: "Text" };
 
@@ -69,6 +71,16 @@ export default async function ContactPage({ params }: { params: { id: string } }
           </div>
         }
       />
+
+      {contact.is_filtered ? (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <span>
+            Hidden from your contacts: the AI judged every conversation with them as spam, a sales
+            call, a wrong number or a job seeker.
+          </span>
+          <ConfirmRealContact contactId={contact.id} />
+        </div>
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-1">
@@ -184,11 +196,16 @@ export default async function ContactPage({ params }: { params: { id: string } }
                           </span>
                         ) : null}
                       </Link>
-                      <span className="text-xs text-slate-500">
+                      <span className="text-right text-xs text-slate-500">
+                        {conversation.caller_type ? (
+                          <span title={conversation.caller_type_reason ?? undefined}>
+                            {callerTypeLabel[conversation.caller_type] ?? conversation.caller_type} ·{" "}
+                          </span>
+                        ) : null}
                         {formatDateTime(conversation.created_at, tz)} ·{" "}
                         {conversation.message_count > 0
                           ? `${conversation.message_count} messages`
-                          : "transcript deleted after 7 days"}
+                          : "no transcript"}
                       </span>
                     </li>
                   ))}

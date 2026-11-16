@@ -26,6 +26,7 @@ type Filters = {
   q: string;
   stage: ContactStage | null;
   customersOnly: boolean;
+  filtered: boolean; // showing the hidden contacts (spam, vendors, ...)
   sort: ContactSort;
   page: number; // 0-based
 };
@@ -42,6 +43,7 @@ function readFilters(searchParams: Record<string, string | string[] | undefined>
     q: one("q") ?? "",
     stage: CONTACT_STAGE_ORDER.includes(stage as ContactStage) ? (stage as ContactStage) : null,
     customersOnly: one("customers") === "1",
+    filtered: one("filtered") === "1",
     sort: SORT_OPTIONS.some((option) => option.value === sort) ? (sort as ContactSort) : "last_contact",
     page: Number.isFinite(page) && page > 0 ? page : 0,
   };
@@ -54,6 +56,7 @@ function hrefFor(filters: Filters, changes: Partial<Filters>): Route {
   if (next.q) params.set("q", next.q);
   if (next.stage) params.set("stage", next.stage);
   if (next.customersOnly) params.set("customers", "1");
+  if (next.filtered) params.set("filtered", "1");
   if (next.sort !== "last_contact") params.set("sort", next.sort);
   if (next.page > 0) params.set("page", String(next.page));
   const qs = params.toString();
@@ -68,6 +71,7 @@ async function getContacts(filters: Filters): Promise<{ list: ContactList | null
         q: filters.q || undefined,
         stage: filters.stage ?? undefined,
         customersOnly: filters.customersOnly,
+        filtered: filters.filtered,
         sort: filters.sort,
         limit: PAGE_SIZE,
         offset: filters.page * PAGE_SIZE,
@@ -124,6 +128,7 @@ export default async function ContactsPage({
             <form action="/contacts" className="flex flex-wrap items-center gap-2">
               {filters.stage ? <input type="hidden" name="stage" value={filters.stage} /> : null}
               {filters.customersOnly ? <input type="hidden" name="customers" value="1" /> : null}
+              {filters.filtered ? <input type="hidden" name="filtered" value="1" /> : null}
               <input
                 type="search"
                 name="q"
@@ -152,32 +157,46 @@ export default async function ContactsPage({
             </form>
             <div className="flex flex-wrap gap-2">
               <Chip
-                href={hrefFor(filters, { stage: null, customersOnly: false })}
-                active={!filters.stage && !filters.customersOnly}
+                href={hrefFor(filters, { stage: null, customersOnly: false, filtered: false })}
+                active={!filters.stage && !filters.customersOnly && !filters.filtered}
                 label="All"
                 count={list.all_count}
               />
               {CONTACT_STAGE_ORDER.map((stage) => (
                 <Chip
                   key={stage}
-                  href={hrefFor(filters, { stage, customersOnly: false })}
-                  active={filters.stage === stage}
+                  href={hrefFor(filters, { stage, customersOnly: false, filtered: false })}
+                  active={filters.stage === stage && !filters.filtered}
                   label={contactStageLabel[stage]}
                   count={list.stage_counts[stage] ?? 0}
                 />
               ))}
               <Chip
-                href={hrefFor(filters, { stage: null, customersOnly: true })}
-                active={filters.customersOnly}
+                href={hrefFor(filters, { stage: null, customersOnly: true, filtered: false })}
+                active={filters.customersOnly && !filters.filtered}
                 label="Customers"
                 count={list.customer_count}
+              />
+              <Chip
+                href={hrefFor(filters, { stage: null, customersOnly: false, filtered: true })}
+                active={filters.filtered}
+                label="Filtered"
+                count={list.filtered_count}
               />
             </div>
           </CardHeader>
           <CardContent className="p-0">
+            {filters.filtered ? (
+              <p className="px-5 pb-3 text-sm text-slate-500">
+                Spam, sales calls, wrong numbers and job seekers, hidden from your contacts. Open one and
+                choose &quot;This is a real contact&quot; if the AI got it wrong.
+              </p>
+            ) : null}
             {list.contacts.length === 0 ? (
               <p className="px-5 pb-6 text-sm text-slate-500">
-                {filters.q || filters.stage || filters.customersOnly
+                {filters.filtered
+                  ? "Nothing filtered out."
+                  : filters.q || filters.stage || filters.customersOnly
                   ? "No contacts match these filters."
                   : "No contacts yet. Everyone who calls, texts or chats with your AI receptionist shows up here."}
               </p>
