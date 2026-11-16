@@ -1283,3 +1283,14 @@ correctly held for Monday, so the test's expected SMS never came.
 `monkeypatch.setattr("app.services.escalation.business_hours.is_open", lambda *_: True)`
 (or False to test holding), or uses a business with no `hours` (unreadable or
 missing hours count as open).
+
+## L30 — Check an item is still open before listing it as "needs you"
+
+**Trigger:** a report ending with things David must do, especially after a
+/compact resume (2026-11-16: I listed toll-free re-verification as pending;
+`tasks/todo.md` and Twilio both showed it approved on 2026-11-11).
+**Why:** a summary can carry items that were already closed, and asking David
+to redo finished work costs his time and trust in the report.
+**How to apply:** for each "needs you" item, grep `tasks/todo.md` and
+`docs/BACKLOG.md`, and do a read-only check of the live system where one
+exists (Twilio, Vapi, the prod DB) before listing it.
