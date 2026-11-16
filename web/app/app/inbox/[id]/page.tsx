@@ -5,6 +5,7 @@ import { type ConversationWithMessages, type Lead } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
 import { EscalationToggle } from "@/components/escalation-toggle";
 import { ChatTakeover } from "@/components/chat-takeover";
+import { EmailDraft, type EmailState } from "./email-draft";
 import { requireAuth } from "@/lib/require-auth";
 import { sentimentPresentation } from "@/lib/sentiment";
 
@@ -12,6 +13,7 @@ const channelBadgeClass: Record<string, string> = {
   chat: "bg-violet-50 text-violet-700",
   phone: "bg-sky-50 text-sky-700",
   sms: "bg-amber-50 text-amber-700",
+  email: "bg-emerald-50 text-emerald-700",
 };
 
 const statusBadgeClass: Record<string, string> = {
@@ -218,6 +220,14 @@ export default async function InboxConversationPage({
             </div>
           </CardHeader>
           <CardContent>
+            {conversation.channel === "email" && (
+              <div className="mb-3">
+                <EmailDraft
+                  conversationId={conversation.id}
+                  emailState={(conversation.state_json?.email ?? null) as EmailState | null}
+                />
+              </div>
+            )}
             {conversation.channel === "chat" && (
               <div className="mb-3">
                 <ChatTakeover

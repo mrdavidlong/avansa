@@ -365,8 +365,15 @@ async def run_chat_turn(
     user_message: str,
     prior_messages: list[Message],
     db: AsyncSession,
+    source: str = "web_chat",
+    channel_note: str | None = None,
 ) -> str:
     """Process one chat turn and return the AI reply text.
+
+    `source` is the channel the tools see (`current_source`): "web_chat" for
+    the widget, "email" for an email reply (Contacts M5). `channel_note` is
+    extra instruction for that channel, appended to the system prompt (e.g.
+    how to write an email); None for web chat.
 
     The caller (chat.py) is responsible for persisting the inbound and outbound
     Message rows before and after this call.
@@ -393,6 +400,8 @@ async def run_chat_turn(
     )
     if state_prompt:
         system_prompt = f"{system_prompt}\n\n{state_prompt}"
+    if channel_note:
+        system_prompt = f"{system_prompt}\n\n{channel_note}"
 
     try:
         conversation_uuid = UUID(conversation_id)
@@ -411,6 +420,7 @@ async def run_chat_turn(
     token_db = db_session.set(db)
     token_biz = current_business_id.set(business_id)
     token_conv = current_conversation_id.set(conversation_id)
+    token_src = current_source.set(source)
     token_lock = tool_session_lock.set(asyncio.Lock())
 
     try:
@@ -514,6 +524,7 @@ async def run_chat_turn(
         current_business_id.reset(token_biz)
         current_conversation_id.reset(token_conv)
         tool_session_lock.reset(token_lock)
+        current_source.reset(token_src)
 
 
 async def run_vapi_tool_call(

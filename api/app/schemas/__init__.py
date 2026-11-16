@@ -346,7 +346,7 @@ class ConversationRead(ORMSchema):
     customer_phone: str | None = None
     lead_id: UUID | None
     latest_message_body: str | None = None
-    channel: Literal["chat", "phone", "sms"]
+    channel: Literal["chat", "phone", "sms", "email"]
     status: str
     external_thread_id: str | None
     sentiment: ConversationSentimentRead | None = None

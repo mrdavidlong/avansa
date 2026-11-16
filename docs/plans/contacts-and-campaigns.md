@@ -5,7 +5,8 @@
 2026-11-16. The decisions below are Claude's recommendations, which David
 accepted ("go with your rec"); he can override any of them.
 
-**Build status:** M1–M4 built 2026-11-16 (M2 without returning-caller
+**Build status:** M1–M5 built 2026-11-16 (M5's email is off in prod until the Resend
+domain and webhooks are set up: docs/OPERATIONS.md §9) (M2 without returning-caller
 recognition, deferred to BACKLOG) (see "Decisions made while building").
 David chose a full run on 2026-11-16: every milestone merges once tests and
 CI pass, no checkpoints.
@@ -557,4 +558,46 @@ explain. Each entry: the decision, then why.
   bookings and edit history move over; flags carry (confirmed real, past
   customer, latest service date). The merge screen warns when a phone stops
   matching future calls.
+
+### M5
+
+- **Off until set up.** Sending, the webhooks and the unsubscribe links all
+  need the Resend domain, two webhook secrets and a link secret, which only
+  David can create (docs/OPERATIONS.md §9). Until then every send is a logged
+  no-op and the webhooks answer 503, so nothing half-works in prod.
+- **One subdomain for both sending and receiving** (`CUSTOMER_EMAIL_DOMAIN`):
+  From `"<Business>" <messages@…>`, Reply-To `reply+<token>@…`. The token is
+  random per business, created on first use, so it can't be guessed.
+- **Webhook checks mirror the assistant's**: Svix signature checked by hand
+  (no new dependency), 5-minute replay window, 503 while the secret is unset;
+  the email is fetched while Resend waits (a failure makes Resend retry) and
+  handled in the background. Mail whose sender fails both DKIM and DMARC is
+  ignored, so nobody can write in a customer's name.
+- **Threading:** a person's emails within 30 days join one Email
+  conversation; the quoted earlier message is stripped so the AI reads only
+  what's new; Resend's id is stored on the message (`messages.external_id`,
+  unique) so a retried webhook is saved once.
+- **The AI answering is the web-chat agent** with `source="email"` and an
+  email note, not a change to the shared receptionist prompt: phone calls are
+  untouched, so no Vapi redeploy. Tools treat email like web chat (a booking
+  link goes in the reply; no call transfer).
+- **Greeting and signature are added in code.** A live check showed the
+  model skipping them about half the time; now it writes only the body and
+  `format_email_answer` adds "Hi <first name>," and the business name and
+  strips markdown. The live check passed 3/3 after the change.
+- **Approval:** no business-wide approval mode exists in the code, so M5
+  adds `settings_json.email_replies_need_approval` (on by default). Drafts
+  wait on the conversation; the Inbox shows them with Send / Discard and an
+  edit box; the switch is on the same card (owner only). A failed automatic
+  send is kept as a draft rather than lost.
+- **"Stop emailing me"** (a conservative phrase list, so "can you stop by
+  Tuesday" doesn't match) puts them on the unsubscribe list and the AI
+  doesn't answer. Bounces and spam complaints do the same via the events
+  webhook, matched to the business by the tag each email carries.
+- **Unsubscribe links ask before acting**: opening the link shows a button
+  (mail scanners open links); the button, or Gmail/Yahoo's one-click POST,
+  unsubscribes. Links are HMAC-signed per address.
+- **Owner alert for a new email uses the "lead" alert setting** (on by
+  default): a customer waiting on an email answer is the same urgency as a
+  new lead, and escalation alerts stay reserved for real escalations.
 

@@ -135,6 +135,23 @@ class Settings(BaseSettings):
     # Sender, e.g. "Avansa Alerts <alerts@business.avansa.ai>"; its domain must
     # be verified in Resend.
     email_from: str | None = None
+    # ── Customer email: campaigns and replies (Contacts M5) ──
+    # The Resend domain business emails go out from and replies come back to,
+    # e.g. "mail.business.avansa.ai": verified for sending (SPF/DKIM) and
+    # receiving (MX) in Resend. Kept apart from email_from's domain so
+    # campaign complaints can't hurt owner-alert delivery. Unset: customer
+    # email is off (sends are skipped, inbound and events webhooks answer 503).
+    customer_email_domain: str | None = None
+    # Signing secret (whsec_...) of the Resend webhook for emails received at
+    # customer_email_domain (customers' replies).
+    resend_inbound_webhook_secret: str | None = None
+    # Signing secret (whsec_...) of the Resend webhook for delivery events
+    # (bounced, complained) on customer email. Each Resend webhook has its own.
+    resend_events_webhook_secret: str | None = None
+    # Secret that signs unsubscribe links, so a link only works for the
+    # address it was sent to. Any long random string; rotating it breaks
+    # links in emails already sent (they'd show "this link has expired").
+    email_link_secret: str | None = None
 
     # ── Supabase admin (server-only) ─────────────────────
     # Server-side secret API key (sb_secret_...) from Supabase project

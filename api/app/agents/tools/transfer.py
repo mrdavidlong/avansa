@@ -8,6 +8,7 @@ import structlog
 from langchain_core.tools import tool
 
 from app.agents.context import (
+    TEXT_REPLY_SOURCES,
     current_business_id,
     current_call_sid,
     current_caller_number,
@@ -85,7 +86,7 @@ async def transfer_to_team(
         log.info("agent.transfer_to_team", status=status)
         return message
 
-    if current_source.get() == "web_chat":
+    if current_source.get() in TEXT_REPLY_SOURCES:
         return await _done("not_a_phone_call", _NOT_AVAILABLE)
     business = await db.get(Business, UUID(business_id))
     call_sid = current_call_sid.get()

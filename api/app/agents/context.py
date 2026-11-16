@@ -33,6 +33,10 @@ db_session: ContextVar[AsyncSession] = ContextVar("agent_db_session")
 current_business_id: ContextVar[str] = ContextVar("agent_business_id")
 current_conversation_id: ContextVar[str] = ContextVar("agent_conversation_id")
 current_source: ContextVar[str] = ContextVar("agent_source", default="web_chat")
+# Sources where the customer reads our replies as text we wrote back to them
+# (web chat, email), as opposed to a phone call: a booking link is pasted into
+# the reply instead of texted, and there's no call to transfer.
+TEXT_REPLY_SOURCES: tuple[str, ...] = ("web_chat", "email")
 # The caller-ID number from the Vapi webhook (call.customer.number) on a phone
 # call; None in web chat or when the caller's ID is blocked. Server-provided,
 # never model-provided — see app.agents.tools.phone.resolve_customer_phone.

@@ -9,13 +9,14 @@ import structlog
 from langchain_core.tools import tool
 
 from app.agents.context import (
+    TEXT_REPLY_SOURCES,
     current_business_id,
     current_conversation_id,
     current_source,
     db_session,
     serialize_session,
 )
-from app.agents.tools.lead_tools import find_or_create_customer, clean_customer_name
+from app.agents.tools.lead_tools import clean_customer_name, find_or_create_customer
 from app.agents.tools.phone import resolve_customer_phone
 from app.agents.tools.tool_logger import write_tool_log
 from app.core.config import settings
@@ -307,8 +308,8 @@ async def send_booking_link(customer_phone: str = "") -> str:
     db = db_session.get()
     business_id = current_business_id.get()
     conversation_id = current_conversation_id.get()
-    # web_chat (the default) shows the link inline; voice channels text it.
-    is_web_chat = current_source.get() == "web_chat"
+    # Web chat and email show the link inline in the reply; voice channels text it.
+    is_web_chat = current_source.get() in TEXT_REPLY_SOURCES
 
     business = await db.get(Business, UUID(business_id))
     booking_url = business_booking_link_url(business)
