@@ -1,7 +1,7 @@
 # Plan: Contacts and customer email campaigns
 
 **Status: planned 2026-11-16, nothing built yet.** Designed with David over
-2026-11-15/16, reviewed twice against the code and industry practice on
+2026-11-15/16, reviewed three times against the code and industry practice on
 2026-11-16. The decisions below are Claude's recommendations, which David
 accepted ("go with your rec"); he can override any of them.
 
@@ -59,7 +59,7 @@ One pill per row in the list.
 
 | Stage | Meaning | Set by |
 |---|---|---|
-| **Contacted** | Talked to us, no service request | Automatic: a conversation with no lead |
+| **Contacted** | Talked to us, never asked for service | Automatic: conversations but no lead, ever |
 | **Lead** | Asked for service, nothing scheduled | Automatic: an open lead |
 | **Booked** | A visit or job is scheduled | Automatic from a booking in `calendar` mode; otherwise the owner taps it |
 | **Quoted** | Got an estimate, hasn't decided | Owner taps it (optional: a repair fixed on the spot skips it) |
@@ -143,6 +143,9 @@ them (e.g. "Price" losses for a seasonal offer).
   SMS opt-outs and email unsubscribes are keyed on the number or address,
   not the contact, so they survive the delete and the person is never
   texted or emailed again by mistake. Confirm before deleting; logged.
+  **Blocked while the contact has an upcoming booking**: the owner cancels
+  it first, so a technician isn't sent to a job that vanished and no Google
+  Calendar event is left behind.
 - `GET /api/v1/contacts` (search; stage, Customer and source filters with
   counts; sort by last contact or last job) and `GET /api/v1/contacts/{id}`
   (the contact plus their conversations, leads and bookings). Built over the
@@ -162,14 +165,15 @@ them (e.g. "Price" losses for a seasonal offer).
 - **Edit history** (PRD §11): there's no audit table today (`tool_logs` only
   covers AI tool calls), so M1 adds a small `contact_edits` table: who
   (owner user or the AI), when, field, old and new value. Shown on the
-  detail page.
+  detail page. The AI's `update_customer_contact` tool writes to it too, so
+  owner and AI edits sit in one history.
 - **Who can see it:** owners and staff can view and edit contacts; import
   (M4) and campaigns (M6) are owner-only (`users.role`).
 - **Tenant isolation:** every query filters by `business_id`, with tests that
   one business can't read or edit another's contacts.
 - Done when: the owner can find, open and fix anyone the AI has talked to.
 
-### M2 — Caller types and returning-caller recognition (prompt changes; hold PR)
+### M2 — Caller types and returning-caller recognition (migration and prompt changes; hold PR)
 
 - **Caller type per conversation:** `prospect`, `existing_customer`, `spam`,
   `vendor`, `wrong_number`, `job_seeker`, or `unsure`. Scored at the end of
@@ -236,8 +240,8 @@ them (e.g. "Price" losses for a seasonal offer).
     or the AI already set.
   - The preview shows "N new, M matched, K need a look, J skipped (no phone
     or email)."
-- **Imported stage:** imported people have no conversation, so no stage
-  pill. If the owner confirms "these are past customers" (or the file has a
+- **Imported stage:** imported people have no conversation and no lead, so
+  no stage pill (Contacted needs a conversation). If the owner confirms "these are past customers" (or the file has a
   last service date), they get the Customer badge and a Last job date.
 - **Merge** button on the contact page for duplicates the rules miss. The
   owner picks each field's value (name, phone, email, address) side by side
@@ -302,8 +306,10 @@ inventing new ones:
 - **Email in the prompt:** the agent needs an email branch (no "I'll text
   you," no spoken-style phrasing, sign-off with the business name). Eval
   cases for an email reply before merge.
-- An **email unsubscribe ledger**, per business, checked on every send, the
-  way `send_sms` checks `SmsOptOut`.
+- An **email unsubscribe ledger**, per business, checked on every campaign
+  send, the way `send_sms` checks `SmsOptOut`. It doesn't block the AI
+  answering a message the person sent us themselves: someone who
+  unsubscribed from offers and then emails a question still gets an answer.
 - This pulls part of backlog #27 (email channel) forward; PRD §9 is
   reworded to match.
 - Done when: a test email sends from a business, a reply reaches the AI and
