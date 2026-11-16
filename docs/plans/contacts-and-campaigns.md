@@ -132,14 +132,43 @@ marked Lost (M3). That's a lead outcome, not a kind of contact.
 
 ### M5 — Email sending (the channel campaigns need)
 
-- Sending provider and domain setup (SPF, DKIM, DMARC) so mail doesn't land
-  in spam. Provider choice is the one open decision (see below); it's a new
-  dependency, so ask before adding it.
-- Bounce and complaint webhooks.
+**Provider: Resend (decided 2026-11-16).** Not a new dependency: the Front
+Office already sends owner alerts through it (`app/services/email.py`, raw
+httpx, no SDK, its own Resend team apart from the assistant's). The Avansa
+assistant (`~/code/avansa-assistant`) already runs the receiving and
+delivery-event pieces on Resend; M5 copies those patterns rather than
+inventing new ones:
+
+| Need | Assistant code to mirror | Here |
+|---|---|---|
+| Webhook authenticity | `email.webhook_signature_valid` (Svix signature + age check); the endpoint answers 503 while its secret is unset | Same, for both webhooks below |
+| Replies reach the AI | `POST /assistant/email/inbound`: Resend `email.received`, fetch the email, drop it unless DKIM or DMARC passed (`forwarded.py`), handle in a background task | `POST /api/v1/email/inbound` opens or continues a conversation (source `email`) for the business the reply address names |
+| Retried webhooks | `ForwardedEmail.resend_email_id` unique key, so a retry isn't handled twice | Same key on the inbound message |
+| Bounces and complaints | `POST /assistant/email/events` (bounced / suppressed / failed) | Also `email.complained`: a bounce or complaint adds the address to the unsubscribe ledger and counts toward the 0.3% pause |
+| Setup runbook | `docs/OPERATIONS.md` (DNS records, webhook steps, "when an email doesn't arrive") | Same style in `docs/OPERATIONS.md` |
+
+- **Send with Resend's `/emails` (and batch) API, not Broadcasts.** Broadcasts
+  only send to contacts stored in Resend's Audiences, which would make Resend
+  a second copy of our contact list and unsubscribes, across every tenant.
+  Contacts and the unsubscribe ledger stay in our database (one source of
+  truth); we add the visible unsubscribe link and the `List-Unsubscribe` /
+  `List-Unsubscribe-Post` headers ourselves, which Resend requires for
+  `/emails` sends. Cost: each recipient counts against Resend's
+  transactional email quota; check the plan tier before the first campaign.
+- **Sending domain: one shared Avansa subdomain just for campaigns**, separate
+  from `business.avansa.ai` (owner alerts). The sender name is the business
+  ("Mike's HVAC"). A separate subdomain keeps campaign complaints from
+  hurting delivery of escalation alerts, which are a PRD §11 trust promise.
+  Per-business domains (better deliverability, but DNS work for each owner)
+  can come later as an upgrade. The exact subdomain is picked at setup; note
+  the assistant's `in.avansa.ai` and `mail.avansa.ai` were removed from
+  Resend before, so check what's free.
+- **Reply-to is our receiving address, not the owner's inbox**, with a
+  per-business token in it (e.g. `reply+<token>@...`), so a reply reaches the
+  AI and the right business. The owner sees the thread in the Inbox and gets
+  the usual alerts.
 - An **email unsubscribe ledger**, per business, checked on every send, the
   way `send_sms` checks `SmsOptOut`.
-- Inbound replies are routed to the AI as a conversation (source `email`),
-  shown in the Inbox like any other channel.
 - This pulls part of backlog #27 (email channel) forward; PRD §9 is
   reworded to match.
 - Done when: a test email sends from a business, a reply reaches the AI,
@@ -168,7 +197,7 @@ Because there's no lawyer, the design stays conservative.
 |---|---|
 | **Imported contacts get email only, ever**, unless they opt in to texts themselves | Marketing texts without prior express written consent carry $500–$1,500 per text under the TCPA |
 | **No marketing texts in this plan** | Also needs a separate 10DLC marketing campaign, and the shared Twilio number carries every tenant's reputation |
-| Sender is the business by name, reply-to is the owner, the business's postal address is in every footer | CAN-SPAM requires a truthful sender and a physical address |
+| Sender is the business by name, replies go to the AI (see M5), the business's postal address is in every footer | CAN-SPAM requires a truthful sender and a physical address |
 | **No campaign can send until the business has a postal address** on file | It's required in every email |
 | One-click unsubscribe link **and** the `List-Unsubscribe` / `List-Unsubscribe-Post` headers; honored immediately, per business | Gmail/Yahoo require one-click; CAN-SPAM allows 10 business days, instant removes the question |
 | A reply that says anything like "stop emailing me" unsubscribes them; the AI detects it | Covers opt-outs in any wording |
@@ -215,14 +244,13 @@ For phone callers, a follow-up text where only a YES reply counts:
 | Campaign channel | Email only | Consent; see above |
 | Legal review | Skipped (David, 2026-11-16) | Conservative rules above instead |
 | Run mode | Checkpoints after M1, M3, M4 | Those are the owner-facing UX |
+| Email provider | Resend, `/emails` API | Already used for owner alerts; contacts and unsubscribes stay in our DB |
+| Sending domain | Shared campaign subdomain, separate from alerts | No owner DNS work; protects alert delivery |
 
 ## Open decisions
 
-- **Email provider for M5** (e.g. Postmark, Resend, SendGrid, Amazon SES).
-  A new dependency, so David picks; Claude recommends at the start of M5.
-- **Sending domain:** each business's own domain (best deliverability, needs
-  DNS setup per business) or a shared Avansa domain with the business name
-  as the sender (no setup, shared reputation). Recommend at the start of M5.
+None. The email provider (Resend) and sending domain (a shared campaign
+subdomain) were decided 2026-11-16; see M5.
 
 ## Follow-ups recorded elsewhere
 
