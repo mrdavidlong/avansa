@@ -613,8 +613,9 @@ explain. Each entry: the decision, then why.
   because a big list sends over several minutes and some across a night.
 - **Sending**: 50 emails per scheduler run, a minute apart, only 9am–8pm in
   the business's time zone; outside that the batch moves to 9am. Not re-run
-  after a restart (a cut-off batch may already have emailed people); the
-  campaign shows what's left and the owner can resume.
+  after a restart (a cut-off batch may already have emailed people). Known
+  gap: such a campaign stays "Sending" with no Resume button; fix logged in
+  BACKLOG ("A campaign cut off by a deploy can stall").
 - **"Hi <first name>," and the footer are added per recipient**; the owner
   writes the middle (the page says so and previews the exact email). The
   footer has the promo notice, business name and mailing address, and the

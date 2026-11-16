@@ -1385,6 +1385,23 @@ another dev business, provision it a line again from the admin page.
 
 ## Feature requests (not yet scoped)
 
+- **A campaign cut off by a deploy can stall in "Sending"** (P2; found
+  building Contacts M6, 2026-11-16; can't happen until customer email is set
+  up). `send_campaign_batch` isn't re-run after a restart (a cut-off batch may
+  already have emailed people), so the campaign keeps status `sending` with
+  no next batch booked, and the campaigns page only offers Pause for a
+  sending campaign. Fix both:
+  - Commit after each email instead of once per batch, so a cut-off batch
+    leaves an exact record of who was emailed; then the job can safely be
+    `rerun_if_cut_off`.
+  - Until then, show "Resume" on a `sending` campaign with pending
+    recipients and no batch booked (expose that in `CampaignRead`).
+- **Caller types for conversations from before Contacts M2** (P3). Older
+  conversations stay unclassified, so they count as real contacts. A
+  one-off script could classify the last 30 days (one cheap LLM call each)
+  if old robocallers clutter anyone's Contacts. Not needed so far: before M1,
+  only people who left details had contacts.
+
 - **Greet returning callers by name** (P2; deferred from Contacts M2,
   2026-11-16). Planned in `docs/plans/contacts-and-campaigns.md` M2 through the
   `assistant-request` webhook, but live calls don't use it: every business's
