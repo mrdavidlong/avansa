@@ -382,7 +382,7 @@ export interface Conversation {
   customer_phone: string | null;
   lead_id: string | null;
   latest_message_body: string | null;
-  channel: "chat" | "phone" | "sms";
+  channel: "chat" | "phone" | "sms" | "email";
   status: string;
   external_thread_id: string | null;
   sentiment: ConversationSentiment | null;
@@ -685,6 +685,25 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
       request<ContactDetail>(`/api/v1/contacts/${id}/merge`, {
         method: "POST",
         body: JSON.stringify({ other_id: otherId, take_from_other: takeFromOther }),
+      }),
+
+    sendEmailDraft: (conversationId: string, body: string) =>
+      request<{ status: string }>(`/api/v1/email/conversations/${conversationId}/send-draft`, {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      }),
+
+    discardEmailDraft: (conversationId: string) =>
+      request<{ status: string }>(`/api/v1/email/conversations/${conversationId}/discard-draft`, {
+        method: "POST",
+      }),
+
+    getEmailSettings: () => request<{ replies_need_approval: boolean }>("/api/v1/email/settings"),
+
+    updateEmailSettings: (repliesNeedApproval: boolean) =>
+      request<{ replies_need_approval: boolean }>("/api/v1/email/settings", {
+        method: "PUT",
+        body: JSON.stringify({ replies_need_approval: repliesNeedApproval }),
       }),
 
     deleteContact: (id: string) =>

@@ -433,3 +433,46 @@ Exactly one of `--spec`, `--all` or `--discover` is required.
 - **After changing a business that already has a phone line,** redeploy its
   assistant so the voice prompt picks up the change:
   `uv run python scripts/deploy_vapi_assistant.py --business-id <id>`.
+
+## 9. Customer email setup (Contacts M5)
+
+Customer email (the AI answering customers' emails, and campaigns in M6) is
+off until these are set. Everything is in the Front Office's own Resend team
+(the one `RESEND_API_KEY` belongs to), not the Avansa assistant's.
+
+1. **Domain.** Resend > Domains > Add `mail.business.avansa.ai` (or another
+   unused subdomain; the assistant's `in.avansa.ai` and `mail.avansa.ai` were
+   removed from Resend before). Turn on **sending and receiving**. Add the
+   records Resend shows (SPF TXT, DKIM TXT, the receiving MX) at the DNS
+   provider for avansa.ai, and wait for **Verified**. Add a DMARC TXT at
+   `_dmarc.mail.business.avansa.ai` (`v=DMARC1; p=none;` to start) so Gmail
+   and Yahoo accept bulk mail.
+2. **Inbound webhook.** Resend > Webhooks > Add: URL
+   `https://api.avansa.ai/api/v1/email/inbound`, event `email.received`.
+   Copy its signing secret.
+3. **Events webhook.** Add another: URL `https://api.avansa.ai/api/v1/email/events`,
+   events `email.bounced` and `email.complained`. Copy its secret (each
+   webhook has its own).
+4. **Railway variables** (API service): `CUSTOMER_EMAIL_DOMAIN`,
+   `RESEND_INBOUND_WEBHOOK_SECRET`, `RESEND_EVENTS_WEBHOOK_SECRET`,
+   `EMAIL_LINK_SECRET` (`openssl rand -hex 32`; rotating it breaks
+   unsubscribe links already sent). `WEBHOOK_URL` must be the API's public
+   origin (it already is for Vapi). Deploy.
+5. **Check it.** Each business's reply address is
+   `reply+<settings_json.email_reply_token>@CUSTOMER_EMAIL_DOMAIN` (the token
+   is created the first time the business sends). From your own email, write
+   to that address for a test business: within a minute the Inbox shows an
+   Email conversation with the AI's draft. Send it, and check it arrives
+   threaded under your email.
+
+**When a customer's email doesn't show up:** Resend > Emails > Receiving shows
+whether it arrived. The API logs `email_inbound.handled` with an outcome:
+`unproven` (the sender's DKIM/DMARC failed: forwarded or spoofed mail is
+ignored on purpose), `not_ours` (sent to an address without a known token),
+`duplicate`, `unsubscribed` (they asked us to stop), `drafted`, `sent`,
+`send_failed` (kept as a draft), `ai_failed` (the owner was alerted).
+
+**Unsubscribe list:** `email_unsubscribes`, per business. Links, "stop
+emailing me" replies, bounces and spam complaints all add to it; nothing
+removes from it (re-subscribing would need the person's own opt-in).
+

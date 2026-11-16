@@ -372,6 +372,33 @@ class Customer(Base, UUIDPKMixin, TimestampMixin):
     last_service_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+# Why an address is on a business's email unsubscribe list.
+#   link       — clicked the unsubscribe link (or the mail app's one-click button)
+#   reply      — replied asking us to stop
+#   bounce     — the address doesn't accept mail
+#   complaint  — marked the email as spam
+EMAIL_UNSUBSCRIBE_REASONS: tuple[str, ...] = ("link", "reply", "bounce", "complaint")
+
+
+class EmailUnsubscribe(Base, UUIDPKMixin, TimestampMixin):
+    """An address a business must never send campaign email to again.
+
+    Per business (each business is its own sender), keyed on the lowercased
+    address rather than a contact, so it survives deleting or merging the
+    contact, like SmsOptOut does for numbers. Checked before every campaign
+    send; it doesn't stop the AI answering an email the person sent us.
+    """
+
+    __tablename__ = "email_unsubscribes"
+    __table_args__ = (UniqueConstraint("business_id", "email"),)
+
+    business_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), index=True
+    )
+    email: Mapped[str] = mapped_column(String(255), nullable=False)  # lowercased
+    reason: Mapped[str] = mapped_column(String(16), nullable=False)  # EMAIL_UNSUBSCRIBE_REASONS
+
+
 # Where a contact came from.
 #   conversation — the AI met them (call, chat)
 #   import       — the owner's CSV upload
@@ -695,6 +722,10 @@ class Message(Base, UUIDPKMixin, TimestampMixin):
     sender_name: Mapped[str | None] = mapped_column(String(120))
     body: Mapped[str] = mapped_column(Text, nullable=False)
     tool_calls_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # The provider's id for a message that arrived from outside (Resend's id
+    # for a received email), unique so a retried webhook isn't saved twice.
+    # None for chat, call and AI messages.
+    external_id: Mapped[str | None] = mapped_column(String(64), unique=True)
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
 

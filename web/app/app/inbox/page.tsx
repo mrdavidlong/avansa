@@ -16,6 +16,7 @@ const channelLabels: Record<string, string> = {
   chat: "Chat",
   phone: "Phone",
   sms: "SMS",
+  email: "Email",
 };
 
 const statusBadgeClass: Record<string, string> = {

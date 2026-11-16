@@ -14,6 +14,7 @@ from app.api.v1 import (
     claims,
     contacts,
     conversations,
+    email,
     followups,
     integrations,
     knowledge,
@@ -34,6 +35,7 @@ api_v1.include_router(business.router, prefix="/business", tags=["business"])
 api_v1.include_router(conversations.router, prefix="/conversations", tags=["conversations"])
 api_v1.include_router(leads.router, prefix="/leads", tags=["leads"])
 api_v1.include_router(contacts.router, prefix="/contacts", tags=["contacts"])
+api_v1.include_router(email.router, prefix="/email", tags=["email"])
 api_v1.include_router(bookings.router, prefix="/bookings", tags=["bookings"])
 api_v1.include_router(availability.router, prefix="/availability", tags=["availability"])
 api_v1.include_router(calendar.router, prefix="/calendar", tags=["calendar"])
