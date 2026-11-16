@@ -167,6 +167,7 @@ export function SettingsTabs({
       <TabsContent value="services">
         <ServicesTab
           initialServices={services}
+          providers={providers}
           voiceAgentEnabled={voiceAgentEnabled}
           live={live}
           onServicesChange={setServices}
@@ -208,17 +209,84 @@ export function SettingsTabs({
 
 // ── Services tab ───────────────────────────────────────────────────────────
 
+// "dry_eye" → "dry eye": the API stores skill tags with underscores
+// (normalize_skill_tag), and owners read and type them as plain words.
+function skillLabel(skill: string): string {
+  return skill.replace(/_/g, " ");
+}
+
+// Toggle chips for a service's required skills. Options are the skills the
+// business's staff already list, so an owner can only require something
+// someone can actually do. A skill already required but no longer held by
+// anyone still shows (amber) so it can be removed.
+function SkillPicker({
+  options,
+  selected,
+  onChange,
+}: {
+  options: string[];
+  selected: string[];
+  onChange: (skills: string[]) => void;
+}) {
+  const choices = [...options, ...selected.filter((s) => !options.includes(s))];
+  if (choices.length === 0) {
+    return (
+      <span className="text-xs text-slate-400">
+        Anyone (add staff skills under Appointment Booking to restrict)
+      </span>
+    );
+  }
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {choices.map((skill) => {
+        const on = selected.includes(skill);
+        const orphaned = !options.includes(skill);
+        return (
+          <button
+            key={skill}
+            type="button"
+            onClick={() =>
+              onChange(on ? selected.filter((s) => s !== skill) : [...selected, skill])
+            }
+            className={
+              "rounded-full border px-2 py-0.5 text-xs " +
+              (on
+                ? orphaned
+                  ? "border-amber-300 bg-amber-50 text-amber-800"
+                  : "border-slate-900 bg-slate-900 text-white"
+                : "border-slate-200 text-slate-600 hover:bg-slate-100")
+            }
+          >
+            {skillLabel(skill)}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function ServicesTab({
   initialServices,
+  providers,
   voiceAgentEnabled,
   live,
   onServicesChange,
 }: {
   initialServices: ServiceCatalogItem[];
+  providers: Provider[];
   voiceAgentEnabled: boolean;
   live: boolean;
   onServicesChange: (services: ServiceCatalogItem[]) => void;
 }) {
+  // Every skill any staff member lists, alphabetized — the picker's options.
+  const skillOptions = Array.from(new Set(providers.flatMap((p) => p.skills))).sort();
+  // Names of staff who have all of a service's required skills, mirroring the
+  // backend rule (provider_can_perform) so the table can warn when nobody does.
+  function qualifiedStaff(required: string[]): string[] {
+    return providers
+      .filter((p) => required.every((skill) => p.skills.includes(skill)))
+      .map((p) => p.name);
+  }
   const [services, setServices] = useState<ServiceCatalogItem[]>(initialServices);
   const [saving, setSaving] = useState<string | null>(null);
   const [synced, setSynced] = useState(false);
@@ -227,11 +295,13 @@ function ServicesTab({
   const [editDuration, setEditDuration] = useState(60);
   const [editMin, setEditMin] = useState("");
   const [editMax, setEditMax] = useState("");
+  const [editSkills, setEditSkills] = useState<string[]>([]);
   const [showAdd, setShowAdd] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDuration, setNewDuration] = useState(60);
   const [newMin, setNewMin] = useState("");
   const [newMax, setNewMax] = useState("");
+  const [newSkills, setNewSkills] = useState<string[]>([]);
 
   function startEdit(svc: ServiceCatalogItem) {
     setEditId(svc.id);
@@ -239,6 +309,7 @@ function ServicesTab({
     setEditDuration(svc.duration_min);
     setEditMin(svc.price_range_min?.toString() ?? "");
     setEditMax(svc.price_range_max?.toString() ?? "");
+    setEditSkills(svc.required_skills_json ?? []);
   }
 
   async function afterMutation() {
@@ -257,6 +328,7 @@ function ServicesTab({
         duration_min: editDuration,
         price_range_min: editMin ? parseFloat(editMin) : null,
         price_range_max: editMax ? parseFloat(editMax) : null,
+        required_skills_json: editSkills,
       });
       setServices((prev) => {
         const next = prev.map((s) => (s.id === id ? updated : s));
@@ -294,6 +366,7 @@ function ServicesTab({
         duration_min: newDuration,
         price_range_min: newMin ? parseFloat(newMin) : null,
         price_range_max: newMax ? parseFloat(newMax) : null,
+        required_skills_json: newSkills,
       });
       setServices((prev) => {
         const next = [...prev, created];
@@ -304,6 +377,7 @@ function ServicesTab({
       setNewDuration(60);
       setNewMin("");
       setNewMax("");
+      setNewSkills([]);
       setShowAdd(false);
       await afterMutation();
     } finally {
@@ -330,7 +404,9 @@ function ServicesTab({
         </div>
         <p className="mt-1 text-xs text-slate-500">
           Each service&apos;s duration sets how long the appointment blocks on the
-          calendar when booking mode is &ldquo;Book on a calendar.&rdquo;
+          calendar when booking mode is &ldquo;Book on a calendar.&rdquo; &ldquo;Who can
+          do it&rdquo; limits which staff the AI books: only people with every selected
+          skill. Leave it empty and anyone can.
         </p>
       </CardHeader>
       <CardContent className="p-0">
@@ -340,6 +416,7 @@ function ServicesTab({
               <th className="px-5 py-3 font-medium">Name</th>
               <th className="px-5 py-3 font-medium">Duration</th>
               <th className="px-5 py-3 font-medium">Price range</th>
+              <th className="px-5 py-3 font-medium">Who can do it</th>
               <th className="px-5 py-3 font-medium"></th>
             </tr>
           </thead>
@@ -384,6 +461,13 @@ function ServicesTab({
                     </div>
                   </td>
                   <td className="px-5 py-2">
+                    <SkillPicker
+                      options={skillOptions}
+                      selected={editSkills}
+                      onChange={setEditSkills}
+                    />
+                  </td>
+                  <td className="px-5 py-2">
                     <div className="flex gap-2">
                       <button
                         onClick={() => saveEdit(svc.id)}
@@ -409,6 +493,18 @@ function ServicesTab({
                     {svc.price_range_min != null && svc.price_range_max != null
                       ? `$${svc.price_range_min}–$${svc.price_range_max}`
                       : "—"}
+                  </td>
+                  <td className="px-5 py-3 text-slate-600">
+                    {(svc.required_skills_json ?? []).length === 0 ? (
+                      "Anyone"
+                    ) : qualifiedStaff(svc.required_skills_json).length === 0 ? (
+                      <span className="text-amber-700">
+                        No staff has {svc.required_skills_json.map(skillLabel).join(" + ")}, so
+                        the AI can&apos;t book this
+                      </span>
+                    ) : (
+                      qualifiedStaff(svc.required_skills_json).join(", ")
+                    )}
                   </td>
                   <td className="px-5 py-3">
                     {live && (
@@ -472,6 +568,9 @@ function ServicesTab({
                       className="w-20 rounded border border-slate-300 px-2 py-1 text-sm"
                     />
                   </div>
+                </td>
+                <td className="px-5 py-2">
+                  <SkillPicker options={skillOptions} selected={newSkills} onChange={setNewSkills} />
                 </td>
                 <td className="px-5 py-2">
                   <div className="flex gap-2">
@@ -540,6 +639,11 @@ function AvailabilityTab({
   );
   const [saving, setSaving] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  // Each staff member's skills as the owner types them: comma-separated text
+  // keyed by provider id. Saved with the schedule; services can require them.
+  const [skillsText, setSkillsText] = useState<Record<string, string>>(
+    Object.fromEntries(initialProviders.map((p) => [p.id, p.skills.map(skillLabel).join(", ")]))
+  );
 
   // Booking mode — single source of truth for how the AI handles scheduling.
   // Maps 1:1 to the radio options below. New businesses default to "none".
@@ -682,13 +786,19 @@ function AvailabilityTab({
         if (r.start < r.end) slots.push({ weekday: d, start_time: r.start, end_time: r.end });
       }
     }
+    const typedSkills = (skillsText[providerId] ?? "").split(",");
     try {
-      const availability = await api.replaceProviderAvailability(providerId, slots);
+      const [availability, skills] = await Promise.all([
+        api.replaceProviderAvailability(providerId, slots),
+        api.replaceProviderSkills(providerId, typedSkills),
+      ]);
       onProvidersChange(
         initialProviders.map((provider) =>
-          provider.id === providerId ? { ...provider, availability } : provider
+          provider.id === providerId ? { ...provider, availability, skills } : provider
         )
       );
+      // Show the cleaned form (trimmed, lowercased, no repeats) the API saved.
+      setSkillsText((prev) => ({ ...prev, [providerId]: skills.map(skillLabel).join(", ") }));
       setSaved(providerId);
       setTimeout(() => setSaved(null), 2000);
     } finally {
@@ -919,11 +1029,28 @@ function AvailabilityTab({
                             disabled={saving === provider.id}
                             className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-50"
                           >
-                            {saving === provider.id ? "Saving…" : "Save schedule"}
+                            {saving === provider.id ? "Saving…" : "Save"}
                           </button>
                         </div>
                       )}
                     </div>
+                    <label className="mt-3 flex flex-col gap-1 text-sm">
+                      <span className="text-xs font-medium text-slate-600">
+                        Skills (comma-separated, e.g. &ldquo;dry eye, glaucoma&rdquo;)
+                      </span>
+                      <input
+                        value={skillsText[provider.id] ?? ""}
+                        onChange={(e) =>
+                          setSkillsText((prev) => ({ ...prev, [provider.id]: e.target.value }))
+                        }
+                        disabled={!live}
+                        placeholder="None yet"
+                        className="rounded border border-slate-200 px-2 py-1 text-sm disabled:bg-slate-50 disabled:text-slate-400"
+                      />
+                      <span className="text-xs text-slate-400">
+                        Services can require these under Services &amp; Pricing.
+                      </span>
+                    </label>
                     <div className="mt-3 space-y-3">
                       {WEEKDAY_LABELS.map((label, dayIndex) => {
                         const ranges = schedules[provider.id]?.[dayIndex] ?? [];

@@ -170,7 +170,7 @@ completely separate.
 | `messages` | The individual turns inside a conversation (each customer / AI / owner utterance). |
 | `leads` | A captured service request — the intake record ("customer X wants service Y"). |
 | `service_catalog_items` | The services a business offers (name, price range, duration). |
-| `providers` | The people/resources who do the work (e.g. technicians) and can be booked. |
+| `providers` | The people/resources who do the work (e.g. technicians) and can be booked. `skills_json` lists what each can do; a service's `required_skills_json` limits who is offered for it (`provider_can_perform()`; empty = anyone). |
 | `provider_availability` | Each provider's weekly working hours. |
 | `bookings` | A scheduled appointment — a lead that got a real time on the calendar. |
 | `followups` | A planned outreach (reminder, missed-call recovery). Table + review API exist; automatic sending is not built (V1.5). |

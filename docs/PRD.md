@@ -295,8 +295,8 @@ Port-in (full number takeover) deferred to V1.1.
 - Multi-location management
 - Vertical-specific compliance (HIPAA, conflict checks)
 - Generic agent builder / marketplace
-- CRM replacement features (campaigns, pipelines, custom fields)
-- Email channel (chat + phone + SMS is enough)
+- CRM replacement features (pipelines, tags, custom fields, drip sequences/automations). A contact list and one-off email campaigns are in scope as of 2026-11-16: see `docs/plans/contacts-and-campaigns.md`
+- Email as a general customer channel (chat + phone + SMS is enough). Exception: replies to a campaign email go to the AI (same plan, M5)
 - Lead scoring
 - Per-document agent permissions (one shared knowledge base, simple on/off toggle)
 
@@ -525,4 +525,4 @@ ROI framing on every pricing page: "One recovered $400 service call pays for Ava
 
 ## 18. Non-goals — restated for clarity
 
-Avansa is **not** a CRM. Not a website builder. Not an SEO product. Not a payment processor. Not a marketing automation platform. Not GoHighLevel. We will say "no" to scope creep from these adjacencies until the front-office wedge is dominant.
+Avansa is **not** a CRM replacement: a contact list over the customers the front office already handles is fine (2026-11-16), but no pipelines, tags, custom fields or automations. Not a website builder. Not an SEO product. Not a payment processor. Not a marketing automation platform: one-off email campaigns that bring past customers back to book are in scope, journeys, newsletters and marketing texts are not. Not GoHighLevel. We will say "no" to scope creep from these adjacencies until the front-office wedge is dominant.

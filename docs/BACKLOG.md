@@ -584,11 +584,18 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     a stale thread. Note this is *within-session* continuity only; recognizing a
     returning customer across sessions is item 6. Found 2026-07-26.
 21. **Provider assignment is an accident of sort order, and ignores skills** —
-    **(b) and (c) SHIPPED 2026-11-15:** when several providers are free at a
+    **(a) SHIPPED 2026-11-16:** services carry `required_skills_json` (owner
+    picks from staff skills in Settings → Services & Pricing; empty = anyone,
+    the default for every existing service). Both availability adapters
+    drop providers without every required skill via `provider_can_perform()`,
+    and `create_booking` re-checks through the same path. Staff skills are
+    editable under Appointment Booking; onboarding specs take
+    `required_skills`. **(b) and (c) SHIPPED 2026-11-15:** when several providers are free at a
     time, the one with the fewest booked minutes that day is offered, and
     provider id breaks a remaining tie (`_dedupe_slots_by_time`,
     `_booked_minutes_by_provider_day` in `booking_tools.py`). **(a) skill
-    filtering is still open and blocked on a data decision:** services list
+    filtering was blocked on a data decision (resolved above: a new field
+    rather than reusing roles):** services list
     *roles* in `resources_required_json` (`["technician"]`,
     `["chiropractor"]`) while providers list *skills* in `skills_json`
     (`["chiropractic", "acupuncture"]`); the two vocabularies never match,
@@ -765,6 +772,7 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     point if this gets built, and depends on #27 (email channel) existing
     first either way.
 30. **Customers tab / lighter CRM surface.** Raised by a prospect (2026-09-28)
+    **Planned 2026-11-16 in `docs/plans/contacts-and-campaigns.md` (M1); that plan supersedes this entry.**
     who wants a place to see all their customers, not just leads/bookings
     derived from conversations. **Direct tension with this repo's own stated
     scope**: `CLAUDE.md` working principle #1 and PRD §18 both explicitly
@@ -1109,7 +1117,7 @@ Not fixed yet — each is either a product decision or larger than a demo-day fi
   assertion fails. Fix the test, not the tool: pin "now" to a weekday morning
   in the business's timezone (both `booking_tools` and the native adapter read
   `datetime.now`), or seed a time window that can't run out today.
-- **Calendar mode offers any provider for any service** (found 2026-10-02
+- **SHIPPED 2026-11-16 (see #21a):** **Calendar mode offers any provider for any service** (found 2026-10-02
   onboarding ACE Wellness). `get_availability` in both native adapters
   (`app/agents/adapters/native.py` and `app/adapters/booking/native.py`, which
   duplicate the provider query) loads *every* provider of the business. It
@@ -1376,6 +1384,8 @@ another dev business, provision it a line again from the admin page.
   settings. Remove it from both.
 
 ## Feature requests (not yet scoped)
+
+- **Terms: the business is the sender of campaign email** (P2, before M6 of `docs/plans/contacts-and-campaigns.md` ships). Add to `web/landing/terms.html` that each business is the sender and responsible for its campaign content. That file is on the "Must not change" list in `tasks/home-page.md` (Google/Twilio have it on file), so check that list before editing.
 
 Ideas from the founder that aren't in PRD V1 scope. Each needs sign-off and a
 PRD entry before any build work.
@@ -1669,6 +1679,7 @@ PRD entry before any build work.
     and when to stop; whether it applies to non-emergencies at all.
 
 - **Customer list the owner can view and edit** (requested 2026-10-01).
+  **Planned 2026-11-16 in `docs/plans/contacts-and-campaigns.md`; that plan supersedes this entry (Lapsed status dropped).**
   **Same ask as #30 (Customers tab), treat as one item.** This entry adds
   editing, a derived lifecycle status, and the open questions below. A
   `/customers` page listing each business's customers (name, phone, email,
@@ -1767,7 +1778,8 @@ PRD entry before any build work.
   Position this narrowly as *bringing past customers back to book*, not
   general marketing (no drag-and-drop journeys, no newsletters, no lead
   scoring).
-  **Not legal advice: have counsel review the consent design before launch.**
+  **Planned 2026-11-16 in `docs/plans/contacts-and-campaigns.md`; that plan supersedes this entry: email-only, one send at a time, and its "Consent rules" replace the design below where they differ.**
+  David chose to skip a legal review (2026-11-16); the plan's consent rules are deliberately conservative instead.
 
   *Industry terms:* "database reactivation" (DBR, standard in GoHighLevel
   and agency tooling), "win-back campaign" (lapsed customers), "service

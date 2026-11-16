@@ -12,6 +12,7 @@ from app.models import Provider, ProviderAvailability
 from app.schemas import (
     ProviderAvailabilityRead,
     ProviderAvailabilityUpdate,
+    ProviderSkillsUpdate,
     ProviderWithAvailability,
 )
 
@@ -50,6 +51,7 @@ async def list_providers(
             "id": p.id,
             "business_id": p.business_id,
             "name": p.name,
+            "skills": p.skills_json if isinstance(p.skills_json, list) else [],
             "availability": avail_by_provider.get(p.id, []),
         }
         for p in providers
@@ -88,3 +90,30 @@ async def replace_provider_availability(
         .order_by(ProviderAvailability.weekday)
     )
     return list(result.scalars().all())
+
+
+@router.put("/{provider_id}/skills", response_model=list[str])
+async def replace_provider_skills(
+    provider_id: UUID,
+    payload: ProviderSkillsUpdate,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[str]:
+    """Replace a provider's skill tags (Settings → Appointment Booking).
+
+    Services can require skills (ServiceCatalogItem.required_skills_json), and
+    the AI only offers a provider for a service when they have all of them, so
+    this list decides who can be booked for what.
+
+    Returns:
+        The saved skill tags in canonical form ("Dry Eye" → "dry_eye"), de-duplicated.
+
+    Raises:
+        404 when the provider doesn't exist or belongs to another business.
+    """
+    provider = await db.get(Provider, provider_id)
+    if provider is None or provider.business_id != user.business_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
+    provider.skills_json = payload.skills
+    await db.flush()
+    return payload.skills

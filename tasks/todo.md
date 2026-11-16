@@ -1,3 +1,16 @@
+# Todo — Contacts and email campaigns (planned 2026-11-16)
+
+Plan: `docs/plans/contacts-and-campaigns.md`. Checkpoint with David after M1, M3, M4.
+
+- [ ] M1 Contacts page (checkpoint)
+- [ ] M2 Caller-type tagging
+- [ ] M3 Lead outcomes: Won / Lost (checkpoint)
+- [ ] M4 CSV import and duplicate matching (checkpoint)
+- [ ] M5 Email sending (Resend; mirror avansa-assistant's inbound + events webhooks)
+- [ ] M6 Email campaigns
+
+---
+
 # Todo — overnight fixes (2026-11-15, full run-through, merge on green)
 
 David asked for every high-priority non-CRM fix except the tool-call viewer
@@ -13,7 +26,7 @@ David asked for every high-priority non-CRM fix except the tool-call viewer
 - [x] Prompt: no "saved" without a saving tool; no invented scope (PR #97); evals 12/12 and 8/8; all 10 Vapi assistants redeployed, drift clean
 - [x] Google Calendar blocks respected in availability (PR #98)
 - [x] Least-busy technician offered (PR #99)
-- [ ] Skill filtering (#21a): needs David's decision on where a service's required skill lives
+- [x] Skill filtering (#21a): `required_skills_json` on services, picked from staff skills in Settings (2026-11-16)
 - [ ] Live transfer real-call test (BACKLOG P1): needs David's phone
 - [ ] Sunday "next week"/"later" date bug (BACKLOG P2, found tonight)
 

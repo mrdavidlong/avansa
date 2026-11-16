@@ -54,6 +54,8 @@ export interface ServiceCatalogItem {
   price_range_min: number | null;
   price_range_max: number | null;
   intake_schema_json: Record<string, unknown>;
+  // Skill tags a staff member needs to be booked for this service; [] = anyone.
+  required_skills_json: string[];
 }
 
 export interface ProviderAvailability {
@@ -68,6 +70,8 @@ export interface Provider {
   id: string;
   business_id: string;
   name: string;
+  // Skill tags this staff member performs, e.g. ["dry_eye"].
+  skills: string[];
   availability: ProviderAvailability[];
 }
 
@@ -545,6 +549,7 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
       duration_min: number;
       price_range_min?: number | null;
       price_range_max?: number | null;
+      required_skills_json?: string[];
     }) =>
       request<ServiceCatalogItem>("/api/v1/services", {
         method: "POST",
@@ -558,6 +563,7 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
         duration_min?: number;
         price_range_min?: number | null;
         price_range_max?: number | null;
+        required_skills_json?: string[];
       }
     ) =>
       request<ServiceCatalogItem>(`/api/v1/services/${id}`, {
@@ -578,6 +584,13 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
         `/api/v1/providers/${providerId}/availability`,
         { method: "PUT", body: JSON.stringify({ slots }) }
       ),
+
+    // Replaces the staff member's whole skills list; returns the cleaned tags.
+    replaceProviderSkills: (providerId: string, skills: string[]) =>
+      request<string[]>(`/api/v1/providers/${providerId}/skills`, {
+        method: "PUT",
+        body: JSON.stringify({ skills }),
+      }),
 
     getMe: () =>
       request<{
