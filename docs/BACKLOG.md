@@ -765,6 +765,7 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     point if this gets built, and depends on #27 (email channel) existing
     first either way.
 30. **Customers tab / lighter CRM surface.** Raised by a prospect (2026-09-28)
+    **Planned 2026-11-16 in `docs/plans/contacts-and-campaigns.md` (M1); that plan supersedes this entry.**
     who wants a place to see all their customers, not just leads/bookings
     derived from conversations. **Direct tension with this repo's own stated
     scope**: `CLAUDE.md` working principle #1 and PRD §18 both explicitly
@@ -1377,6 +1378,8 @@ another dev business, provision it a line again from the admin page.
 
 ## Feature requests (not yet scoped)
 
+- **Terms: the business is the sender of campaign email** (P2, before M6 of `docs/plans/contacts-and-campaigns.md` ships). Add to `web/landing/terms.html` that each business is the sender and responsible for its campaign content. That file is on the "Must not change" list in `tasks/home-page.md` (Google/Twilio have it on file), so check that list before editing.
+
 Ideas from the founder that aren't in PRD V1 scope. Each needs sign-off and a
 PRD entry before any build work.
 
@@ -1657,6 +1660,7 @@ PRD entry before any build work.
     and when to stop; whether it applies to non-emergencies at all.
 
 - **Customer list the owner can view and edit** (requested 2026-10-01).
+  **Planned 2026-11-16 in `docs/plans/contacts-and-campaigns.md`; that plan supersedes this entry (Lapsed status dropped).**
   **Same ask as #30 (Customers tab), treat as one item.** This entry adds
   editing, a derived lifecycle status, and the open questions below. A
   `/customers` page listing each business's customers (name, phone, email,
@@ -1755,7 +1759,8 @@ PRD entry before any build work.
   Position this narrowly as *bringing past customers back to book*, not
   general marketing (no drag-and-drop journeys, no newsletters, no lead
   scoring).
-  **Not legal advice: have counsel review the consent design before launch.**
+  **Planned 2026-11-16 in `docs/plans/contacts-and-campaigns.md`; that plan supersedes this entry: email-only, one send at a time, and its "Consent rules" replace the design below where they differ.**
+  David chose to skip a legal review (2026-11-16); the plan's consent rules are deliberately conservative instead.
 
   *Industry terms:* "database reactivation" (DBR, standard in GoHighLevel
   and agency tooling), "win-back campaign" (lapsed customers), "service
