@@ -5,7 +5,7 @@
 2026-11-16. The decisions below are Claude's recommendations, which David
 accepted ("go with your rec"); he can override any of them.
 
-**Build status:** M1, M2 and M3 built 2026-11-16 (M2 without returning-caller
+**Build status:** M1–M4 built 2026-11-16 (M2 without returning-caller
 recognition, deferred to BACKLOG) (see "Decisions made while building").
 David chose a full run on 2026-11-16: every milestone merges once tests and
 CI pass, no checkpoints.
@@ -524,4 +524,37 @@ explain. Each entry: the decision, then why.
   left for a deliberate decision.
 - **Last job** is the later of the last completed booking and the last lead
   marked Completed, since most jobs never touch our calendar.
+
+### M4
+
+- **Preview and import are two calls with the same file**, both running the
+  same matching (`plan_import`), so the preview is exactly what happens.
+  Nothing is stored between them: no half-finished imports to clean up.
+- **The file is parsed on the server** with Python's `csv` module (UTF-8 with
+  Excel's BOM, falling back to Latin-1), not in the browser: no new
+  dependency, and one parser for preview and import. Limits: 5 MB, 10,000 rows.
+- **Columns map themselves** from common header names (including separate
+  first/last name columns); the owner can change any of them.
+- **Matching** as planned: same email, or same phone with a compatible name
+  (the AI's own `names_compatible`), is the same person; same phone with a
+  different name is a possible duplicate. A person listed twice in the file
+  is added once.
+- **Possible duplicates are added as separate people by default**, with one
+  switch to skip them all instead of a per-row choice. Same number with a
+  different name is usually a household, and that's how the AI already
+  treats it; a per-row choice for a 2,000-row file would be tedious.
+- **Updates only fill empty fields** and are recorded in the contact's edit
+  history as the owner's edits. An AI-met contact keeps `source =
+  conversation` even when the import fills it in.
+- **"Everyone in this file is a past customer" is on by default**: a customer
+  list is what owners upload. It gives the Customer badge; a last service date
+  column, if any, feeds Last job.
+- **The consent record** is the `contact_imports` row with the exact
+  confirmation text, the uploader and time. The import refuses to run
+  without it.
+- **Merge is owner-only** and picks each field side by side; empty fields are
+  filled from the other contact automatically; conversations, leads,
+  bookings and edit history move over; flags carry (confirmed real, past
+  customer, latest service date). The merge screen warns when a phone stops
+  matching future calls.
 

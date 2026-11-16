@@ -22,7 +22,7 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -119,8 +119,10 @@ def _stage_expression() -> ColumnElement[str | None]:
 
 def _is_customer_expression() -> ColumnElement[bool]:
     """True for the Customer badge: work completed (a booking or a lead marked
-    Completed), or they told the AI they're a past customer."""
+    Completed), they told the AI they're a past customer, or the owner's
+    import said so."""
     return or_(
+        Customer.is_past_customer.is_(True),
         exists().where(Booking.customer_id == Customer.id, Booking.status == "completed"),
         exists().where(Lead.customer_id == Customer.id, Lead.stage == "completed"),
         exists().where(
@@ -156,6 +158,16 @@ def _is_filtered_expression() -> ColumnElement[bool]:
     )
 
 
+def _latest_of(first: Any, second: Any) -> Any:
+    """SQL for the later of two nullable timestamps (NULL only when both are)."""
+    return case(
+        (first.is_(None), second),
+        (second.is_(None), first),
+        (first >= second, first),
+        else_=second,
+    )
+
+
 def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
     """One row per contact of `business_id`, with the derived columns the list uses.
 
@@ -166,7 +178,7 @@ def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
 
     Returns:
         A SQLAlchemy subquery with columns id, name, phone, email, address,
-        created_at, stage, stage_changed_at (when their latest lead's stage
+        created_at, source, stage, stage_changed_at (when their latest lead's stage
         last changed), lost_reason (their latest lead's, when Lost),
         is_customer, is_filtered, last_contact_at, last_job_at, latest_service.
     """
@@ -175,8 +187,9 @@ def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
         .where(Conversation.customer_id == Customer.id)
         .scalar_subquery()
     )
-    # Last job: the later of their last completed booking and the last lead the
-    # owner marked Completed (most jobs never touch our calendar).
+    # Last job: the latest of their last completed booking, the last lead the
+    # owner marked Completed (most jobs never touch our calendar), and the last
+    # service date from the owner's imported list.
     last_completed_booking = (
         select(func.max(Booking.start_time))
         .where(Booking.customer_id == Customer.id, Booking.status == "completed")
@@ -187,11 +200,8 @@ def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
         .where(Lead.customer_id == Customer.id, Lead.stage == "completed")
         .scalar_subquery()
     )
-    last_job_at = case(
-        (last_completed_lead.is_(None), last_completed_booking),
-        (last_completed_booking.is_(None), last_completed_lead),
-        (last_completed_booking >= last_completed_lead, last_completed_booking),
-        else_=last_completed_lead,
+    last_job_at = _latest_of(
+        _latest_of(last_completed_booking, last_completed_lead), Customer.last_service_at
     )
     stmt: Select[Any] = select(
         Customer.id,
@@ -200,6 +210,7 @@ def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
         Customer.email,
         Customer.address,
         Customer.created_at,
+        Customer.source,
         _stage_expression().label("stage"),
         _latest_lead_column(Lead.stage_changed_at).label("stage_changed_at"),
         _latest_lead_column(Lead.lost_reason).label("lost_reason"),
@@ -450,3 +461,78 @@ async def delete_contact(db: AsyncSession, customer: Customer, now: datetime | N
     await db.flush()
     # No name or number in the log: the person asked to be forgotten.
     log.info("contacts.deleted", business_id=str(business_id), customer_id=str(customer_id))
+
+
+# The fields an owner picks between when merging two contacts.
+MERGE_FIELDS: tuple[str, ...] = ("name", "phone", "email", "address")
+
+
+class ContactMergeError(ValueError):
+    """Two contacts that can't be merged (the same one, or another business's)."""
+
+
+async def merge_contacts(
+    db: AsyncSession,
+    keep: Customer,
+    merge_in: Customer,
+    take_from_other: set[str],
+    editor: Editor,
+) -> None:
+    """Fold `merge_in` into `keep`, then delete `merge_in`.
+
+    For duplicates the import's matching couldn't catch (a call from one
+    number, a chat with another). The owner picks each field's value side by
+    side rather than "newest wins". Everything about `merge_in` moves to
+    `keep`: conversations, leads, bookings and edit history. Flags carry over
+    if either had them (confirmed real, past customer, latest service date).
+    The phone that isn't kept stops matching future calls (the page says so);
+    SMS opt-outs are keyed on numbers, so none is lost.
+
+    Args:
+        db: The session; flushed, not committed.
+        keep: The contact that stays (already checked to be the caller's tenant).
+        merge_in: The contact folded in and deleted.
+        take_from_other: Fields (from MERGE_FIELDS) whose value comes from
+            `merge_in`; every other field keeps `keep`'s value, except that an
+            empty field on `keep` takes `merge_in`'s value.
+        editor: Who merged (recorded in the edit history for changed fields).
+
+    Raises:
+        ContactMergeError: the same contact twice, or two different businesses.
+    """
+    if keep.id == merge_in.id:
+        raise ContactMergeError("Pick a different contact to merge with.")
+    if keep.business_id != merge_in.business_id:
+        raise ContactMergeError("Contact not found.")
+    changes: dict[str, tuple[str | None, str | None]] = {}
+    for field_name in MERGE_FIELDS:
+        current = getattr(keep, field_name)
+        other = getattr(merge_in, field_name)
+        new_value = other if (field_name in take_from_other or not current) and other else current
+        if new_value != current:
+            changes[field_name] = (current, new_value)
+
+    for model in (Conversation, Lead, Booking, ContactEdit):
+        await db.execute(
+            update(model)
+            .where(model.customer_id == merge_in.id)
+            .values(customer_id=keep.id)
+            .execution_options(synchronize_session=False)
+        )
+    keep.confirmed_real_at = keep.confirmed_real_at or merge_in.confirmed_real_at
+    keep.is_past_customer = keep.is_past_customer or merge_in.is_past_customer
+    if merge_in.last_service_at and (
+        keep.last_service_at is None or merge_in.last_service_at > keep.last_service_at
+    ):
+        keep.last_service_at = merge_in.last_service_at
+    merged_id = merge_in.id
+    await db.delete(merge_in)
+    await db.flush()
+    # Set after the other contact is gone, so a phone or email moving across
+    # never exists on two contacts at once.
+    for field_name, (_old, new_value) in changes.items():
+        setattr(keep, field_name, new_value)
+    if changes:
+        await record_contact_edits(db, keep, changes, editor)
+    await db.flush()
+    log.info("contacts.merged", customer_id=str(keep.id), merged_id=str(merged_id))

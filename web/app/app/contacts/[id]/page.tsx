@@ -15,6 +15,7 @@ import {
 } from "../contact-format";
 import { ContactEditor } from "./contact-editor";
 import { DeleteContact } from "./delete-contact";
+import { MergeContact } from "./merge-contact";
 import { ConfirmRealContact } from "./confirm-real";
 
 const channelLabel: Record<string, string> = { chat: "Web chat", phone: "Call", sms: "Text" };
@@ -126,6 +127,8 @@ export default async function ContactPage({ params }: { params: { id: string } }
               )}
             </CardContent>
           </Card>
+
+          <MergeContact contact={contact} />
 
           <DeleteContact contactId={contact.id} blockedByUpcomingBooking={hasUpcomingBooking} />
         </div>

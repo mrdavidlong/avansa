@@ -119,6 +119,14 @@ export default async function ContactsPage({
       <PageHeader
         title="Contacts"
         description="Everyone your front office has talked to, and how far their latest request got."
+        action={
+          <Link
+            href="/contacts/import"
+            className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Import contacts
+          </Link>
+        }
       />
 
       {list === null ? (
@@ -212,7 +220,7 @@ export default async function ContactsPage({
                   ? "Nothing filtered out."
                   : filters.q || filters.stage || filters.customersOnly || filters.quoteWaiting
                   ? "No contacts match these filters."
-                  : "No contacts yet. Everyone who calls, texts or chats with your AI receptionist shows up here."}
+                  : "No contacts yet. Everyone who calls, texts or chats with your AI receptionist shows up here, or import your existing customer list."}
               </p>
             ) : (
               <div className="overflow-x-auto">
