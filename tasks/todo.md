@@ -1,3 +1,16 @@
+# Todo — Contacts and email campaigns (planned 2026-11-16)
+
+Plan: `docs/plans/contacts-and-campaigns.md`. Checkpoint with David after M1, M3, M4.
+
+- [ ] M1 Contacts page (checkpoint)
+- [ ] M2 Caller-type tagging
+- [ ] M3 Lead outcomes: Won / Lost (checkpoint)
+- [ ] M4 CSV import and duplicate matching (checkpoint)
+- [ ] M5 Email sending (provider + domain decisions first)
+- [ ] M6 Email campaigns
+
+---
+
 # Todo — overnight fixes (2026-11-15, full run-through, merge on green)
 
 David asked for every high-priority non-CRM fix except the tool-call viewer
