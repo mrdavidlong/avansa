@@ -1,7 +1,7 @@
 # Plan: Contacts and customer email campaigns
 
 **Status: planned 2026-11-16, nothing built yet.** Designed with David over
-2026-11-15/16, reviewed against the code and industry practice on
+2026-11-15/16, reviewed twice against the code and industry practice on
 2026-11-16. The decisions below are Claude's recommendations, which David
 accepted ("go with your rec"); he can override any of them.
 
@@ -69,6 +69,21 @@ One pill per row in the list.
 "Completed" rather than "Job done" so it reads right for a dental cleaning
 or a massage too (vertical-neutral).
 
+**Exact rules:**
+- The stage comes from the contact's **most recent lead**. Contacted only
+  means they have never had a lead; a past customer who calls with a
+  question keeps their last stage.
+- Stored on the lead by extending `Lead.stage` (today `new | qualified |
+  booked`) with `quoted | completed | lost`, plus a `lost_reason`. `new`
+  and `qualified` both show as **Lead**. One field, so the Leads page and
+  Contacts can't disagree.
+- A booking cancelled or marked no-show moves its lead back to **Lead**.
+- Marking a lead Completed also marks its booking completed, and marking a
+  booking completed marks its lead Completed, so the two never disagree.
+- Taps don't trigger any message to the customer. Review requests and quote
+  follow-up texts exist only as follow-up kinds today (nothing creates them
+  automatically), and automatic texts to customers stay out of this plan.
+
 **Why owner taps:** in `none`, `preferred_time` and `booking_link` modes the
 job never touches our calendar, and nothing sets `Booking.status =
 "completed"` automatically even in `calendar` mode. Without taps, most
@@ -119,6 +134,15 @@ them (e.g. "Price" losses for a seasonal offer).
   to a contact as soon as we know a phone number (caller ID or SMS) or a
   name, using the same phone + compatible-name matching `lead_tools` already
   uses. Web chats with neither stay contact-less.
+- **M1 and M2 go out to owners together.** Once every call makes a contact,
+  robocalls show up as Contacted until M2 filters them. M1 can merge and be
+  reviewed on its own, but the nav link stays hidden (a setting, off by
+  default) until M2 is live.
+- **Delete a contact** (owner-only), for "please delete my information"
+  requests: removes the contact and their conversations, leads and bookings.
+  SMS opt-outs and email unsubscribes are keyed on the number or address,
+  not the contact, so they survive the delete and the person is never
+  texted or emailed again by mistake. Confirm before deleting; logged.
 - `GET /api/v1/contacts` (search; stage, Customer and source filters with
   counts; sort by last contact or last job) and `GET /api/v1/contacts/{id}`
   (the contact plus their conversations, leads and bookings). Built over the
@@ -150,9 +174,14 @@ them (e.g. "Price" losses for a seasonal offer).
 - **Caller type per conversation:** `prospect`, `existing_customer`, `spam`,
   `vendor`, `wrong_number`, `job_seeker`, or `unsure`. Scored at the end of
   every conversation by piggybacking on the existing per-conversation
-  sentiment pass (`app/agents/sentiment.py`, which already runs at Vapi
-  end-of-call). Not on the lead summary: summaries only exist for
-  conversations with a lead, and spam calls never have one. Stored in a real
+  sentiment pass (`app/agents/sentiment.py`). Not on the lead summary:
+  summaries only exist for conversations with a lead, and spam calls never
+  have one. **Calls** are scored at Vapi end-of-call, as sentiment is today.
+  **Chats and texts** are only scored today when someone opens the
+  conversation (`conversations.py`), so an unopened spam chat would never be
+  tagged. M2 adds a scheduler job (`scheduled_tasks`) that scores a chat or
+  text thread 30 minutes after its last message, rescheduled on each new
+  message. Stored in a real
   column, not `state_json`, because the list filters on it.
 - A contact is Filtered only when **all** their conversations are spam,
   vendor, wrong number or job seeker; `unsure` counts as real.
@@ -163,7 +192,10 @@ them (e.g. "Price" losses for a seasonal offer).
   for details it has. Only on an exact phone match with one contact; with
   several contacts on one number (a household), it confirms who's calling
   first. The AI never reads out an address or past job before the caller
-  confirms who they are.
+  confirms who they are. For calls, the context goes in through the
+  `assistant-request` webhook that already renders each call's assistant
+  (`api/v1/vapi.py`), so the lookup must stay one indexed query to keep
+  call pickup fast.
 - Both parts change the prompt: add eval cases (spam call, vendor pitch,
   wrong number, job seeker, returning customer, household number) to the
   golden set, and redeploy every live Vapi assistant on merge.
@@ -174,12 +206,13 @@ them (e.g. "Price" losses for a seasonal offer).
 
 - One-tap buttons on the lead page and the leads list. Lost asks for a
   reason (the list above).
-- Taps never undo facts: a booking on our calendar still shows as Booked,
-  and the owner can move a stage back (a "Lost" customer who calls back
-  becomes a new Lead on a new request, not an edited old one).
+- The owner can change a tap (a mis-tap, or a Lost quote they won after
+  all). A Lost customer who calls back about something new gets a new lead,
+  so the old outcome stays on record.
 - **Quoted, no decision for 2+ days** gets its own filter, the follow-up
-  list ServiceTitan's playbook says to clear daily. It's what PRD §8.5's
-  quote follow-ups act on.
+  list ServiceTitan's playbook says to clear daily. The owner follows up
+  themselves; automatic quote follow-up texts (PRD §8.5, 24h/72h/7d) aren't
+  built and stay out of this plan, because they're texts to customers.
 - Feeds conversion numbers (leads → completed) into the Overview and the
   recovered-revenue report.
 - Done when: the owner can record what happened after the AI took the lead,
@@ -188,7 +221,9 @@ them (e.g. "Price" losses for a seasonal offer).
 ### M4 — CSV import and duplicates (checkpoint; migration, hold PR)
 
 - Upload a `.csv`, map columns (name, phone, email, address, optional last
-  service date), preview, import. Phones normalized to E.164.
+  service date), preview, import. Phones normalized to E.164. Up to 10,000
+  rows per file; rows that repeat inside the file itself are matched with
+  the same rules as below.
 - **Matching rules**, conservative because one phone often belongs to a
   household (the AI already lets several people share a number):
   - **Same email** (lowercased): the same person; update the existing
@@ -256,9 +291,13 @@ inventing new ones:
   it can't be guessed to inject mail into another business's Inbox. The AI's
   answer goes out from the same address with proper threading headers
   (`In-Reply-To`, `References`), so it lands in the same thread.
-- **Owner-approval mode applies** (PRD §11): while a business is in its
-  first-14-days approval mode, the AI drafts email replies and the owner
-  approves them; afterwards they send directly. The owner sees every thread
+- **The owner approves AI email replies at first** (PRD §11 asks for
+  owner-approval mode in a pilot's first 14 days). No business-wide
+  approval mode exists in the code today (only per-booking
+  `owner_approved_at` and the follow-up approve/dismiss queue), so M5 adds a
+  per-business "Approve AI email replies" setting, **on** by default, using
+  the follow-up queue's approve/dismiss pattern. The owner turns it off when
+  they trust it. The owner sees every thread
   in the Inbox and gets the usual alerts.
 - **Email in the prompt:** the agent needs an email branch (no "I'll text
   you," no spoken-style phrasing, sign-off with the business name). Eval
@@ -277,7 +316,10 @@ inventing new ones:
   draft it, and the owner always sees and approves the final text. Preview
   with the recipient count after unsubscribes and limits are applied, then
   send.
-- No schedules, sequences or automations: one send at a time.
+- No schedules, sequences or automations: one send at a time. The send
+  runs in the background through the scheduler, in Resend batches, so the
+  page doesn't wait and the quiet-hours rule can hold the rest for the next
+  morning.
 - Replies land in the Inbox and the AI answers and can book, using the
   business's booking mode as usual.
 - Guardrails from "Consent rules" below are enforced in code, not left to
@@ -346,6 +388,10 @@ For phone callers, a follow-up text where only a YES reply counts:
 | Duplicates | Email, or phone + compatible name; phone with a different name needs the owner | Households share phones |
 | Merge | Owner picks each field side by side | Survivorship beats "newest wins" |
 | Addresses | One per contact, no property layer | That's field-service software's job |
+| Stage storage | Extend `Lead.stage`, not a new field | One source of truth for Leads and Contacts |
+| Rollout | Contacts nav hidden until M2 is live | Otherwise robocalls fill the list |
+| Delete | Owner can delete a contact; opt-outs survive | Honors deletion requests without re-contacting anyone |
+| AI email replies | Owner approves at first, setting on by default | PRD §11; no approval mode exists yet |
 | Roles | Staff can view and edit contacts; import and campaigns are owner-only | Sending to the whole list is the owner's call |
 | Campaign channel | Email only | Consent; see above |
 | Legal review | Skipped (David, 2026-11-16) | Conservative rules above instead |
