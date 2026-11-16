@@ -127,7 +127,8 @@ export interface ContactRow {
   address: string | null;
   created_at: string;
   stage: ContactStage | null;
-  is_customer: boolean; // ever had work completed: the Customer badge
+  is_customer: boolean; // work completed, or said they're a past customer: the Customer badge
+  is_filtered: boolean; // hidden: all their conversations were spam, vendors, wrong numbers or job seekers
   last_contact_at: string | null; // when their most recent conversation started
   last_job_at: string | null; // start of their most recent completed booking
   latest_service: string | null; // service on their most recent lead
@@ -137,7 +138,8 @@ export interface ContactRow {
 export interface ContactList {
   contacts: ContactRow[];
   total: number; // matching the current filters, for paging
-  all_count: number; // every contact matching the search
+  all_count: number; // every visible contact matching the search
+  filtered_count: number; // contacts hidden as spam, vendors, wrong numbers, job seekers
   customer_count: number; // contacts with the Customer badge
   stage_counts: Record<ContactStage, number>;
 }
@@ -149,6 +151,8 @@ export interface ContactConversation {
   created_at: string;
   lead_id: string | null;
   escalation_status: string | null;
+  caller_type: string | null; // prospect | existing_customer | spam | vendor | wrong_number | job_seeker | unsure
+  caller_type_reason: string | null;
   message_count: number; // 0 once the 7-day transcript purge ran
 }
 
@@ -200,6 +204,7 @@ export interface ContactListParams {
   q?: string;
   stage?: ContactStage;
   customersOnly?: boolean;
+  filtered?: boolean; // list the hidden contacts instead
   sort?: ContactSort;
   limit?: number;
   offset?: number;
@@ -567,6 +572,7 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
       if (opts.q) params.set("q", opts.q);
       if (opts.stage) params.set("stage", opts.stage);
       if (opts.customersOnly) params.set("customers_only", "true");
+      if (opts.filtered) params.set("filtered", "true");
       if (opts.sort) params.set("sort", opts.sort);
       if (opts.limit) params.set("limit", String(opts.limit));
       if (opts.offset) params.set("offset", String(opts.offset));
@@ -581,6 +587,9 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
         method: "PATCH",
         body: JSON.stringify(data),
       }),
+
+    confirmRealContact: (id: string) =>
+      request<ContactDetail>(`/api/v1/contacts/${id}/confirm-real`, { method: "POST" }),
 
     deleteContact: (id: string) =>
       request<void>(`/api/v1/contacts/${id}`, { method: "DELETE" }),

@@ -25,6 +25,7 @@ from app.schemas import (
     ChatPolledMessage,
     ChatPollResponse,
 )
+from app.services.caller_type_jobs import schedule_chat_caller_type
 from app.services.takeover import POLL_OVERLAP, messages_after, note_visit_and_check_wait
 
 log = structlog.get_logger()
@@ -146,6 +147,8 @@ async def chat_message(
     db.add(inbound)
     await db.flush()
     saved_ids.append(str(inbound.id))
+    # Classify what kind of visitor this was once the chat goes quiet (Contacts M2).
+    await schedule_chat_caller_type(db, conversation)
 
     # A person has taken over this chat: the AI stays silent and their reply
     # reaches the widget through GET /chat/messages.

@@ -4,6 +4,8 @@
 - GET    /contacts/{id}    one contact with conversations, leads, bookings, edit history
 - PATCH  /contacts/{id}    owner or staff fixes name, phone, email, address
 - DELETE /contacts/{id}    owner deletes the contact and everything about them
+- POST   /contacts/{id}/confirm-real   "this is a real contact": un-hides
+  someone the caller-type filter hid
 
 Every query is scoped to the signed-in user's business; another business's
 contact id answers 404, the same as one that doesn't exist.
@@ -11,6 +13,7 @@ contact id answers 404, the same as one that doesn't exist.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -66,6 +69,7 @@ async def list_contacts_endpoint(
     q: str | None = None,
     stage: str | None = None,
     customers_only: bool = False,
+    filtered: bool = False,
     sort: str = "last_contact",
     limit: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(0, ge=0),
@@ -74,7 +78,9 @@ async def list_contacts_endpoint(
 
     Query params: `q` searches name, email and phone; `stage` is one of
     contacted | lead | booked; `customers_only` keeps only contacts with the
-    Customer badge; `sort` is last_contact (default) | last_job | name.
+    Customer badge; `filtered` lists the hidden contacts (spam, vendors,
+    wrong numbers, job seekers) instead; `sort` is last_contact (default) |
+    last_job | name.
 
     Raises:
         HTTPException 422: an unknown stage or sort value.
@@ -93,6 +99,7 @@ async def list_contacts_endpoint(
         search=q,
         stage=stage,
         customers_only=customers_only,
+        filtered=filtered,
         sort=sort,
         limit=limit,
         offset=offset,
@@ -103,6 +110,7 @@ async def list_contacts_endpoint(
         all_count=result.all_count,
         customer_count=result.customer_count,
         stage_counts=result.stage_counts,
+        filtered_count=result.filtered_count,
     )
 
 
@@ -143,6 +151,8 @@ async def _contact_detail(db: AsyncSession, user: AuthUser, contact_id: UUID) ->
             created_at=conv.created_at,
             lead_id=conv.lead_id,
             escalation_status=conv.escalation_status,
+            caller_type=conv.caller_type,
+            caller_type_reason=conv.caller_type_reason,
             message_count=count,
         )
         for conv, count in conversation_rows
@@ -291,3 +301,21 @@ async def delete_contact_endpoint(
             detail="This contact has an upcoming booking. Cancel it before deleting them.",
         ) from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{contact_id}/confirm-real", response_model=ContactDetailRead)
+async def confirm_real_contact(
+    contact_id: UUID,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ContactDetailRead:
+    """Mark a contact the caller-type filter hid as real, so they always show. Idempotent.
+
+    Raises:
+        HTTPException 404: not this business's contact.
+    """
+    customer = await _get_owned_customer(db, user, contact_id)
+    if customer.confirmed_real_at is None:
+        customer.confirmed_real_at = datetime.now(UTC)
+        await db.flush()
+    return await _contact_detail(db, user, contact_id)

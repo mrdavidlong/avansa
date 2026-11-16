@@ -1385,6 +1385,23 @@ another dev business, provision it a line again from the admin page.
 
 ## Feature requests (not yet scoped)
 
+- **Greet returning callers by name** (P2; deferred from Contacts M2,
+  2026-11-16). Planned in `docs/plans/contacts-and-campaigns.md` M2 through the
+  `assistant-request` webhook, but live calls don't use it: every business's
+  Vapi phone number points at a saved assistant (`assistantId`), so there's no
+  per-call hook to pass in the caller's name. Two ways to build it, both
+  changing live call flow, so test on David's phone first:
+  - Switch numbers to `assistant-request` returning `assistantId` +
+    `assistantOverrides.variableValues` (caller name, last request) and use
+    `{{caller_name}}` in the prompt. Adds a webhook round trip before every
+    call answers, and calls fail if the API is down.
+  - A `look_up_caller` tool the AI calls on its first turn. No infra change,
+    but a tool call's delay on the first turn of every call.
+  Recommendation: the tool, behind a per-business setting, after a live test.
+  Rules from the plan still apply: exact phone match with one contact only;
+  confirm who's calling on a shared number; never read an address or past job
+  before the caller confirms who they are.
+
 - **Terms: the business is the sender of campaign email** (P2, before M6 of `docs/plans/contacts-and-campaigns.md` ships). Add to `web/landing/terms.html` that each business is the sender and responsible for its campaign content. That file is on the "Must not change" list in `tasks/home-page.md` (Google/Twilio have it on file), so check that list before editing.
 
 Ideas from the founder that aren't in PRD V1 scope. Each needs sign-off and a

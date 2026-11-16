@@ -44,7 +44,7 @@ the linked PRD/BACKLOG sections.
 | Web chat agent | ✅ V1 | LangGraph agent answers, captures leads, and books |
 | Phone / voice agent (Vapi) | ✅ V1 | Same config and tools, spoken over the phone |
 | Lead capture & intake | ✅ V1 | Collects name/phone/service + free-form details |
-| Contacts | 🚧 In progress | `/contacts`: everyone the front office talked to, over the `customers` table, with a derived **stage** (Contacted / Lead / Booked from the most recent lead) and a **Customer** badge (a completed booking), search, chip counts, edit (recorded in `contact_edits`, owner and AI edits alike) and owner-only delete (blocked by an upcoming booking; SMS opt-outs survive). Every call from a usable caller ID is linked to a contact at end of call (`lead_tools.link_conversation_to_caller`). Logic in `app/services/contacts.py`. Plan: [plans/contacts-and-campaigns.md](plans/contacts-and-campaigns.md) |
+| Contacts | 🚧 In progress | `/contacts`: everyone the front office talked to, over the `customers` table, with a derived **stage** (Contacted / Lead / Booked from the most recent lead) and a **Customer** badge (a completed booking), search, chip counts, edit (recorded in `contact_edits`, owner and AI edits alike) and owner-only delete (blocked by an upcoming booking; SMS opt-outs survive). Every call from a usable caller ID is linked to a contact at end of call (`lead_tools.link_conversation_to_caller`). **Caller types** (M2): every conversation is labeled prospect / existing_customer / spam / vendor / wrong_number / job_seeker / unsure by a background LLM call (`app/agents/caller_type.py`; calls at end of call, web chats after 30 quiet minutes via the `classify_chat_caller_type` job). A contact whose conversations are all spam/vendor/wrong number/job seeker, with no lead, is hidden under **Filtered** until a team member clicks "This is a real contact" (`customers.confirmed_real_at`); `existing_customer` also gives the Customer badge. Logic in `app/services/contacts.py`. Plan: [plans/contacts-and-campaigns.md](plans/contacts-and-campaigns.md) |
 | Appointment booking (native calendar) | ✅ V1 | Built-in availability + booking |
 | Google Calendar two-way sync | ✅ V1 | Opt-in per business |
 | Knowledge base (document search) | ✅ V1 | Owner adds URLs/PDFs/text; agent searches them |
@@ -86,7 +86,7 @@ the linked PRD/BACKLOG sections.
 | Phone numbers | Twilio (Front Office subaccount) | Every business's AI line is a Twilio number we own, imported into Vapi (§9) |
 | SMS | Twilio (shared number) | Booking-link texts (outbound) and STOP opt-outs (inbound) |
 | Auth | Supabase (login) + a dev fallback user | Real logins in production; local dev auto-signs-in a seeded owner |
-| Background jobs | In-process scheduler (`app/services/scheduler.py`) + `scheduled_tasks` table | ✅ Shipped 2026-11-08, no jobs registered yet. See [Scheduled jobs](#scheduled-jobs) |
+| Background jobs | In-process scheduler (`app/services/scheduler.py`) + `scheduled_tasks` table | ✅ Shipped 2026-11-08; registered jobs are listed in [Scheduled jobs](#scheduled-jobs) |
 | Hosting | **Supabase** (Postgres + Auth) · **Railway** (API) · **Vercel** (dashboard + landing) | Deploy-from-GitHub; see [PRODUCTION_SETUP.md](PRODUCTION_SETUP.md) |
 | Package managers | `uv` (Python) + `pnpm` (Node) | Fast installs |
 | Repo | Single repo (`web/`, `api/`, `vapi/`, `docs/`) | Easier solo development |
@@ -167,7 +167,7 @@ completely separate.
 | `businesses` | The account/tenant — one row per business. The root every other row hangs off of; holds settings (hours, booking mode, etc.). |
 | `users` | People who log in to operate the business (owner / staff). **Not** the callers. |
 | `customers` | The business's end customers (callers and chatters). A returning customer is matched on phone number (E.164) **plus a compatible name**; the same number with a clearly different name is a separate customer (shared household phone). |
-| `conversations` | One chat or phone thread between a customer and the AI. |
+| `conversations` | One chat or phone thread between a customer and the AI. `caller_type` / `caller_type_reason`: what kind of caller it was (Contacts M2), null until classified. |
 | `messages` | The individual turns inside a conversation (each customer / AI / owner utterance). |
 | `leads` | A captured service request — the intake record ("customer X wants service Y"). |
 | `contact_edits` | Edit history for a contact (`customers` row): who (`owner` = a signed-in team member, or `ai`), which field, old and new value. Written by `PATCH /contacts/{id}` and the AI's `update_customer_contact`; deleted with the contact. |
@@ -1412,7 +1412,7 @@ Full number port-in (a business moving its existing number to us): V1.1.
 | Business | `GET /business`, `PATCH /business` |
 | Inbox | `GET /conversations`, `GET /conversations/{id}` — the detail call also **scores sentiment lazily** if it's missing or stale (see §11); the write is idempotent and its failure is swallowed, so it can never break the inbox |
 | Leads | `GET /leads`, `POST /leads`, `PATCH /leads/{id}` |
-| Contacts | `GET /contacts` (search `q`, `stage`, `customers_only`, `sort`, paging; returns chip counts), `GET /contacts/{id}` (conversations, leads, bookings, edit history), `PATCH /contacts/{id}` (owner or staff; recorded), `DELETE /contacts/{id}` (owner only; 409 while an upcoming booking exists) |
+| Contacts | `GET /contacts` (search `q`, `stage`, `customers_only`, `sort`, paging; returns chip counts), `GET /contacts/{id}` (conversations, leads, bookings, edit history), `PATCH /contacts/{id}` (owner or staff; recorded), `DELETE /contacts/{id}` (owner only; 409 while an upcoming booking exists); `filtered=true` lists the hidden contacts, `POST /contacts/{id}/confirm-real` un-hides one |
 | Bookings | `GET /bookings`, `POST /bookings`, `POST /bookings/{id}/cancel` · `/reschedule` · `/resync` (retry a failed Google sync) |
 | Availability | `GET /availability` — open slots for a service + date range |
 | Calendar | `GET /calendar?start_date=&end_date=` — the dashboard calendar: non-cancelled bookings overlapping business-local days (at most 42), plus the connected Google Calendar's other events, read-only (`google.status` is `not_connected` / `ok` / `error`, so a failed Google read still returns bookings) |
@@ -1597,6 +1597,11 @@ reminders, the 7-day transcript purge.
   in the same transaction as whatever causes it. The handler re-checks at run
   time that the job still applies (the escalation may be claimed by then) and
   returns `Outcome("done" | "skipped", note)`, so nothing needs cancelling.
+- **Registered jobs.** `escalation_realert`, `escalation_held_alert`
+  (`escalation_jobs.py`), the Google Calendar watch renewal (`calendar_jobs.py`),
+  and `classify_chat_caller_type` (`caller_type_jobs.py`: one pending task per
+  web chat, run 30 minutes after its last message; it moves itself if the
+  visitor wrote again).
 - **Restarts.** Jobs that came due while the API was down run on the next
   check. A job cut off mid-run is marked `lost` (logged as an error) and never
   retried, because a text may already have gone out. A kind registered

@@ -3,7 +3,7 @@
 Plan: `docs/plans/contacts-and-campaigns.md`. Checkpoint with David after M1, M3, M4.
 
 - [x] M1 Contacts page (migration `contact_edits`)
-- [ ] M2 Caller types + returning-caller recognition (prompt; Vapi redeploy)
+- [x] M2 Caller types + Filtered view + nav link (returning-caller greeting deferred to BACKLOG)
 - [ ] M3 Lead outcomes: Booked / Quoted / Completed / Lost (checkpoint; migration)
 - [ ] M4 CSV import, duplicates, merge (checkpoint; migration)
 - [ ] M5 Email sending (Resend; mirror avansa-assistant's inbound + events webhooks)

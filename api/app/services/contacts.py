@@ -22,12 +22,13 @@ from typing import Any
 from uuid import UUID
 
 import structlog
-from sqlalchemy import ColumnElement, Select, case, delete, exists, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, case, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     CONTACT_EDITABLE_FIELDS,
     CONTACT_EDITORS,
+    NON_CONTACT_CALLER_TYPES,
     Booking,
     ContactEdit,
     Conversation,
@@ -94,8 +95,40 @@ def _stage_expression() -> ColumnElement[str | None]:
 
 
 def _is_customer_expression() -> ColumnElement[bool]:
-    """True when the contact has ever had a completed booking (the Customer badge)."""
-    return exists().where(Booking.customer_id == Customer.id, Booking.status == "completed")
+    """True for the Customer badge: a completed booking, or they told the AI they're a past customer."""
+    return or_(
+        exists().where(Booking.customer_id == Customer.id, Booking.status == "completed"),
+        exists().where(
+            Conversation.customer_id == Customer.id,
+            Conversation.caller_type == "existing_customer",
+        ),
+    )
+
+
+def _is_filtered_expression() -> ColumnElement[bool]:
+    """True when the contact isn't a real contact: hidden from the list, shown under Filtered.
+
+    Hidden only when every one of their conversations was classified as a
+    non-contact type (spam, vendor, wrong number, job seeker). An
+    unclassified or "unsure" conversation, any lead, or a team member's
+    "this is a real contact" keeps them visible: it's better to show a
+    questionable caller than to hide a real customer.
+    """
+    return and_(
+        Customer.confirmed_real_at.is_(None),
+        ~exists().where(Lead.customer_id == Customer.id),
+        exists().where(
+            Conversation.customer_id == Customer.id,
+            Conversation.caller_type.in_(NON_CONTACT_CALLER_TYPES),
+        ),
+        ~exists().where(
+            Conversation.customer_id == Customer.id,
+            or_(
+                Conversation.caller_type.is_(None),
+                Conversation.caller_type.not_in(NON_CONTACT_CALLER_TYPES),
+            ),
+        ),
+    )
 
 
 def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
@@ -108,8 +141,8 @@ def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
 
     Returns:
         A SQLAlchemy subquery with columns id, name, phone, email, address,
-        created_at, stage, is_customer, last_contact_at, last_job_at,
-        latest_service.
+        created_at, stage, is_customer, is_filtered, last_contact_at,
+        last_job_at, latest_service.
     """
     last_contact_at = (
         select(func.max(Conversation.created_at))
@@ -130,6 +163,7 @@ def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
         Customer.created_at,
         _stage_expression().label("stage"),
         _is_customer_expression().label("is_customer"),
+        _is_filtered_expression().label("is_filtered"),
         last_contact_at.label("last_contact_at"),
         last_job_at.label("last_job_at"),
         _latest_lead_service().label("latest_service"),
@@ -156,7 +190,8 @@ class ContactListResult:
     total: int  # contacts matching the current stage/customer filters
     stage_counts: dict[str, int]  # stage -> contacts in it, ignoring the stage filter
     customer_count: int  # contacts with the Customer badge, ignoring the filters
-    all_count: int  # every contact matching the search
+    all_count: int  # every visible contact matching the search
+    filtered_count: int  # contacts hidden as spam, vendors, wrong numbers, job seekers
 
 
 async def list_contacts(
@@ -166,6 +201,7 @@ async def list_contacts(
     search: str | None = None,
     stage: str | None = None,
     customers_only: bool = False,
+    filtered: bool = False,
     sort: str = "last_contact",
     limit: int = 50,
     offset: int = 0,
@@ -178,6 +214,8 @@ async def list_contacts(
         search: Free text matched against name, email and phone.
         stage: One of CONTACT_STAGES to filter on, or None for all.
         customers_only: Only contacts with the Customer badge.
+        filtered: Show the hidden contacts (spam, vendors, ...) instead of the
+            visible ones. The stage and customer filters still apply.
         sort: One of CONTACT_SORTS. "last_contact" and "last_job" are newest
             first with never-contacted / no-job contacts last; "name" is A-Z.
         limit: Page size (the endpoint caps it).
@@ -185,7 +223,8 @@ async def list_contacts(
 
     Returns:
         ContactListResult. Chip counts ignore the stage filter, so every chip
-        keeps its number while one is selected.
+        keeps its number while one is selected; they count visible contacts
+        only, plus filtered_count for the Filtered chip.
 
     Raises:
         ValueError: `stage` or `sort` isn't a known value.
@@ -197,8 +236,11 @@ async def list_contacts(
 
     contacts = contacts_subquery(business_id, search)
 
+    visible = ~contacts.c.is_filtered
     counts_rows = (
-        await db.execute(select(contacts.c.stage, func.count()).group_by(contacts.c.stage))
+        await db.execute(
+            select(contacts.c.stage, func.count()).where(visible).group_by(contacts.c.stage)
+        )
     ).all()
     stage_counts = {name: 0 for name in CONTACT_STAGES}
     all_count = 0
@@ -207,15 +249,18 @@ async def list_contacts(
         if stage_name in stage_counts:
             stage_counts[stage_name] = count
     customer_count = (
-        await db.execute(select(func.count()).where(contacts.c.is_customer))
+        await db.execute(select(func.count()).where(contacts.c.is_customer, visible))
+    ).scalar_one()
+    filtered_count = (
+        await db.execute(select(func.count()).where(contacts.c.is_filtered))
     ).scalar_one()
 
-    filtered = select(contacts)
+    matching = select(contacts).where(contacts.c.is_filtered if filtered else visible)
     if stage is not None:
-        filtered = filtered.where(contacts.c.stage == stage)
+        matching = matching.where(contacts.c.stage == stage)
     if customers_only:
-        filtered = filtered.where(contacts.c.is_customer)
-    total = (await db.execute(select(func.count()).select_from(filtered.subquery()))).scalar_one()
+        matching = matching.where(contacts.c.is_customer)
+    total = (await db.execute(select(func.count()).select_from(matching.subquery()))).scalar_one()
 
     if sort == "name":
         order = [func.lower(contacts.c.name).asc().nulls_last(), contacts.c.created_at.desc()]
@@ -223,13 +268,14 @@ async def list_contacts(
         order = [contacts.c.last_job_at.desc().nulls_last(), contacts.c.created_at.desc()]
     else:
         order = [contacts.c.last_contact_at.desc().nulls_last(), contacts.c.created_at.desc()]
-    page = (await db.execute(filtered.order_by(*order).limit(limit).offset(offset))).mappings()
+    page = (await db.execute(matching.order_by(*order).limit(limit).offset(offset))).mappings()
     return ContactListResult(
         rows=[dict(row) for row in page],
         total=total,
         stage_counts=stage_counts,
         customer_count=customer_count,
         all_count=all_count,
+        filtered_count=filtered_count,
     )
 
 
