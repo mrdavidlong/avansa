@@ -8,6 +8,7 @@ import {
   Inbox,
   Users,
   Calendar,
+  CalendarDays,
   Bell,
   Settings as SettingsIcon,
   ShieldCheck,
@@ -24,6 +25,7 @@ const navItems = [
   { href: "/inbox", label: "Inbox", icon: Inbox },
   { href: "/leads", label: "Leads", icon: Users },
   { href: "/bookings", label: "Bookings", icon: Calendar },
+  { href: "/calendar", label: "Calendar", icon: CalendarDays },
   { href: "/followups", label: "Follow-ups", icon: Bell },
   { href: "/settings", label: "Settings", icon: SettingsIcon },
 ] as const;

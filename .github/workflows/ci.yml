@@ -79,10 +79,13 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          # 22.18+ runs .ts test files natively (type stripping), so the
+          # calendar unit tests need no extra test dependency.
+          node-version: "22"
           cache: pnpm
           cache-dependency-path: web/app/pnpm-lock.yaml
 
       # Matches vercel.json's own installCommand.
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - run: pnpm test
