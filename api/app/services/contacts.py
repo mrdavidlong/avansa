@@ -234,6 +234,51 @@ def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
     return stmt.subquery("contacts")
 
 
+def _is_quote_waiting(contacts: Any, now: datetime | None) -> ColumnElement[bool]:
+    """SQL: the contact's latest lead has been Quoted for over QUOTE_FOLLOW_UP_AFTER."""
+    waiting_since = (now or datetime.now(UTC)) - QUOTE_FOLLOW_UP_AFTER
+    return and_(
+        contacts.c.stage == "quoted",
+        or_(contacts.c.stage_changed_at.is_(None), contacts.c.stage_changed_at < waiting_since),
+    )
+
+
+def _matching_contacts(
+    contacts: Any,
+    *,
+    stage: str | None,
+    customers_only: bool,
+    filtered: bool,
+    quote_waiting: bool,
+    now: datetime | None,
+) -> Select[Any]:
+    """Select the rows of `contacts` (a contacts_subquery) that the page's filters keep.
+
+    Shared by the list and the CSV export so an export holds exactly the
+    contacts the owner was looking at. Arguments mean what they do on
+    list_contacts.
+    """
+    matching = select(contacts).where(
+        contacts.c.is_filtered if filtered else ~contacts.c.is_filtered
+    )
+    if stage is not None:
+        matching = matching.where(contacts.c.stage == stage)
+    if customers_only:
+        matching = matching.where(contacts.c.is_customer)
+    if quote_waiting:
+        matching = matching.where(_is_quote_waiting(contacts, now))
+    return matching
+
+
+def _contact_order(contacts: Any, sort: str) -> list[Any]:
+    """ORDER BY terms for a CONTACT_SORTS value; ties go to the newest contact."""
+    if sort == "name":
+        return [func.lower(contacts.c.name).asc().nulls_last(), contacts.c.created_at.desc()]
+    if sort == "last_job":
+        return [contacts.c.last_job_at.desc().nulls_last(), contacts.c.created_at.desc()]
+    return [contacts.c.last_contact_at.desc().nulls_last(), contacts.c.created_at.desc()]
+
+
 @dataclass(frozen=True)
 class ContactListResult:
     """One page of the contact list plus the counts behind the filter chips."""
@@ -312,31 +357,22 @@ async def list_contacts(
     filtered_count = (
         await db.execute(select(func.count()).where(contacts.c.is_filtered))
     ).scalar_one()
-    waiting_since = (now or datetime.now(UTC)) - QUOTE_FOLLOW_UP_AFTER
-    is_quote_waiting = and_(
-        contacts.c.stage == "quoted",
-        or_(contacts.c.stage_changed_at.is_(None), contacts.c.stage_changed_at < waiting_since),
-    )
     quote_waiting_count = (
-        await db.execute(select(func.count()).where(visible, is_quote_waiting))
+        await db.execute(select(func.count()).where(visible, _is_quote_waiting(contacts, now)))
     ).scalar_one()
 
-    matching = select(contacts).where(contacts.c.is_filtered if filtered else visible)
-    if stage is not None:
-        matching = matching.where(contacts.c.stage == stage)
-    if customers_only:
-        matching = matching.where(contacts.c.is_customer)
-    if quote_waiting:
-        matching = matching.where(is_quote_waiting)
+    matching = _matching_contacts(
+        contacts,
+        stage=stage,
+        customers_only=customers_only,
+        filtered=filtered,
+        quote_waiting=quote_waiting,
+        now=now,
+    )
     total = (await db.execute(select(func.count()).select_from(matching.subquery()))).scalar_one()
 
-    if sort == "name":
-        order = [func.lower(contacts.c.name).asc().nulls_last(), contacts.c.created_at.desc()]
-    elif sort == "last_job":
-        order = [contacts.c.last_job_at.desc().nulls_last(), contacts.c.created_at.desc()]
-    else:
-        order = [contacts.c.last_contact_at.desc().nulls_last(), contacts.c.created_at.desc()]
-    page = (await db.execute(matching.order_by(*order).limit(limit).offset(offset))).mappings()
+    ordered = matching.order_by(*_contact_order(contacts, sort))
+    page = (await db.execute(ordered.limit(limit).offset(offset))).mappings()
     return ContactListResult(
         rows=[dict(row) for row in page],
         total=total,
@@ -346,6 +382,43 @@ async def list_contacts(
         filtered_count=filtered_count,
         quote_waiting_count=quote_waiting_count,
     )
+
+
+async def contacts_for_export(
+    db: AsyncSession,
+    business_id: UUID,
+    *,
+    search: str | None = None,
+    stage: str | None = None,
+    customers_only: bool = False,
+    filtered: bool = False,
+    quote_waiting: bool = False,
+    sort: str = "last_contact",
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Every contact the Contacts page would list with these filters, unpaged, for the CSV export.
+
+    Arguments mean what they do on list_contacts; the rows have the
+    contacts_subquery columns.
+
+    Raises:
+        ValueError: `stage` or `sort` isn't a known value.
+    """
+    if stage is not None and stage not in CONTACT_STAGES:
+        raise ValueError(f"unknown stage {stage!r}")
+    if sort not in CONTACT_SORTS:
+        raise ValueError(f"unknown sort {sort!r}")
+    contacts = contacts_subquery(business_id, search)
+    matching = _matching_contacts(
+        contacts,
+        stage=stage,
+        customers_only=customers_only,
+        filtered=filtered,
+        quote_waiting=quote_waiting,
+        now=now,
+    )
+    result = await db.execute(matching.order_by(*_contact_order(contacts, sort)))
+    return [dict(row) for row in result.mappings()]
 
 
 async def get_contact_row(

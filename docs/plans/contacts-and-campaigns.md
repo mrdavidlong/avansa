@@ -637,3 +637,29 @@ explain. Each entry: the decision, then why.
 - **Default audience is "Customers only"** on the compose page: the plan's
   goal is bringing past customers back, and it's the safer starting list.
 
+### After M6: CSV export (asked 2026-11-17)
+
+- **Exports the current view, every page**: the same filters as the list
+  (search, stage chip, Customers, Filtered, Quotes waiting, sort) through one
+  shared filter function (`_matching_contacts`), so the file always matches
+  what the owner was looking at. To export everyone, clear the filters.
+- **Owner only**, like import: the whole list is the business's most valuable
+  data, and a departing staff member taking it is the case to prevent. Each
+  export is logged (`contacts.exported`, who and how many).
+- **Columns round-trip**: Name, Phone, Email, Address and "Last job date" are
+  headers the importer maps automatically. Labels are the page's words
+  (stage, lost reason, source), dates are the business's local day, US
+  phones read "(425) 555-0100".
+- **"Email unsubscribed" column** so an owner moving to another email tool
+  keeps honouring opt-outs.
+- **Formula-looking cells are defused** with a leading apostrophe (OWASP CSV
+  injection): names and addresses come from callers. Phones are exempt: we
+  normalised them, so they're only "+" and digits, and the importer needs the
+  "+" on international numbers.
+- **UTF-8 with a BOM** so Excel shows accented names; the importer already
+  reads it.
+- **The browser names the file** (`contacts-YYYY-MM-DD.csv`): the API is on
+  another origin and CORS doesn't expose `Content-Disposition`; exposing it
+  wasn't worth a CORS change.
+- **No row cap or streaming**: the list is one business's contacts (the
+  import caps a file at 10,000), small enough to build in memory.

@@ -295,7 +295,7 @@ Port-in (full number takeover) deferred to V1.1.
 - Multi-location management
 - Vertical-specific compliance (HIPAA, conflict checks)
 - Generic agent builder / marketplace
-- CRM replacement features (pipelines, tags, custom fields, drip sequences/automations). A contact list and one-off email campaigns are in scope as of 2026-11-16: see `docs/plans/contacts-and-campaigns.md`
+- CRM replacement features (pipelines, tags, custom fields, drip sequences/automations). A contact list (with CSV import and export) and one-off email campaigns are in scope as of 2026-11-16: see `docs/features/contacts.md`
 - Email as a general customer channel (chat + phone + SMS is enough). Exception: replies to a campaign email go to the AI (same plan, M5)
 - Lead scoring
 - Per-document agent permissions (one shared knowledge base, simple on/off toggle)

@@ -145,6 +145,7 @@ as fallbacks — no local env file needed. To override on Vercel, set
 | Update the Front Office landing page | `web/app/public/landing.html` (business.avansa.ai/) |
 | Update product spec                | `docs/PRD.md`                                     |
 | Update architecture                | `docs/ARCHITECTURE.md`                            |
+| Understand a feature end to end    | `docs/features/` (one page per feature)           |
 
 ---
 
