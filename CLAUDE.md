@@ -17,6 +17,9 @@ Building toward an a16z application on May 17.
 - `PRD.md` — product spec, V1 scope, IA, success metrics
 - `ARCHITECTURE.md` — stack, data model, integration plan, agent runtime
 - `README.md` — repo layout and quickstart
+- `features/` — one page per feature: use cases, user flows, how it works.
+  Write or update the feature's page in the same PR as any feature change
+  (template in `features/README.md`)
 
 ## Stack at a glance
 

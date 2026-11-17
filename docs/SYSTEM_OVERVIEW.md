@@ -12,6 +12,7 @@ excerpts, then a link to the deep-dive doc. Reading time: about 20 minutes.
 | Tests, simulator, judge, golden set | [EVALS.md](EVALS.md) |
 | Logs, tracing, runbooks | [OPERATIONS.md](OPERATIONS.md) |
 | Product scope and trust rules | [PRD.md](PRD.md) |
+| One feature end to end (use cases, user flows, how it works) | [features/](features/README.md) |
 
 ---
 
