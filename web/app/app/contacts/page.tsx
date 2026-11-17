@@ -13,6 +13,7 @@ import {
   formatRelative,
   lostReasonLabel,
 } from "./contact-format";
+import { ExportContacts } from "./export-contacts";
 
 // Contacts per page.
 const PAGE_SIZE = 50;
@@ -120,7 +121,20 @@ export default async function ContactsPage({
         title="Contacts"
         description="Everyone your front office has talked to, and how far their latest request got."
         action={
-          <div className="flex gap-2">
+          <div className="flex items-start gap-2">
+            {list !== null ? (
+              <ExportContacts
+                filters={{
+                  q: filters.q || undefined,
+                  stage: filters.stage ?? undefined,
+                  customersOnly: filters.customersOnly,
+                  filtered: filters.filtered,
+                  quoteWaiting: filters.quoteWaiting,
+                  sort: filters.sort,
+                }}
+                count={list.total}
+              />
+            ) : null}
             <Link
               href="/contacts/campaigns"
               className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"

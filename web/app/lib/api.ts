@@ -604,6 +604,20 @@ export interface CrawlBatchItem {
 // Knowledge sources are created via multipart/form-data (supports PDF file upload).
 // Build a FormData with fields: source_type, name, and one of: content, source_uri, file.
 
+/** The contact list's query string (list and export take the same filters). */
+function contactListQuery(opts: ContactListParams): string {
+  const params = new URLSearchParams();
+  if (opts.q) params.set("q", opts.q);
+  if (opts.stage) params.set("stage", opts.stage);
+  if (opts.customersOnly) params.set("customers_only", "true");
+  if (opts.filtered) params.set("filtered", "true");
+  if (opts.quoteWaiting) params.set("quote_waiting", "true");
+  if (opts.sort) params.set("sort", opts.sort);
+  if (opts.limit) params.set("limit", String(opts.limit));
+  if (opts.offset) params.set("offset", String(opts.offset));
+  return params.toString();
+}
+
 // ── Client factory ───────────────────────────────────────────────────────────
 
 export function makeApi(extraHeaders: Record<string, string> = {}) {
@@ -657,6 +671,22 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
     return res.json() as Promise<T>;
   }
 
+  // For file downloads (CSV export): returns the body as a Blob. The caller
+  // names the file: the API is on another origin and CORS doesn't expose its
+  // Content-Disposition header to the dashboard.
+  async function requestFile(path: string): Promise<Blob> {
+    const authHeader = await browserAuthHeader();
+    const res = await fetch(`${API_BASE}${path}`, {
+      headers: { ...authHeader, ...cookieBusinessHeader(), ...extraHeaders },
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(`API ${res.status}: ${body || res.statusText}`);
+    }
+    return res.blob();
+  }
+
   return {
     health: () => request<{ status: string; env: string; version: string }>("/healthz"),
 
@@ -676,17 +706,14 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
     getLead: (id: string) => request<Lead>(`/api/v1/leads/${id}`),
 
     listContacts: (opts: ContactListParams = {}) => {
-      const params = new URLSearchParams();
-      if (opts.q) params.set("q", opts.q);
-      if (opts.stage) params.set("stage", opts.stage);
-      if (opts.customersOnly) params.set("customers_only", "true");
-      if (opts.filtered) params.set("filtered", "true");
-      if (opts.quoteWaiting) params.set("quote_waiting", "true");
-      if (opts.sort) params.set("sort", opts.sort);
-      if (opts.limit) params.set("limit", String(opts.limit));
-      if (opts.offset) params.set("offset", String(opts.offset));
-      const qs = params.toString();
+      const qs = contactListQuery(opts);
       return request<ContactList>(`/api/v1/contacts${qs ? `?${qs}` : ""}`);
+    },
+
+    /** The contacts the list shows with these filters, every page, as a CSV file. Owner only. */
+    exportContacts: (opts: Omit<ContactListParams, "limit" | "offset"> = {}) => {
+      const qs = contactListQuery(opts);
+      return requestFile(`/api/v1/contacts/export${qs ? `?${qs}` : ""}`);
     },
 
     getContact: (id: string) => request<ContactDetail>(`/api/v1/contacts/${id}`),

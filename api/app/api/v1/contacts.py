@@ -1,6 +1,7 @@
 """Contact endpoints: the Contacts page (docs/plans/contacts-and-campaigns.md, M1).
 
 - GET    /contacts         list with search, stage filter, chip counts, sorting
+- GET    /contacts/export  owner downloads the filtered list as a CSV file
 - GET    /contacts/{id}    one contact with conversations, leads, bookings, edit history
 - PATCH  /contacts/{id}    owner or staff fixes name, phone, email, address
 - DELETE /contacts/{id}    owner deletes the contact and everything about them
@@ -20,7 +21,9 @@ import json
 from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
+import structlog
 from fastapi import (
     APIRouter,
     Depends,
@@ -45,6 +48,7 @@ from app.models import (
     ContactImport,
     Conversation,
     Customer,
+    EmailUnsubscribe,
     Lead,
     Message,
     ServiceCatalogItem,
@@ -63,6 +67,7 @@ from app.schemas import (
     ImportPreviewRead,
     ImportRowRead,
 )
+from app.services.contact_export import build_contacts_csv
 from app.services.contact_import import (
     IMPORT_CONFIRMATION,
     MAX_IMPORT_BYTES,
@@ -82,6 +87,7 @@ from app.services.contacts import (
     ContactDeleteBlockedError,
     ContactMergeError,
     Editor,
+    contacts_for_export,
     delete_contact,
     get_contact_row,
     list_contacts,
@@ -90,6 +96,7 @@ from app.services.contacts import (
 )
 
 router = APIRouter()
+log = structlog.get_logger("avansa.contacts")
 
 # Largest page the list returns, so one request can't pull a whole big list.
 MAX_PAGE_SIZE = 200
@@ -149,6 +156,79 @@ async def list_contacts_endpoint(
         stage_counts=result.stage_counts,
         filtered_count=result.filtered_count,
         quote_waiting_count=result.quote_waiting_count,
+    )
+
+
+@router.get(
+    "/export",
+    response_class=Response,
+    responses={200: {"content": {"text/csv": {}}, "description": "The contacts as a CSV file"}},
+)
+async def export_contacts_endpoint(
+    user: AuthUser = Depends(require_owner),
+    db: AsyncSession = Depends(get_db),
+    q: str | None = None,
+    stage: str | None = None,
+    customers_only: bool = False,
+    filtered: bool = False,
+    quote_waiting: bool = False,
+    sort: str = "last_contact",
+) -> Response:
+    """Download the contacts the list shows with these filters, every page, as a CSV file.
+
+    Takes the list's query params (`q`, `stage`, `customers_only`,
+    `filtered`, `quote_waiting`, `sort`). Owner-only, like import: the whole
+    customer list is the business's most valuable data, and a staff member
+    leaving with it is the case to prevent. Each export is logged with who
+    ran it and how many contacts it held.
+
+    Raises:
+        HTTPException 403: not an owner (from require_owner).
+        HTTPException 422: an unknown stage or sort value.
+    """
+    if stage is not None and stage not in CONTACT_STAGES:
+        raise HTTPException(
+            status_code=422, detail=f"stage must be one of {', '.join(CONTACT_STAGES)}"
+        )
+    if sort not in CONTACT_SORTS:
+        raise HTTPException(
+            status_code=422, detail=f"sort must be one of {', '.join(CONTACT_SORTS)}"
+        )
+    business = await db.get(Business, user.business_id)
+    if business is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
+    rows = await contacts_for_export(
+        db,
+        user.business_id,
+        search=q,
+        stage=stage,
+        customers_only=customers_only,
+        filtered=filtered,
+        quote_waiting=quote_waiting,
+        sort=sort,
+    )
+    unsubscribed = set(
+        (
+            await db.execute(
+                select(EmailUnsubscribe.email).where(
+                    EmailUnsubscribe.business_id == user.business_id
+                )
+            )
+        ).scalars()
+    )
+    body = build_contacts_csv([ContactRow(**row) for row in rows], unsubscribed, business.timezone)
+    log.info(
+        "contacts.exported",
+        business_id=str(user.business_id),
+        user_id=str(user.id),
+        contacts=len(rows),
+        filtered=filtered,
+    )
+    today = datetime.now(UTC).astimezone(ZoneInfo(business.timezone)).date().isoformat()
+    return Response(
+        content=body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="contacts-{today}.csv"'},
     )
 
 

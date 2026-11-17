@@ -9,6 +9,7 @@ Open for David: Resend setup for customer email (docs/OPERATIONS.md §9); return
 - [x] M4 CSV import, duplicates, merge (migration)
 - [x] M5 Email sending + replies to the AI (off in prod until David sets up Resend: OPERATIONS §9)
 - [x] M6 Email campaigns (off in prod until email is set up)
+- [x] CSV export of the contact list (asked 2026-11-17) + feature guide `docs/features/contacts.md`
 
 ---
 
