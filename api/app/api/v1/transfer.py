@@ -207,7 +207,7 @@ async def ringing(
             f"{_display_number(_caller_id(business))} and press 1 on the call."
         )
         try:
-            await send_sms(db, attempts[step]["phone"], heads_up)
+            await send_sms(db, attempts[step]["phone"], heads_up, customer_of=None)
         except Exception as exc:  # a failed text never stops the ring
             log.warning("live_transfer.heads_up_error", error=str(exc))
     attempts[step] = {**attempts[step], "texted": True}

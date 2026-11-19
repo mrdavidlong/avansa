@@ -166,6 +166,23 @@ def business_video_meeting_enabled(business: "Business | None") -> bool:
     return bool((business.settings_json or {}).get("video_meeting_enabled"))
 
 
+def business_sms_test_mode(business: "Business | None") -> bool:
+    """True when texts to this business's customers must not really go out.
+
+    Stored at settings_json.sms_test_mode. It is ON unless the owner has
+    explicitly switched it off (the key is False): while a business is being
+    set up or demoed, testers give the AI fake numbers and other people's real
+    numbers, and prod Twilio is live, so the safe default is to send nothing to
+    customers. `app.services.sms.send_sms` enforces it; in test mode a customer
+    text only goes to numbers on the business's own Team & alerts list.
+    A missing business also counts as test mode, so an unidentified sender
+    never texts a customer.
+    """
+    if business is None:
+        return True
+    return (business.settings_json or {}).get("sms_test_mode") is not False
+
+
 def business_booking_link_url(business: "Business | None") -> str | None:
     """The owner's booking link the AI may text, or None when not applicable.
 

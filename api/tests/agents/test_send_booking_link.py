@@ -195,7 +195,7 @@ async def test_send_booking_link_success_writes_message_and_consent(
     # Stub the sender so the success path is hermetic — otherwise the result
     # depends on whether real Twilio creds happen to be loaded from .env
     # (which differs by working directory and would make a live API call).
-    async def _fake_send_sms(db, to: str, body: str):
+    async def _fake_send_sms(db, to: str, body: str, *, customer_of=None):
         return SmsResult(ok=True, status="sent", sid="SM_test")
 
     monkeypatch.setattr("app.agents.tools.messaging.send_sms", _fake_send_sms)
@@ -239,7 +239,7 @@ async def test_send_booking_link_skipped_no_creds_does_not_confirm(
     # (ok=True so flows don't crash). The tool must NOT tell the agent the link
     # was texted — nothing was delivered (trust P0). No outbound Message or
     # consent marker should be written either.
-    async def _fake_send_sms(db, to: str, body: str):
+    async def _fake_send_sms(db, to: str, body: str, *, customer_of=None):
         return SmsResult(ok=True, status="skipped_no_creds")
 
     monkeypatch.setattr("app.agents.tools.messaging.send_sms", _fake_send_sms)
@@ -305,7 +305,7 @@ async def test_send_booking_link_explicit_number_is_one_off(db: AsyncSession, mo
     # changed number is update_customer_contact's job, not this tool's.
     sent_to: dict = {}
 
-    async def _fake_send_sms(db, to: str, body: str):
+    async def _fake_send_sms(db, to: str, body: str, *, customer_of=None):
         sent_to["to"] = to
         return SmsResult(ok=True, status="sent", sid="SM_test")
 
@@ -341,7 +341,7 @@ async def test_send_booking_link_greets_only_a_real_name(
 ) -> None:
     sent: dict = {}
 
-    async def _fake_send_sms(db, to: str, body: str):
+    async def _fake_send_sms(db, to: str, body: str, *, customer_of=None):
         sent["body"] = body
         return SmsResult(ok=True, status="sent", sid="SM_test")
 
