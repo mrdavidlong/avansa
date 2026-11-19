@@ -16,7 +16,6 @@ describe("movedTextNotice", () => {
     expected: { tone: "ok" | "warn"; text: string } | null;
   }[] = [
     { name: "sent: good news naming the customer", status: "sent", customer: "Sam", expected: { tone: "ok", text: "Texted Sam the new time." } },
-    { name: "test mode: says why and asks the owner to tell them", status: "suppressed_test_mode", customer: "Sam", expected: { tone: "warn", text: "Texts to customers are in test mode, so Sam wasn't texted. Let them know the new time yourself." } },
     { name: "opted out", status: "opted_out", customer: "Sam", expected: { tone: "warn", text: "Sam opted out of texts. Let them know the new time yourself." } },
     { name: "no phone on file", status: "no_phone", customer: "Sam", expected: { tone: "warn", text: "There's no phone number on file for Sam. Let them know the new time yourself." } },
     { name: "Twilio not configured", status: "skipped_no_creds", customer: "Sam", expected: { tone: "warn", text: "Texting isn't set up, so Sam wasn't texted. Let them know the new time yourself." } },

@@ -58,7 +58,7 @@ def _stub_sms(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Record owner-alert SMS bodies instead of sending them; each gets a unique sid."""
     bodies: list[str] = []
 
-    async def _fake_send_sms(db, to: str, body: str, *, customer_of=None) -> SmsResult:  # noqa: ANN001
+    async def _fake_send_sms(db, to: str, body: str) -> SmsResult:  # noqa: ANN001
         bodies.append(body)
         return SmsResult(ok=True, status="sent", sid=f"SM_{len(bodies)}")
 

@@ -223,7 +223,7 @@ async def _text_one(
         "body": body,
     }
     try:
-        result = await send_sms(db, recipient.phone or "", body, customer_of=None)
+        result = await send_sms(db, recipient.phone or "", body)
         record.update(status=result.status, sid=result.sid, error=result.error)
         # "event" is structlog's own reserved kwarg for the log line's first
         # positional arg — naming ours the same collides ("multiple values for

@@ -43,7 +43,7 @@ BIZ_ID = uuid.UUID("22222222-2222-2222-2222-222222222222")
 def _no_real_sends(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every text is recorded as sent, never really sent."""
 
-    async def _sms(db, to: str, body: str, media_url: str | None = None, *, customer_of=None) -> SmsResult:  # noqa: ANN001
+    async def _sms(db, to: str, body: str, media_url: str | None = None) -> SmsResult:  # noqa: ANN001
         return SmsResult(ok=True, status="sent", sid=f"SM_{uuid.uuid4().hex[:8]}")
 
     monkeypatch.setattr("app.services.owner_notifications.send_sms", _sms)

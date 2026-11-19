@@ -365,7 +365,7 @@ export interface Booking {
   created_at: string;
   updated_at: string;
   // Only on the response to a move the owner made: what happened to the text
-  // telling the customer the new time ("sent", "suppressed_test_mode",
+  // telling the customer the new time ("sent", "opted_out",
   // "no_phone", …). See lib/moved-text-notice.ts for what each one means.
   customer_text_status?: string | null;
 }

@@ -8,8 +8,7 @@ owner-edit flow says an edit notifies the customer; this is that notice.
 Only moves the business makes come through here. When a customer reschedules
 with the AI on a call or chat, they already know the new time.
 
-Every text goes through `send_sms(customer_of=business)`, so the opt-out ledger
-and the business's SMS test mode both apply.
+Every text goes through `send_sms`, so the opt-out ledger applies.
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ log = structlog.get_logger()
 MOVED_TEXT_LOG_NAME = "booking_moved_text"
 
 # Statuses this module adds on top of send_sms's own (sent, opted_out,
-# suppressed_test_mode, skipped_no_creds, invalid_number, error):
+# skipped_no_creds, invalid_number, error):
 NO_PHONE = "no_phone"  # no customer, or no number on file
 IN_PAST = "in_past"  # the new time has already passed: a record fix, not a real move
 UNCHANGED = "unchanged"  # the start time didn't actually change
@@ -123,7 +122,7 @@ async def text_customer_booking_moved(
 
     Returns:
         What happened: "sent", one of send_sms's other statuses (for example
-        "suppressed_test_mode" or "opted_out"), or NO_PHONE / IN_PAST /
+        "opted_out" or "skipped_no_creds"), or NO_PHONE / IN_PAST /
         UNCHANGED when no text was attempted.
     """
     # Postgres hands back aware datetimes; SQLite (tests) may not.
@@ -144,7 +143,7 @@ async def text_customer_booking_moved(
         raise LookupError(f"Business {booking.business_id} not found for booking {booking.id}")
 
     body = moved_text_body(business, customer.name, old_start, new_start)
-    result = await send_sms(db, phone, body, customer_of=business)
+    result = await send_sms(db, phone, body)
     await write_tool_log(
         db=db,
         business_id=str(business.id),

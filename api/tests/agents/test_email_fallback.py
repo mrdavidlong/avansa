@@ -49,7 +49,7 @@ def _stub_sms(monkeypatch: pytest.MonkeyPatch, status: str = "sent") -> None:
     """send_sms returns `status`; a "sent" text gets a unique sid so it can get callbacks."""
     counter = {"n": 0}
 
-    async def _fake(db, to: str, body: str, *, customer_of=None) -> SmsResult:  # noqa: ANN001
+    async def _fake(db, to: str, body: str) -> SmsResult:  # noqa: ANN001
         counter["n"] += 1
         sid = f"SM_{counter['n']}" if status == "sent" else None
         return SmsResult(ok=status in ("sent", "skipped_no_creds"), status=status, sid=sid)

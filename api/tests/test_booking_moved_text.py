@@ -2,9 +2,8 @@
 
 Covers the message wording (app.services.booking_notifications) and both move
 endpoints: PATCH /bookings/{id} with new times (Calendar drag, booking page)
-and POST /bookings/{id}/reschedule. Most endpoint tests stub send_sms to record
-what would have been sent; one runs the real send_sms to check that the default
-test mode, when an owner turns it on, holds the text back.
+and POST /bookings/{id}/reschedule. Endpoint tests stub send_sms to record
+what would have been sent.
 """
 
 from __future__ import annotations
@@ -33,7 +32,6 @@ from app.models import (
     ToolLog,
 )
 from app.services import booking_notifications
-from app.services import sms as sms_module
 from app.services.booking_notifications import MOVED_TEXT_LOG_NAME, display_phone, moved_text_body
 from app.services.sms import SmsResult
 
@@ -113,7 +111,7 @@ def test_body_uses_business_timezone() -> None:
 
 @pytest_asyncio.fixture
 async def setup(db: AsyncSession) -> Any:
-    """A business on default settings (texts customers), one customer with a phone, a booking next Monday 9-10 AM, and a client."""
+    """A business, one customer with a phone, a booking next Monday 9-10 AM, and a client."""
     db.add(
         Business(
             id=BIZ_ID,
@@ -121,7 +119,7 @@ async def setup(db: AsyncSession) -> Any:
             timezone="America/Los_Angeles",
             vertical="hvac",
             plan="pilot",
-            settings_json={},  # never touched the setting: texts customers
+            settings_json={},
         )
     )
     service = ServiceCatalogItem(id=uuid.uuid4(), business_id=BIZ_ID, name="AC Repair", duration_min=60)
@@ -173,8 +171,8 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     """Replace send_sms in the notifier with a recorder that reports every text as sent."""
     calls: list[dict[str, Any]] = []
 
-    async def _fake_send_sms(db, to: str, body: str, media_url=None, *, customer_of=None):  # noqa: ANN001
-        calls.append({"to": to, "body": body, "customer_of": customer_of})
+    async def _fake_send_sms(db, to: str, body: str, media_url=None):  # noqa: ANN001
+        calls.append({"to": to, "body": body})
         return SmsResult(ok=True, sid="SM123", status="sent")
 
     monkeypatch.setattr(booking_notifications, "send_sms", _fake_send_sms)
@@ -196,26 +194,11 @@ async def test_patch_move_texts_customer_the_new_time(setup, sent, db: AsyncSess
 
     assert len(sent) == 1
     assert sent[0]["to"] == CUSTOMER_PHONE
-    assert sent[0]["customer_of"].id == BIZ_ID
     assert "from 9:00 AM to 11:00 AM" in sent[0]["body"]
 
     logs = (await db.execute(select(ToolLog).where(ToolLog.tool_name == MOVED_TEXT_LOG_NAME))).scalars().all()
     assert len(logs) == 1
     assert logs[0].output_json["status"] == "sent"
-
-
-async def test_patch_move_in_test_mode_is_held_back(setup, db: AsyncSession, monkeypatch) -> None:
-    """Owner turned test mode on, real send_sms: the move saves, the text is suppressed."""
-    client, booking, *_ = setup
-    business = await db.get(Business, BIZ_ID)
-    business.settings_json = {"sms_test_mode": True}
-    await db.flush()
-    monkeypatch.setattr(sms_module.settings, "twilio_account_sid", None, raising=False)
-
-    resp = await client.patch(f"/api/v1/bookings/{booking.id}", json=_times(11))
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["customer_text_status"] == "suppressed_test_mode"
-    assert resp.json()["start_time"].startswith(_next_monday_at(11).strftime("%Y-%m-%dT%H"))
 
 
 async def test_reschedule_endpoint_texts_customer(setup, sent) -> None:
