@@ -41,10 +41,10 @@ TEXT_REPLY_SOURCES: tuple[str, ...] = ("web_chat", "email")
 # call; None in web chat or when the caller's ID is blocked. Server-provided,
 # never model-provided — see app.agents.tools.phone.resolve_customer_phone.
 current_caller_number: ContextVar[str | None] = ContextVar("agent_caller_number", default=None)
-# The live phone call's Twilio CallSid (Vapi's call.phoneCallProviderId), so a
-# tool can redirect the call (live transfer, app.agents.tools.transfer). None
-# in web chat or when the call isn't on a Twilio number.
-current_call_sid: ContextVar[str | None] = ContextVar("agent_call_sid", default=None)
+# The live phone call's Vapi control URL (call.monitor.controlUrl), so a tool
+# can ask Vapi to transfer the call (live transfer, app.agents.tools.transfer).
+# None in web chat, or when the assistant has live call control turned off.
+current_control_url: ContextVar[str | None] = ContextVar("agent_control_url", default=None)
 
 # Guards the shared AsyncSession while a tool body runs. One lock per agent
 # invocation — see serialize_session below.

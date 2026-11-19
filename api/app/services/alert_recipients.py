@@ -157,6 +157,12 @@ async def record_consent_reply(db: AsyncSession, phone: str, granted: bool) -> l
     return sorted(names.all())
 
 
+async def is_alert_recipient(db: AsyncSession, phone: str) -> bool:
+    """True when this phone (E.164, as Twilio sends it) is on any business's alert list."""
+    found = await db.scalar(select(AlertRecipient.id).where(AlertRecipient.phone == phone).limit(1))
+    return found is not None
+
+
 def own_numbers(business: Business) -> set[str]:
     """The business's own lines and Avansa's numbers: never valid live-transfer targets.
 
@@ -169,5 +175,6 @@ def own_numbers(business: Business) -> set[str]:
         business.business_phone,
         (business.settings_json or {}).get("vapi_phone_number"),
         settings.twilio_from_number,
+        settings.live_transfer_bridge_number,
     ]
     return {number for number in (normalize_e164(str(r)) for r in raw if r) if number}

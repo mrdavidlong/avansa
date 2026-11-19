@@ -126,6 +126,9 @@ class Settings(BaseSettings):
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = None
     twilio_from_number: str | None = None  # E.164, e.g. +14255550100
+    # E.164 Twilio number Vapi transfers callers to for a live transfer; its
+    # voice webhook is /api/v1/transfer/inbound (app.services.live_transfer).
+    live_transfer_bridge_number: str | None = None
 
     # ── Email (Resend) ────────────────────────────────────
     # Owner-alert email, e.g. the fallback when an escalation text fails

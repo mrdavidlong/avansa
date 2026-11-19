@@ -22,6 +22,7 @@ from app.agents.tools.tool_logger import write_tool_log
 from app.core.config import settings
 from app.models import Business, Conversation, Customer, Message, business_booking_link_url
 from app.services.escalation import EscalationTrigger, open_escalation
+from app.services.live_transfer import ACTIVE_STATUSES, transfer_state
 from app.services.owner_notifications import notify_owner
 from app.services.sms import send_sms
 from app.services.takeover import AWAITING_KEY
@@ -99,6 +100,22 @@ async def handoff_to_human(
         log.warning(
             "agent.handoff_to_human.non_uuid_conversation_id",
             conversation_id=conversation_id_raw,
+        )
+    # A live transfer is already ringing the team (or connected them): a second
+    # escalation would text everyone while their phones ring. The AI has been
+    # seen calling both tools in one turn (real-call test, 2026-11-18).
+    if conv is not None and transfer_state(conv).get("status") in ACTIVE_STATUSES:
+        await write_tool_log(
+            db=db,
+            business_id=business_id,
+            tool_name="handoff_to_human",
+            input_data={"reason": reason, "trigger": trigger},
+            output_data={"status": "transfer_in_progress"},
+        )
+        return (
+            "The caller is already being put through to the team live, so this escalation "
+            "was not needed and nothing more was sent. If you get to say anything, say only: "
+            "'Connecting you now, please hold.'"
         )
     # Validate before anything reads it. An unusable value ("this number" with no
     # caller ID, a 9-digit mis-hearing) is treated as no number at all: the

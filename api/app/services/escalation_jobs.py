@@ -1,4 +1,4 @@
-"""Scheduled follow-ups for escalations: the held after-hours texts, and one re-alert.
+"""Scheduled follow-ups for escalations: the held after-hours texts, one re-alert, and the live-transfer handover check.
 
 Why: an alert nobody acts on is as bad as no alert. If nobody has claimed
 an escalation 10 minutes after its texts went out, everyone gets one more
@@ -6,7 +6,11 @@ an escalation 10 minutes after its texts went out, everyone gets one more
 opening time instead of going out at 10pm (docs/plans/escalation.md,
 Phase 2; D2).
 
-Both jobs re-check at run time, so nothing needs cancelling: an escalation
+The handover check catches a live transfer that Vapi accepted but whose
+caller never reached our bridge number (they hung up during the handover,
+or the bridge leg didn't match): without it nobody would be texted.
+
+All jobs re-check at run time, so nothing needs cancelling: an escalation
 that was claimed or handled in the meantime just reports "skipped".
 Registered with the scheduler by `register_jobs()`, called at startup.
 """
@@ -26,7 +30,13 @@ from app.services.escalation import (
     HELD_ALERT_KIND,
     REALERT_AFTER,
     REALERT_KIND,
+    alert_team_now,
     is_open,
+)
+from app.services.live_transfer import (
+    HANDOVER_CHECK_KIND,
+    save_transfer_state,
+    transfer_state,
 )
 from app.services.owner_notifications import notify_owner
 from app.services.scheduler import DueTask, Outcome
@@ -128,11 +138,32 @@ async def send_held_alert(task: DueTask) -> Outcome:
     return Outcome("done", "held texts sent")
 
 
-def register_jobs() -> None:
-    """Register both handlers with the scheduler. Safe to call more than once.
+async def check_handover(task: DueTask) -> Outcome:
+    """If a live transfer is still handing over (the caller never reached the bridge), alert everyone now."""
+    async with AsyncSessionLocal() as session:
+        loaded = await _load(session, task)
+        if loaded is None:
+            return Outcome("skipped", "conversation not found")
+        conversation, business = loaded
+        state = transfer_state(conversation)
+        if state.get("status") != "handing_over":
+            return Outcome("skipped", f"transfer {state.get('status') or 'gone'}")
+        state["status"] = "handover_failed"
+        save_transfer_state(conversation, state)
+        await alert_team_now(
+            session, business, conversation, await _customer_name(session, conversation)
+        )
+        await session.commit()
+    log.warning("live_transfer.handover_never_arrived", conversation_id=str(conversation.id))
+    return Outcome("done", "caller never reached the bridge: team alerted")
 
-    Neither is rerun_if_cut_off: both send texts, and a text sent twice is
-    worse than a re-alert missed (the scheduler marks a cut-off one lost).
+
+def register_jobs() -> None:
+    """Register the handlers with the scheduler. Safe to call more than once.
+
+    None is rerun_if_cut_off: all send texts, and a text sent twice is
+    worse than a follow-up missed (the scheduler marks a cut-off one lost).
     """
     scheduler.register(REALERT_KIND, send_realert)
     scheduler.register(HELD_ALERT_KIND, send_held_alert)
+    scheduler.register(HANDOVER_CHECK_KIND, check_handover)

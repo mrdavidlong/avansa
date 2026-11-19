@@ -1,11 +1,15 @@
 """Twilio call scripts (TwiML) for a live transfer, after transfer_to_team hands the call over.
 
-  POST /api/v1/transfer/{conversation_id}/start          → "Connecting you…", ring person 1
+  POST /api/v1/transfer/inbound                          → (the bridge number's voice webhook)
+                                                           "Connecting you…", ring person 1
+  POST /api/v1/transfer/{conversation_id}/ringing        → their phone is ringing: text the heads-up
   POST /api/v1/transfer/{conversation_id}/screen         → (the team member's leg) "…Press 1 to take it"
   POST /api/v1/transfer/{conversation_id}/screen-result  → pressed 1: connect; otherwise hang up their leg
   POST /api/v1/transfer/{conversation_id}/after          → that ring ended: done, next person, or fallback
 
-How it fits together (app.services.live_transfer): each person is rung with
+How it fits together (app.services.live_transfer): transfer_to_team has Vapi
+transfer the caller to our bridge number, and `inbound` matches that leg to
+its conversation by the caller's number. Each person is rung with
 <Dial timeout=RING_SECONDS>. Their leg first plays the screening message
 (<Number url=screen>); only pressing 1 connects them, so voicemail never
 does. When the ring ends, Twilio calls `after`, which rings the next person,
@@ -36,6 +40,9 @@ from app.services.escalation import alert_team_now
 from app.services.live_transfer import (
     RING_SECONDS,
     SCREEN_SECONDS,
+    ai_line,
+    bridge_number,
+    find_handover,
     save_transfer_state,
     transfer_state,
 )
@@ -49,6 +56,21 @@ _FALLBACK = (
     "Sorry, I couldn't reach anyone on the team right now. I've sent them an urgent alert, "
     "and someone will call you back as soon as possible. Goodbye."
 )
+# Said on a bridge-number call that matches no transfer in progress (a stale
+# or unexpected call): nothing to connect it to, so it ends politely.
+_NO_TRANSFER = "Sorry, this call couldn't be connected. Please call the business back. Goodbye."
+
+
+def _display_number(e164: str) -> str:
+    """A US number as people write it, "(425) 555-0100"; anything else unchanged."""
+    if len(e164) == 12 and e164.startswith("+1"):
+        return f"({e164[2:5]}) {e164[5:8]}-{e164[8:]}"
+    return e164
+
+
+def _caller_id(business: Business) -> str:
+    """Caller ID for ringing the team: the business's Avansa line, else the bridge number."""
+    return ai_line(business) or bridge_number() or ""
 
 
 def _twiml(body: str) -> Response:
@@ -89,17 +111,15 @@ async def _customer_name(db: AsyncSession, conversation: Conversation) -> str | 
     return (customer.name if customer else None) or conversation.captured_name
 
 
-async def _ring(
-    db: AsyncSession,
-    conversation: Conversation,
-    business: Business,
-    step: int,
-    caller_id: str,
-) -> str:
-    """TwiML that rings person `step`, after texting them a heads-up; or the fallback when nobody is left."""
+async def _ring(db: AsyncSession, conversation: Conversation, business: Business, step: int) -> str:
+    """TwiML that rings person `step`, or the fallback when nobody is left.
+
+    The heads-up text isn't sent here: it waits for Twilio's "ringing"
+    callback (`ringing` below), so nobody is told to pick up a call that
+    never reaches their phone.
+    """
     state = transfer_state(conversation)
     people = state.get("people") or []
-    who = await _customer_name(db, conversation) or "A caller"
     if step >= len(people):
         state["status"] = "nobody_answered"
         save_transfer_state(conversation, state)
@@ -109,32 +129,24 @@ async def _ring(
         return f"<Say>{escape(_FALLBACK)}</Say><Hangup/>"
 
     person = people[step]
-    recipient = await db.get(AlertRecipient, UUID(person["id"]))
-    if recipient is not None and can_text(recipient):
-        # The heads-up: they know what's ringing before they answer.
-        heads_up = (
-            f"{business.name}: incoming Avansa transfer from {who} - "
-            f"{state.get('reason') or 'needs someone now'}. Pick up and press 1 to take it."
-        )
-        try:
-            await send_sms(db, person["phone"], heads_up)
-        except Exception as exc:  # never let a text stop the ring
-            log.warning("live_transfer.heads_up_error", error=str(exc))
     state.setdefault("attempts", []).append(
         {
             "name": person["name"],
             "phone": person["phone"],
             "at": datetime.now(UTC).isoformat(),
             "outcome": "ringing",
+            "texted": False,
         }
     )
     save_transfer_state(conversation, state)
     await db.commit()
     log.info("live_transfer.ringing", conversation_id=str(conversation.id), step=step)
     return (
-        f"<Dial timeout={quoteattr(str(RING_SECONDS))} callerId={quoteattr(caller_id)} "
+        f"<Dial timeout={quoteattr(str(RING_SECONDS))} callerId={quoteattr(_caller_id(business))} "
         f'action={quoteattr(_url(conversation.id, "after", step))} method="POST">'
-        f'<Number url={quoteattr(_url(conversation.id, "screen", step))} method="POST">'
+        f'<Number url={quoteattr(_url(conversation.id, "screen", step))} method="POST" '
+        f"statusCallback={quoteattr(_url(conversation.id, 'ringing', step))} "
+        f'statusCallbackEvent="ringing" statusCallbackMethod="POST">'
         f"{escape(person['phone'])}</Number></Dial>"
     )
 
@@ -149,17 +161,60 @@ def _set_outcome(conversation: Conversation, step: int, outcome: str) -> None:
         save_transfer_state(conversation, state)
 
 
-@router.post("/{conversation_id}/start")
-async def start(
-    conversation_id: UUID, request: Request, db: AsyncSession = Depends(get_db)
-) -> Response:
-    """The caller's leg, just handed over by transfer_to_team: say we're connecting, ring person 1."""
+@router.post("/inbound")
+async def inbound(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
+    """The bridge number's voice webhook: Vapi just transferred a caller here. Say we're connecting, ring person 1.
+
+    The leg is matched to its transfer by the caller's number (see
+    find_handover). An unmatched call is logged and ended: with no
+    conversation there is no team to ring.
+    """
     form = await _verified_form(request)
-    conversation, business = await _load(db, conversation_id)
-    # Twilio's "To" on the caller's leg is the business's Avansa line: the
-    # number the team member sees (and saved from the contact card).
-    ring = await _ring(db, conversation, business, 0, form.get("To", ""))
+    conversation = await find_handover(db, form.get("From", ""))
+    if conversation is None:
+        log.error(
+            "live_transfer.bridge_unmatched", from_=form.get("From"), call_sid=form.get("CallSid")
+        )
+        return _twiml(f"<Say>{escape(_NO_TRANSFER)}</Say><Hangup/>")
+    conversation, business = await _load(db, conversation.id)
+    state = transfer_state(conversation)
+    state["status"] = "ringing"
+    save_transfer_state(conversation, state)
+    ring = await _ring(db, conversation, business, 0)
     return _twiml(f"<Say>{escape(_INTRO)}</Say>{ring}")
+
+
+@router.post("/{conversation_id}/ringing", status_code=status.HTTP_204_NO_CONTENT)
+async def ringing(
+    conversation_id: UUID, request: Request, step: int = 0, db: AsyncSession = Depends(get_db)
+) -> Response:
+    """Twilio: person `step`'s phone is ringing. Text them the heads-up, once, if they said YES to texts."""
+    await _verified_form(request)
+    conversation, business = await _load(db, conversation_id)
+    state = transfer_state(conversation)
+    attempts = state.get("attempts") or []
+    if step >= len(attempts) or attempts[step].get("texted"):
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    people = state.get("people") or []
+    recipient = (
+        await db.get(AlertRecipient, UUID(people[step]["id"])) if step < len(people) else None
+    )
+    if recipient is not None and can_text(recipient):
+        who = await _customer_name(db, conversation) or "a caller"
+        heads_up = (
+            f"{business.name}: incoming Avansa transfer from {who} - "
+            f"{state.get('reason') or 'needs someone now'}. Answer the call from "
+            f"{_display_number(_caller_id(business))} and press 1 on the call."
+        )
+        try:
+            await send_sms(db, attempts[step]["phone"], heads_up)
+        except Exception as exc:  # a failed text never stops the ring
+            log.warning("live_transfer.heads_up_error", error=str(exc))
+    attempts[step] = {**attempts[step], "texted": True}
+    state["attempts"] = attempts
+    save_transfer_state(conversation, state)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{conversation_id}/screen")
@@ -226,5 +281,5 @@ async def after(
         # (completed here means they picked up but never pressed 1).
         dial_status = form.get("DialCallStatus", "no-answer")
         _set_outcome(conversation, step, "declined" if dial_status == "completed" else "no_answer")
-    ring = await _ring(db, conversation, business, step + 1, form.get("To", ""))
+    ring = await _ring(db, conversation, business, step + 1)
     return _twiml(ring)
