@@ -507,11 +507,15 @@ export type AlertRecipientInput = Pick<
   "name" | "phone" | "email" | "sms_enabled" | "email_enabled" | "takes_live_calls"
 >;
 
-// When the AI may ring the team live during a phone call (app.models.LIVE_TRANSFER_MODES).
+// When the AI may ring the team live during a phone emergency (app.models.LIVE_TRANSFER_MODES).
 export type LiveTransferMode = "off" | "after_hours" | "always";
+// When it may ring them for a caller who asks for a person
+// (app.models.LIVE_TRANSFER_PERSON_MODES): never during the day.
+export type LiveTransferPersonMode = "off" | "after_hours";
 
 export interface LiveTransferSetting {
-  mode: LiveTransferMode;
+  mode: LiveTransferMode; // for a confirmed emergency
+  person_mode: LiveTransferPersonMode; // for "can I talk to someone"
   people: number; // how many people would be rung (takes live calls, usable phone)
 }
 
@@ -1070,10 +1074,10 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
     // When the AI may put a phone caller through to the team, live.
     getLiveTransfer: () => request<LiveTransferSetting>("/api/v1/alerts/live-transfer"),
 
-    setLiveTransfer: (mode: LiveTransferMode) =>
+    setLiveTransfer: (mode: LiveTransferMode, personMode: LiveTransferPersonMode) =>
       request<LiveTransferSetting>("/api/v1/alerts/live-transfer", {
         method: "PUT",
-        body: JSON.stringify({ mode }),
+        body: JSON.stringify({ mode, person_mode: personMode }),
       }),
 
     // `rules: null` goes back to the industry defaults.

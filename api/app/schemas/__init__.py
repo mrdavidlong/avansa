@@ -1009,8 +1009,12 @@ class ChatReplyCreate(BaseModel):
 
 
 class LiveTransferSetting(BaseModel):
-    """When the AI may ring the team live during a call (app.models.LIVE_TRANSFER_MODES)."""
+    """When the AI may ring the team live during a call (app.models.LIVE_TRANSFER_MODES, LIVE_TRANSFER_PERSON_MODES)."""
 
+    # For a confirmed emergency.
     mode: Literal["off", "after_hours", "always"]
+    # For a caller who asks to talk to a person. On a PUT, None (or left
+    # out) keeps the current value; responses always fill it in.
+    person_mode: Literal["off", "after_hours"] | None = None
     # How many people would be rung right now (takes live calls, a usable phone).
     people: int = 0

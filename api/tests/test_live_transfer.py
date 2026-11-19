@@ -91,7 +91,8 @@ async def client(db: AsyncSession) -> AsyncIterator[AsyncClient]:
         app.dependency_overrides.pop(get_db, None)
 
 
-def _business(mode: str = "always") -> Business:
+def _business(mode: str = "always", person: str = "off") -> Business:
+    """Mike's HVAC with live transfer `mode` for emergencies and `person` for "wants a person"."""
     return Business(
         id=BIZ_ID,
         name="Mike's HVAC",
@@ -99,13 +100,19 @@ def _business(mode: str = "always") -> Business:
         vertical="hvac",
         plan="standard",
         business_phone="+14255550000",
-        settings_json={"live_transfer": mode, "vapi_phone_number": _AI_LINE},
+        settings_json={
+            "live_transfer": mode,
+            "live_transfer_person": person,
+            "vapi_phone_number": _AI_LINE,
+        },
     )
 
 
-async def _setup(db: AsyncSession, mode: str = "always") -> tuple[Business, Conversation]:
+async def _setup(
+    db: AsyncSession, mode: str = "always", person: str = "off"
+) -> tuple[Business, Conversation]:
     """Tom, Sara, Raj take live calls (in that order); Tom and Sara said YES to texts, Raj didn't; Ann doesn't take calls."""
-    business = _business(mode)
+    business = _business(mode, person)
     conv = Conversation(business_id=BIZ_ID, channel="phone", status="open")
     db.add_all(
         [
@@ -153,20 +160,36 @@ async def _setup(db: AsyncSession, mode: str = "always") -> tuple[Business, Conv
 
 
 @pytest.mark.parametrize(
-    ("mode", "open_now", "expected"),
+    ("mode", "person", "trigger", "open_now", "expected"),
     [
-        pytest.param("off", False, False, id="off"),
-        pytest.param("always", True, True, id="always-even-in-hours"),
-        pytest.param("after_hours", True, False, id="after-hours-but-open"),
-        pytest.param("after_hours", False, True, id="after-hours-and-closed"),
+        pytest.param("off", "after_hours", "emergency", False, False, id="emergency-off"),
+        pytest.param("always", "off", "emergency", True, True, id="emergency-any-time-in-hours"),
+        pytest.param(
+            "after_hours", "off", "emergency", True, False, id="emergency-after-hours-open"
+        ),
+        pytest.param(
+            "after_hours", "off", "emergency", False, True, id="emergency-after-hours-closed"
+        ),
+        pytest.param("always", "off", "customer_requested", False, False, id="person-off"),
+        pytest.param(
+            "always", "after_hours", "customer_requested", True, False, id="person-in-hours"
+        ),
+        pytest.param(
+            "off", "after_hours", "customer_requested", False, True, id="person-after-hours"
+        ),
     ],
 )
 async def test_transfer_allowed_now(
-    monkeypatch: pytest.MonkeyPatch, mode: str, open_now: bool, expected: bool
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    person: str,
+    trigger: str,
+    open_now: bool,
+    expected: bool,
 ) -> None:
-    """Off never; always always; after-hours only while the business is closed."""
+    """Emergencies follow the emergency setting, "wants a person" its own; after-hours only while closed."""
     monkeypatch.setattr(business_hours, "is_open", lambda *_: open_now)
-    assert transfer_allowed_now(_business(mode)) is expected
+    assert transfer_allowed_now(_business(mode, person), trigger) is expected
 
 
 async def test_people_to_ring_are_the_live_call_takers_in_order(db: AsyncSession) -> None:
@@ -273,6 +296,9 @@ def handovers(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
         pytest.param("always", {"control_url": None}, id="no-vapi-control-url"),
         pytest.param("nobody", {}, id="nobody-takes-live-calls"),
         pytest.param("no-bridge", {}, id="no-bridge-number-set-up"),
+        pytest.param(
+            "always", {"trigger": "customer_requested"}, id="asks-for-a-person-but-that-is-off"
+        ),
     ],
 )
 async def test_tool_falls_back_to_handoff_when_a_transfer_cannot_happen(
@@ -780,44 +806,116 @@ async def test_setting_starts_off_and_counts_who_would_be_rung(
     )
     await db.commit()
 
-    assert (await client.get("/api/v1/alerts/live-transfer")).json() == {"mode": "off", "people": 1}
+    assert (await client.get("/api/v1/alerts/live-transfer")).json() == {
+        "mode": "off",
+        "person_mode": "off",
+        "people": 1,
+    }
 
 
-async def test_turning_it_on_with_nobody_to_ring_is_refused(
-    db: AsyncSession, client: AsyncClient, deploys: list
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param({"mode": "always"}, ("always", "after_hours"), id="person-left-out-keeps-it"),
+        pytest.param(
+            {"mode": "after_hours", "person_mode": "off"}, ("after_hours", "off"), id="both-set"
+        ),
+        pytest.param({"mode": "off", "person_mode": "off"}, ("off", "off"), id="both-off"),
+    ],
+)
+async def test_changing_the_setting_saves_and_redeploys_the_phone_assistant(
+    db: AsyncSession, client: AsyncClient, deploys: list, body: dict, expected: tuple
 ) -> None:
+    """Saving stores both settings (a person_mode left out stays as it was) and pushes the new tools and prompt to Vapi."""
+    business, _ = await _setup(db, "off", "after_hours")
+    business.settings_json = {**business.settings_json, "vapi_assistant_id": "asst_1"}
+    await db.commit()
+
+    response = await client.put("/api/v1/alerts/live-transfer", json=body)
+
+    assert response.json() == {"mode": expected[0], "person_mode": expected[1], "people": 3}
+    await db.refresh(business)
+    assert (
+        business.settings_json["live_transfer"],
+        business.settings_json["live_transfer_person"],
+    ) == expected
+    assert deploys == [str(BIZ_ID)]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"mode": "always"}, id="emergencies-on"),
+        pytest.param({"mode": "off", "person_mode": "after_hours"}, id="person-on"),
+    ],
+)
+async def test_turning_either_on_with_nobody_to_ring_is_refused(
+    db: AsyncSession, client: AsyncClient, deploys: list, body: dict
+) -> None:
+    """Either setting on, with nobody who takes live calls: 422, nothing saved."""
     db.add(_business("off"))
     await db.commit()
 
-    response = await client.put("/api/v1/alerts/live-transfer", json={"mode": "always"})
+    response = await client.put("/api/v1/alerts/live-transfer", json=body)
 
     assert response.status_code == 422
     assert "Nobody on the alert list takes live calls" in response.json()["detail"]
 
 
-@pytest.mark.parametrize("mode", ["after_hours", "always", "off"])
-async def test_changing_the_setting_saves_and_redeploys_the_phone_assistant(
-    db: AsyncSession, client: AsyncClient, deploys: list, mode: str
+async def test_wants_a_person_cannot_ring_any_time(
+    db: AsyncSession, client: AsyncClient, deploys: list
 ) -> None:
-    """Saving any mode stores it and pushes the new tool list to Vapi."""
-    business, _ = await _setup(db, "off")
-    business.settings_json = {**business.settings_json, "vapi_assistant_id": "asst_1"}
-    await db.commit()
+    """There's no "always" for requests for a person (decided 2026-11-19): the API rejects it."""
+    await _setup(db, "off")
 
-    response = await client.put("/api/v1/alerts/live-transfer", json={"mode": mode})
+    response = await client.put(
+        "/api/v1/alerts/live-transfer", json={"mode": "off", "person_mode": "always"}
+    )
 
-    assert response.json() == {"mode": mode, "people": 3}
-    assert deploys == [str(BIZ_ID)]
+    assert response.status_code == 422
+    assert deploys == []
 
 
 @pytest.mark.parametrize(
-    ("mode", "offered"), [("off", False), ("after_hours", True), ("always", True)]
+    ("mode", "person", "offered", "emergency_step", "tool_line"),
+    [
+        pytest.param("off", "off", False, False, None, id="both-off"),
+        pytest.param(
+            "always",
+            "off",
+            True,
+            True,
+            "When the caller confirmed an emergency, put them through live",
+            id="emergencies-only",
+        ),
+        pytest.param(
+            "off",
+            "after_hours",
+            True,
+            False,
+            "When the caller asks to speak to a person, put them through live",
+            id="person-only",
+        ),
+        pytest.param(
+            "after_hours",
+            "after_hours",
+            True,
+            True,
+            "When the caller confirmed an emergency, or asks to speak to a person, put them",
+            id="both-on",
+        ),
+    ],
 )
-async def test_the_tool_and_its_guidance_are_offered_on_the_phone_only_when_on(
-    db: AsyncSession, mode: str, offered: bool
+async def test_the_tool_and_its_guidance_follow_each_setting(
+    db: AsyncSession,
+    mode: str,
+    person: str,
+    offered: bool,
+    emergency_step: bool,
+    tool_line: str | None,
 ) -> None:
-    """Vapi gets transfer_to_team and the prompt's guidance only when the setting isn't off; web chat never does."""
-    business, _ = await _setup(db, mode)
+    """Vapi gets transfer_to_team when either setting is on; the prompt names only the cases that are on (emergency step 4 only with emergencies on); web chat never does."""
+    await _setup(db, mode, person)
     db.add(
         Agent(
             business_id=BIZ_ID,
@@ -832,12 +930,15 @@ async def test_the_tool_and_its_guidance_are_offered_on_the_phone_only_when_on(
 
     assistant = await service.render_vapi_assistant(str(BIZ_ID), db)
     chat_prompt = await service.render_system_prompt(str(BIZ_ID), db)
+    prompt = assistant["model"]["messages"][0]["content"]
 
     tool_names = [
         t["function"]["name"] for t in assistant["model"]["tools"] if t.get("type") == "function"
     ]
     assert ("transfer_to_team" in tool_names) is offered
-    assert ("call transfer_to_team" in assistant["model"]["messages"][0]["content"]) is offered
+    assert ("4. Then call transfer_to_team" in prompt) is emergency_step
+    if tool_line:
+        assert tool_line in prompt
     assert "transfer_to_team" not in chat_prompt
 
 

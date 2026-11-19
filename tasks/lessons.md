@@ -1294,3 +1294,19 @@ to redo finished work costs his time and trust in the report.
 **How to apply:** for each "needs you" item, grep `tasks/todo.md` and
 `docs/BACKLOG.md`, and do a read-only check of the live system where one
 exists (Twilio, Vapi, the prod DB) before listing it.
+
+## L31 — Check a setting's rule against each case it covers, and who it actually reaches
+
+**Trigger:** designing a setting or rule that gates more than one kind of
+event (emergency vs routine request, owner vs customer, call vs text).
+**Mistake:** 2026-11-19, live transfer. One setting covered both "emergency"
+and "wants a person", and "after hours only" was justified as "during the day
+the caller already rang the office". But the transfer rings the techs' own
+cells, not the office line, and a daytime gas smell is as urgent as a night
+one. David caught it; we split it (emergencies any time, "wants a person"
+after hours only).
+**Why:** one reason stretched over cases of different urgency hides the case
+where it's wrong, and the owner only finds out on a real emergency.
+**How to apply:** for each case the setting covers, write one line: what
+happens, when, and whose phone it reaches. If the cases want different
+answers, give them separate settings, and lead with that recommendation.

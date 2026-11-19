@@ -114,7 +114,7 @@ async def transfer_to_team(
         conversation = None
     if business is None or conversation is None or not control_url:
         return await _done("no_call", _NOT_AVAILABLE)
-    if not transfer_allowed_now(business):
+    if not transfer_allowed_now(business, trigger):
         return await _done("not_enabled_now", _NOT_AVAILABLE)
     people = await people_to_ring(db, business)
     bridge = bridge_number()
