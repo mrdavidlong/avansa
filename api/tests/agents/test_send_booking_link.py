@@ -464,3 +464,70 @@ async def test_render_vapi_excludes_tool_when_disabled(db: AsyncSession) -> None
     assistant = await AgentConfigService().render_vapi_assistant(str(business_id), db)
     tool_names = {t["function"]["name"] for t in assistant["model"]["tools"]}
     assert "send_booking_link" not in tool_names
+
+
+# ── With the real send_sms (Twilio creds blanked, so nothing leaves) ─────────
+
+
+def _blank_twilio(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No Twilio creds: a text that clears every rule comes back skipped_no_creds."""
+    from app.services import sms as sms_module
+
+    monkeypatch.setattr(sms_module.settings, "twilio_account_sid", None, raising=False)
+    monkeypatch.setattr(sms_module.settings, "twilio_auth_token", None, raising=False)
+    monkeypatch.setattr(sms_module.settings, "twilio_from_number", None, raising=False)
+
+
+async def _turn_on_test_mode(db: AsyncSession, business_id: uuid.UUID) -> None:
+    business = await db.get(Business, business_id)
+    business.settings_json = {**business.settings_json, "sms_test_mode": True}
+    await db.flush()
+
+
+@pytest.mark.asyncio
+async def test_phone_call_texts_link_by_default(db: AsyncSession, monkeypatch) -> None:
+    """Booking-link business on default settings, caller on a phone call: test mode doesn't
+    hold the text back; it reaches the Twilio step (skipped_no_creds here)."""
+    _blank_twilio(monkeypatch)
+    business_id, conversation_id = await _seed(db, sms_on=True)
+    tokens = _ctx(business_id, conversation_id, db)
+    try:
+        await send_booking_link.ainvoke({})
+    finally:
+        _reset(tokens)
+    log = (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link"))).scalars().one()
+    assert log.output_json["status"] == "skipped_no_creds"
+
+
+@pytest.mark.asyncio
+async def test_phone_call_in_test_mode_holds_text(db: AsyncSession, monkeypatch) -> None:
+    """Owner turned test mode on, caller isn't on the team list: no text, and the agent
+    is told it couldn't send rather than that it texted."""
+    _blank_twilio(monkeypatch)
+    business_id, conversation_id = await _seed(db, sms_on=True)
+    await _turn_on_test_mode(db, business_id)
+    tokens = _ctx(business_id, conversation_id, db)
+    try:
+        result = await send_booking_link.ainvoke({})
+    finally:
+        _reset(tokens)
+    assert "couldn't send" in result.lower()
+    log = (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link"))).scalars().one()
+    assert log.output_json["status"] == "suppressed_test_mode"
+
+
+@pytest.mark.asyncio
+async def test_web_chat_shares_link_even_in_test_mode(db: AsyncSession, monkeypatch) -> None:
+    """Web chat on a booking-link business with test mode on: nothing is texted, so test
+    mode doesn't apply, and the link still goes straight into the chat reply."""
+    _blank_twilio(monkeypatch)
+    business_id, conversation_id = await _seed(db, sms_on=True, with_customer=False)
+    await _turn_on_test_mode(db, business_id)
+    tokens = _ctx(business_id, conversation_id, db, source="web_chat")
+    try:
+        result = await send_booking_link.ainvoke({})
+    finally:
+        _reset(tokens)
+    assert "https://cal.com/mike" in result
+    log = (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link"))).scalars().one()
+    assert log.output_json["status"] == "shared_in_chat"

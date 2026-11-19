@@ -608,10 +608,10 @@ function LiveTransferSection({ live }: { live: boolean }) {
 }
 
 /**
- * Texts to customers: test mode (the default) or live.
+ * Texts to customers: live (the default) or test mode.
  *
- * Mirrors app.models.business_sms_test_mode: test mode is on unless
- * settings_json.sms_test_mode is exactly false. In test mode a text meant for a
+ * Mirrors app.models.business_sms_test_mode: test mode is off unless
+ * settings_json.sms_test_mode is exactly true. In test mode a text meant for a
  * customer (a booking link, a "your booking moved" text) only goes out when the
  * number belongs to someone on the list above, so testers can use fake or
  * borrowed numbers safely. Going live takes a second, deliberate click.
@@ -626,7 +626,7 @@ function CustomerTextsSection({
   onBusinessChange: (business: Business) => void;
 }) {
   const sj = initialBusiness?.settings_json ?? {};
-  const testMode = sj.sms_test_mode !== false;
+  const testMode = sj.sms_test_mode === true;
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -679,8 +679,8 @@ function CustomerTextsSection({
       {live && testMode && confirming && (
         <div className="flex flex-col gap-2 rounded-md border border-slate-200 px-4 py-3">
           <p className="text-slate-700">
-            Real customers will get texts from now on, including any test numbers saved on
-            contacts. Turn this on only when you&apos;re going live.
+            Real customers will get texts again, including any test numbers saved on
+            contacts. Turn test mode off when you&apos;re done testing.
           </p>
           <div className="flex gap-2">
             <button
@@ -707,7 +707,7 @@ function CustomerTextsSection({
             disabled={saving}
             className="rounded-md border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
-            {saving ? "Saving…" : "Switch back to test mode"}
+            {saving ? "Saving…" : "Turn on test mode"}
           </button>
         </div>
       )}

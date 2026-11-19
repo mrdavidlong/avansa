@@ -4,7 +4,7 @@ Covers the message wording (app.services.booking_notifications) and both move
 endpoints: PATCH /bookings/{id} with new times (Calendar drag, booking page)
 and POST /bookings/{id}/reschedule. Most endpoint tests stub send_sms to record
 what would have been sent; one runs the real send_sms to check that the default
-test mode holds the text back.
+test mode, when an owner turns it on, holds the text back.
 """
 
 from __future__ import annotations
@@ -113,7 +113,7 @@ def test_body_uses_business_timezone() -> None:
 
 @pytest_asyncio.fixture
 async def setup(db: AsyncSession) -> Any:
-    """A live-texting business, one customer with a phone, a booking next Monday 9-10 AM, and a client."""
+    """A business on default settings (texts customers), one customer with a phone, a booking next Monday 9-10 AM, and a client."""
     db.add(
         Business(
             id=BIZ_ID,
@@ -121,7 +121,7 @@ async def setup(db: AsyncSession) -> Any:
             timezone="America/Los_Angeles",
             vertical="hvac",
             plan="pilot",
-            settings_json={"sms_test_mode": False},
+            settings_json={},  # never touched the setting: texts customers
         )
     )
     service = ServiceCatalogItem(id=uuid.uuid4(), business_id=BIZ_ID, name="AC Repair", duration_min=60)
@@ -205,10 +205,10 @@ async def test_patch_move_texts_customer_the_new_time(setup, sent, db: AsyncSess
 
 
 async def test_patch_move_in_test_mode_is_held_back(setup, db: AsyncSession, monkeypatch) -> None:
-    """Business left in default test mode, real send_sms: the move saves, the text is suppressed."""
+    """Owner turned test mode on, real send_sms: the move saves, the text is suppressed."""
     client, booking, *_ = setup
     business = await db.get(Business, BIZ_ID)
-    business.settings_json = {}
+    business.settings_json = {"sms_test_mode": True}
     await db.flush()
     monkeypatch.setattr(sms_module.settings, "twilio_account_sid", None, raising=False)
 
