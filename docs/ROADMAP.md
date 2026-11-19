@@ -351,7 +351,7 @@ angle today, before any ads feature.
 
 ---
 
-## 7. CRM: what to take from Salesforce, HubSpot, Dynamics, GoHighLevel
+## 7. CRM: what to take from Salesforce, HubSpot, Dynamics, Zoho, GoHighLevel, Dreamteam
 
 The key fact: **a home-service business's system of record is field-service
 software** (ServiceTitan, Housecall Pro, Jobber), not Salesforce or
@@ -373,6 +373,22 @@ pipelines, tags, custom fields, automations) still stand.
 | Pipelines / deal stages (Salesforce, HubSpot) | Non-goal | No. Our derived stages are enough. |
 | Workflow builder / automations (GoHighLevel, HubSpot) | Non-goal | No. That's the "agent builder" we said we won't make. |
 | Integrations with field-service software | ❌ (Housecall Pro planned, V1.5) | Later phase, but the most-asked integration will decide which first. Push leads and bookings in; pull job outcomes out. |
+
+### CRMs to study when refining Contacts
+
+Contacts (`docs/features/contacts.md`) is built. Before the next round of
+changes, look at each of these for the specific thing it does well, not
+for its whole feature list:
+
+| CRM | Who it's for | What to study for Contacts |
+|---|---|---|
+| **Salesforce** (Agentforce) | Enterprise sales and service | How AI agents act on records with permission limits and an audit trail (our trust stance, PRD §11). |
+| **HubSpot** (Breeze) | SMB to mid-market marketing + sales | The contact timeline, and the free tier: what a small business gets for $0, which sets expectations. |
+| **Microsoft Dynamics 365** (Copilot) | Mid-market and enterprise on Microsoft | Summaries and suggested next steps per record; Outlook integration (relevant to E5). |
+| **Zoho CRM** and **Bigin by Zoho** | Small businesses, price-sensitive | Bigin is Zoho's simple pipeline CRM for small teams, the closest to what a small service business would buy on its own. Study how little it asks the owner to set up. Price anchor: vendor and third-party sources put Bigin at about $12–18 per user per month and Zoho CRM at about $14–40, with Zia AI agents bundled in at little or no extra charge (tiers disputed between sources; check zoho.com before quoting). Takeaway: AI features inside a CRM are becoming free, so we charge for answered calls and booked jobs, not for CRM features. Zoho also ships an MCP server, which supports M9. |
+| **GoHighLevel** | Marketing agencies serving local businesses | Unified inbox incl. two-way SMS (R2); review requests; missed-call text-back (R1). Also the list of things we said we won't build (PRD §18). |
+| **Dreamteam** | Lean B2B sales teams | A CRM that fills itself in from conversations; see below. |
+| **Jobber / Housecall Pro / ServiceTitan** | Home-service businesses | Not CRMs in the same sense, but the system our customers actually use. Study their customer and job fields so the contact page holds what a tech needs, and so integration (M3) maps cleanly. |
 
 ### Dreamteam (dreamteam.ai): the AI-native CRM benchmark
 
