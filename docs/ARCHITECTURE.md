@@ -52,7 +52,7 @@ the linked PRD/BACKLOG sections.
 | Knowledge base (document search) | ✅ V1 | Owner adds URLs/PDFs/text; agent searches them |
 | Agent authoring (Settings UI) | ✅ V1 | Owner edits tone, instructions, intake, opening line |
 | SMS booking link + STOP opt-out | ✅ V1 | Outbound: texts the booking link. Inbound SMS handles **only** STOP/HELP/START compliance keywords — there is **no chat conversation over SMS** |
-| Booking-moved texts | ✅ V1 | Feature guide: [features/customer-texts.md](features/customer-texts.md). When the owner moves a booking (`PATCH /bookings/{id}` with new times, `POST /bookings/{id}/reschedule`), `app.services.booking_notifications` texts the customer the new time through `send_sms` (opt-outs apply) and returns the outcome as `BookingRead.customer_text_status` |
+| Booking-moved and cancelled texts | ✅ V1 | Feature guide: [features/customer-texts.md](features/customer-texts.md). When the owner moves a booking (`PATCH /bookings/{id}` with new times, `POST /bookings/{id}/reschedule`) or cancels one (`PATCH` with `status=cancelled`, `POST /bookings/{id}/cancel`), `app.services.booking_notifications` texts the customer through `send_sms` (opt-outs apply) and returns the outcome as `BookingRead.customer_text_status` |
 | Owner dashboard (inbox, leads, bookings) | ✅ V1 | Review / edit / cancel |
 | Conversation sentiment scoring | ✅ V1 | How the *customer* felt (`positive`/`neutral`/`negative`), scored per conversation with a 0–100 score and a one-line reason. Shown on the conversation detail page. Scored eagerly at end-of-call for phone, lazily on open for chat; cached in `conversations.state_json`. Not yet filterable or aggregated — see §11 and BACKLOG |
 | Conversation escalation ("Needs human") | ✅ V1 | Whether a human needs to call the customer back — a separate question from sentiment. Set by the `handoff_to_human` agent tool, live during the conversation. Real columns on `conversations` (filterable/countable from day one); Inbox badge + filter + "Mark handled" action. See §11 |
@@ -87,7 +87,7 @@ the linked PRD/BACKLOG sections.
 | LLM (the agent's "brain") | **OpenAI `gpt-4o` by default**; Anthropic Claude as a drop-in alternative | Set `LLM_PROVIDER=openai\|anthropic`. **Three independently tunable surfaces**, because their pressures differ: `chat_model` (reasoning depth; latency invisible), `voice_model` (first-token latency, felt every turn on a call), `background_model` (cost per call — sentiment scoring, nobody waiting). Defaults: `gpt-4o` / `gpt-4o-mini` / `gpt-4o-mini` |
 | Voice | Vapi | Wraps the phone line + speech-to-text + the LLM + text-to-speech for phone calls |
 | Phone numbers | Twilio (Front Office subaccount) | Every business's AI line is a Twilio number we own, imported into Vapi (§9) |
-| SMS | Twilio (shared number) | Booking-link and booking-moved texts to customers, team alerts (outbound); STOP opt-outs (inbound) |
+| SMS | Twilio (shared number) | Booking-link, booking-moved and booking-cancelled texts to customers, team alerts (outbound); STOP opt-outs (inbound) |
 | Auth | Supabase (login) + a dev fallback user | Real logins in production; local dev auto-signs-in a seeded owner |
 | Background jobs | In-process scheduler (`app/services/scheduler.py`) + `scheduled_tasks` table | ✅ Shipped 2026-11-08; registered jobs are listed in [Scheduled jobs](#scheduled-jobs) |
 | Hosting | **Supabase** (Postgres + Auth) · **Railway** (API) · **Vercel** (dashboard + landing) | Deploy-from-GitHub; see [PRODUCTION_SETUP.md](PRODUCTION_SETUP.md) |

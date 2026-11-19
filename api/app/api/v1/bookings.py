@@ -25,7 +25,10 @@ from app.core.auth import AuthUser, get_current_user
 from app.core.database import get_db
 from app.models import Booking
 from app.schemas import BookingCreate, BookingRead, BookingReschedule, BookingUpdate
-from app.services.booking_notifications import text_customer_booking_moved
+from app.services.booking_notifications import (
+    text_customer_booking_cancelled,
+    text_customer_booking_moved,
+)
 from app.services.lead_outcomes import complete_lead_for_booking
 
 router = APIRouter()
@@ -137,6 +140,23 @@ async def _with_moved_text(db: AsyncSession, booking: Booking, old_start: dateti
     )
 
 
+async def _with_cancelled_text(db: AsyncSession, booking_id: UUID, was_cancelled: bool) -> BookingRead:
+    """Text the customer about an owner's cancellation and return the booking with the outcome.
+
+    Both cancel paths (PATCH status=cancelled, POST /cancel) end here, so the
+    owner sees on `customer_text_status` whether the customer was told.
+    """
+    cancelled = (await db.execute(
+        select(Booking)
+        .where(Booking.id == booking_id)
+        .options(selectinload(Booking.business), selectinload(Booking.customer), selectinload(Booking.service), selectinload(Booking.provider))
+    )).scalar_one()
+    text_status = await text_customer_booking_cancelled(db, cancelled, was_cancelled)
+    return BookingRead.model_validate(cancelled).model_copy(
+        update={"customer_text_status": text_status}
+    )
+
+
 @router.patch("/{booking_id}", response_model=BookingRead)
 async def update_booking(
     booking_id: UUID,
@@ -152,16 +172,13 @@ async def update_booking(
 
     # Cancellation — route through adapter so GCal event is deleted.
     if payload.status == "cancelled":
+        was_cancelled = booking.status == "cancelled"
         try:
             await adapter.cancel_booking(booking_id)
         except LookupError as e:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
         await db.refresh(booking)
-        return (await db.execute(
-            select(Booking)
-            .where(Booking.id == booking_id)
-            .options(selectinload(Booking.business), selectinload(Booking.customer), selectinload(Booking.service), selectinload(Booking.provider))
-        )).scalar_one()
+        return await _with_cancelled_text(db, booking_id, was_cancelled)
 
     # Time change — route through adapter so GCal event is patched.
     if payload.start_time or payload.end_time:
@@ -305,10 +322,12 @@ async def cancel_booking(
     booking_id: UUID,
     user: AuthUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> Booking:
+) -> BookingRead:
     booking = await db.get(Booking, booking_id)
     if booking is None or booking.business_id != user.business_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+
+    was_cancelled = booking.status == "cancelled"
 
     adapter = await get_booking_adapter(db, user.business_id)
     try:
@@ -316,13 +335,4 @@ async def cancel_booking(
     except LookupError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
 
-    return (await db.execute(
-        select(Booking)
-        .where(Booking.id == booking_id)
-        .options(
-            selectinload(Booking.business),
-            selectinload(Booking.customer),
-            selectinload(Booking.service),
-            selectinload(Booking.provider),
-        )
-    )).scalar_one()
+    return await _with_cancelled_text(db, booking_id, was_cancelled)
