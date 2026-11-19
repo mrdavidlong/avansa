@@ -391,6 +391,15 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 
 ## Next up — Group B: reliability & correctness
 
+- **P3 — Dedicated live-transfer bridge number** (2026-11-19). The bridge is
+  the shared toll-free (888) 618-8356, which also sends every alert text, so
+  a team member calling back "the number that texted me" hears "this call
+  couldn't be connected", and toll-free minutes cost about 2x local. Before
+  live transfer is on for real customers: buy a local number for the bridge,
+  move the voice webhook and `LIVE_TRANSFER_BRIDGE_NUMBER` to it, and give
+  the toll-free a proper voice answer. Config only, no code. Details:
+  [features/live-transfer.md](features/live-transfer.md), "The bridge
+  number".
 - **P1 — Try live transfer on a real call before turning it on anywhere**
   (2026-11-08). Phase 3 is unit-tested and its call script was walked through
   locally, but no real call has gone through it. With David's phone: put him
@@ -441,9 +450,9 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     now Vapi's own transfer to a bridge number, `transfer_to_team` asks once
     for a missing name/number and `handoff_to_human` refuses mid-transfer,
     and the heads-up text waits for the ringing callback with the new
-    wording (a texted "1" gets guidance). **Still to do:** set up the bridge
-    number in prod (Twilio number + `LIVE_TRANSFER_BRIDGE_NUMBER` on
-    Railway), then re-run this test. Watch `live_transfer.bridge_unmatched`
+    wording (a texted "1" gets guidance). Bridge set up in prod 2026-11-19
+    on the toll-free (888) 618-8356 (voice webhook + Railway
+    `LIVE_TRANSFER_BRIDGE_NUMBER`). **Still to do:** re-run this test. Watch `live_transfer.bridge_unmatched`
     in the logs: it means Vapi's transfer arrived with a caller ID we didn't
     expect.
 - ~~**P2 — Agent invents "we only do residential" for commercial requests**~~
