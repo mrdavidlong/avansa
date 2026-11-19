@@ -15,6 +15,7 @@ import {
   type EmergencyRule,
   type EmergencyRules,
   type LiveTransferMode,
+  type LiveTransferPersonMode,
   type LiveTransferSetting,
 } from "@/lib/api";
 
@@ -550,7 +551,14 @@ function EmergencyRulesSection({ live }: { live: boolean }) {
 const LIVE_TRANSFER_OPTIONS: { value: LiveTransferMode; label: string }[] = [
   { value: "off", label: "Off: take a message and alert the team" },
   { value: "after_hours", label: "After hours only" },
-  { value: "always", label: "Always" },
+  { value: "always", label: "Any time, day or night" },
+];
+
+// No "any time" for this one: a routine request for a person during the day
+// is a text, not a ring on someone's cell.
+const LIVE_TRANSFER_PERSON_OPTIONS: { value: LiveTransferPersonMode; label: string }[] = [
+  { value: "off", label: "Off: take a message and alert the team" },
+  { value: "after_hours", label: "After hours only" },
 ];
 
 function LiveTransferSection({ live }: { live: boolean }) {
@@ -562,11 +570,11 @@ function LiveTransferSection({ live }: { live: boolean }) {
     api.getLiveTransfer().then(setSetting).catch((e) => setError(apiErrorMessage(e)));
   }, []);
 
-  async function choose(mode: LiveTransferMode) {
+  async function choose(mode: LiveTransferMode, personMode: LiveTransferPersonMode) {
     setBusy(true);
     setError(null);
     try {
-      setSetting(await api.setLiveTransfer(mode));
+      setSetting(await api.setLiveTransfer(mode, personMode));
     } catch (e) {
       setError(apiErrorMessage(e));
     } finally {
@@ -576,25 +584,47 @@ function LiveTransferSection({ live }: { live: boolean }) {
 
   return (
     <section className="flex flex-col gap-2 text-sm">
-      <h3 className="text-sm font-semibold text-slate-800">Put emergency callers through live</h3>
+      <h3 className="text-sm font-semibold text-slate-800">Put callers through live</h3>
       <p className="text-xs text-slate-500">
-        On a phone call, when a caller has an emergency or asks for a person, the AI rings the
-        people marked &ldquo;Takes live emergency calls&rdquo;, in list order, up to three, 15 seconds
-        each. Whoever picks up hears who&apos;s calling and why, and presses 1 to take it. If nobody
-        does, the caller is told the team was alerted and everyone gets an urgent alert.
+        On a phone call, the AI can ring the people marked &ldquo;Takes live emergency
+        calls&rdquo;, in list order, up to three, 15 seconds each. Whoever picks up hears who&apos;s
+        calling and why, and presses 1 to take it. If nobody does, the caller is told the team was
+        alerted and everyone gets an urgent alert. Anything else is always a text.
       </p>
-      <select
-        value={setting?.mode ?? "off"}
-        onChange={(e) => choose(e.target.value as LiveTransferMode)}
-        disabled={!live || busy || setting === null}
-        className={`${INPUT_CLASS} w-fit`}
-      >
-        {LIVE_TRANSFER_OPTIONS.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+      <label className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-slate-700">Emergencies</span>
+        <select
+          value={setting?.mode ?? "off"}
+          onChange={(e) =>
+            choose(e.target.value as LiveTransferMode, setting?.person_mode ?? "off")
+          }
+          disabled={!live || busy || setting === null}
+          className={`${INPUT_CLASS} w-fit`}
+        >
+          {LIVE_TRANSFER_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-slate-700">Caller asks to talk to a person</span>
+        <select
+          value={setting?.person_mode ?? "off"}
+          onChange={(e) =>
+            choose(setting?.mode ?? "off", e.target.value as LiveTransferPersonMode)
+          }
+          disabled={!live || busy || setting === null}
+          className={`${INPUT_CLASS} w-fit`}
+        >
+          {LIVE_TRANSFER_PERSON_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
       {setting && (
         <span className="text-xs text-slate-500">
           {setting.people === 0

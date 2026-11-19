@@ -35,7 +35,13 @@ from app.agents.emergency import (
 )
 from app.core.auth import AuthUser, get_current_user, require_owner
 from app.core.database import get_db
-from app.models import MAX_ALERT_RECIPIENTS, AlertRecipient, Business, business_live_transfer
+from app.models import (
+    MAX_ALERT_RECIPIENTS,
+    AlertRecipient,
+    Business,
+    business_live_transfer,
+    business_live_transfer_person,
+)
 from app.schemas import (
     AlertRecipientOrder,
     AlertRecipientRead,
@@ -324,6 +330,7 @@ async def get_live_transfer(
     business = await _business(db, user)
     return LiveTransferSetting(
         mode=business_live_transfer(business),
+        person_mode=business_live_transfer_person(business),
         people=len(await people_to_ring(db, business)),
     )
 
@@ -334,21 +341,29 @@ async def set_live_transfer(
     user: AuthUser = Depends(require_owner),
     db: AsyncSession = Depends(get_db),
 ) -> LiveTransferSetting:
-    """Turn live transfer off, on after hours, or always on. Redeploys the phone assistant (its tools change).
+    """Set when live transfer rings the team: for emergencies (off, after hours, always) and for "wants a person" (off, after hours).
 
-    Errors: 422 when turning it on with nobody on the list who takes live calls.
+    Redeploys the phone assistant (its tools and prompt change). A
+    `person_mode` left out keeps its current value.
+
+    Errors: 422 when turning either on with nobody on the list who takes live calls.
     """
     business = await _business(db, user)
+    person_mode = body.person_mode or business_live_transfer_person(business)
     people = len(await people_to_ring(db, business))
-    if body.mode != "off" and people == 0:
+    if (body.mode != "off" or person_mode != "off") and people == 0:
         raise _invalid(
             'Nobody on the alert list takes live calls yet. Tick "Takes live emergency calls" '
             "for at least one person with a personal cell."
         )
-    business.settings_json = {**(business.settings_json or {}), "live_transfer": body.mode}
+    business.settings_json = {
+        **(business.settings_json or {}),
+        "live_transfer": body.mode,
+        "live_transfer_person": person_mode,
+    }
     await db.flush()
     await _redeploy_voice(db, business, "live_transfer")
-    return LiveTransferSetting(mode=body.mode, people=people)
+    return LiveTransferSetting(mode=body.mode, person_mode=person_mode, people=people)
 
 
 @router.get("/{business_id}/contact.vcf")

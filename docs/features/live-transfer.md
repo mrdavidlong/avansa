@@ -24,8 +24,27 @@ caller already rang the office), or always.
 ## How people use it
 
 1. **Owner:** Settings → Team & alerts. Tick "Takes live emergency calls" for
-   up to three people, then set Live transfer to After hours or Always. Saving
-   redeploys the phone assistant (the tool appears only when it's on).
+   up to three people, then choose "Put callers through live":
+   - **Emergencies:** Off, After hours only, or Any time, day or night
+     (`settings_json.live_transfer`).
+   - **Caller asks to talk to a person:** Off or After hours only
+     (`settings_json.live_transfer_person`). No "any time" on purpose: a
+     routine request during the day is a text, not a ring on someone's cell.
+
+   Anything else (a complaint, a callback request, something the business
+   doesn't do) is always a text. Saving redeploys the phone assistant: the
+   tool appears when either setting is on, and the prompt names only the
+   cases that are on.
+
+   | Caller | Business closed | Business open |
+   |---|---|---|
+   | Emergency | Rings if Emergencies is After hours or Any time | Rings only if Any time |
+   | Wants a person | Rings if After hours only | Text |
+   | Anything else | Text | Text |
+
+   Recommended: Emergencies **Any time**, "wants a person" **Off** or **After
+   hours only**. The two were one setting until 2026-11-19 (decision: an
+   emergency is worth ringing a cell any time; a routine request isn't).
 2. **Caller:** describes an emergency; the AI confirms it, reads any safety
    instruction, gets their name and number, then says it's connecting them.
    They hear "Connecting you to the on-call team now…" and hold while the
@@ -70,6 +89,10 @@ ring ends ──▶ /after: hang up if connected, else next person, else fallbac
   Only transfers still handing over, from the last 2 minutes
   (`HANDOVER_SECONDS`), count. An unmatched call is logged
   (`live_transfer.bridge_unmatched`) and ended politely.
+- **When it's allowed:** `transfer_allowed_now(business, trigger)` in
+  `app/services/live_transfer.py` picks the emergency or the "wants a person"
+  setting by the call's trigger; otherwise the tool says a transfer isn't
+  available and the AI uses `handoff_to_human` (a text alert).
 - **Ringing** ([`app/api/v1/transfer.py`](../../api/app/api/v1/transfer.py)):
   at most 3 people (`MAX_PEOPLE`), 15 seconds each (`RING_SECONDS`, under
   carriers' ~20s no-answer forwarding, so a forwarded cell can't loop back
@@ -200,3 +223,6 @@ where the tool is offered.
   escalation, early heads-up text); fixed by moving the handover to Vapi's
   transfer to a bridge number (PR #121).
 - 2026-11-19: bridge set up in prod on the toll-free (888) 618-8356.
+- 2026-11-19: re-test blocked by Twilio's concurrency limit (see BACKLOG).
+- 2026-11-19: setting split into emergencies (off / after hours / any time)
+  and "wants a person" (off / after hours).

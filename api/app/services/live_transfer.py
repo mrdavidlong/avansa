@@ -42,7 +42,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models import AlertRecipient, Business, Conversation, business_live_transfer
+from app.models import (
+    AlertRecipient,
+    Business,
+    Conversation,
+    business_live_transfer,
+    business_live_transfer_person,
+)
 from app.services import business_hours
 from app.services.alert_recipients import list_recipients, own_numbers
 from app.services.sms import normalize_e164
@@ -71,14 +77,23 @@ HANDOVER_CHECK_KIND = "live_transfer_handover_check"
 ACTIVE_STATUSES = frozenset({"handing_over", "ringing", "connected"})
 
 
-def transfer_allowed_now(business: Business, now: datetime | None = None) -> bool:
-    """True when the business's setting allows a live transfer at `now`.
+def transfer_allowed_now(business: Business, trigger: str, now: datetime | None = None) -> bool:
+    """True when the business's setting for this kind of call allows a live transfer at `now`.
 
-    "always": yes. "after_hours": only while the business is closed (during
-    the day the caller already rang the office line before reaching the AI).
-    "off": never.
+    An emergency follows `live_transfer`; a caller asking for a person (any
+    other trigger) follows `live_transfer_person`. For either: "always": yes.
+    "after_hours": only while the business is closed. "off": never.
+
+    Args:
+        business: The business taking the call.
+        trigger: The escalation trigger, "emergency" or "customer_requested".
+        now: The moment to check (UTC); defaults to now.
     """
-    mode = business_live_transfer(business)
+    mode = (
+        business_live_transfer(business)
+        if trigger == "emergency"
+        else business_live_transfer_person(business)
+    )
     if mode == "always":
         return True
     if mode == "after_hours":

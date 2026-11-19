@@ -396,6 +396,14 @@ export default async function InboxConversationPage({
                       {transfer.status === "nobody_answered" && (
                         <div className="mt-1 text-red-700">Nobody answered; urgent alert sent</div>
                       )}
+                      {transfer.status === "handover_failed" && (
+                        <div className="mt-1 text-red-700">
+                          Couldn&apos;t put the call through; urgent alert sent
+                        </div>
+                      )}
+                      {transfer.status === "handing_over" && (
+                        <div className="mt-1 text-slate-500">Putting the call through…</div>
+                      )}
                     </dd>
                   </div>
                 );

@@ -11,7 +11,7 @@ We keep all entities in one module for now because:
 
 import re
 from datetime import UTC, datetime, time, timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pgvector.sqlalchemy import Vector
@@ -203,16 +203,38 @@ _NOTIFY_EVENT_DEFAULTS: dict[str, bool] = {
 }
 
 
-# When the AI may ring the team live during a phone emergency or a request
-# for a person (docs/plans/escalation.md, Phase 3), from
-# settings_json.live_transfer. Off by default: it rings people's own phones.
-LIVE_TRANSFER_MODES: tuple[str, ...] = ("off", "after_hours", "always")
+# When the AI may ring the team live during a phone emergency
+# (docs/plans/escalation.md, Phase 3), from settings_json.live_transfer.
+# Off by default: it rings people's own phones.
+LiveTransferMode = Literal["off", "after_hours", "always"]
+LIVE_TRANSFER_MODES: tuple[LiveTransferMode, ...] = ("off", "after_hours", "always")
+# When it may ring the team for a caller who asks to talk to a person, from
+# settings_json.live_transfer_person. Kept separate from emergencies on
+# purpose: an emergency is worth ringing someone's cell any time, but a
+# routine "can I talk to someone" during the day is a text, so there's no
+# "always" here (decided 2026-11-19).
+LiveTransferPersonMode = Literal["off", "after_hours"]
+LIVE_TRANSFER_PERSON_MODES: tuple[LiveTransferPersonMode, ...] = ("off", "after_hours")
 
 
-def business_live_transfer(business: "Business | None") -> str:
-    """The business's live-transfer mode, one of LIVE_TRANSFER_MODES; "off" when unset or unknown."""
+def business_live_transfer(business: "Business | None") -> LiveTransferMode:
+    """The business's live-transfer mode for emergencies, one of LIVE_TRANSFER_MODES; "off" when unset or unknown."""
     raw = ((business.settings_json or {}) if business else {}).get("live_transfer")
-    return raw if raw in LIVE_TRANSFER_MODES else "off"
+    return next((mode for mode in LIVE_TRANSFER_MODES if mode == raw), "off")
+
+
+def business_live_transfer_person(business: "Business | None") -> LiveTransferPersonMode:
+    """The live-transfer mode for "wants a person", one of LIVE_TRANSFER_PERSON_MODES; "off" when unset or unknown."""
+    raw = ((business.settings_json or {}) if business else {}).get("live_transfer_person")
+    return next((mode for mode in LIVE_TRANSFER_PERSON_MODES if mode == raw), "off")
+
+
+def business_live_transfer_offered(business: "Business | None") -> bool:
+    """True when either live-transfer setting is on: the phone assistant gets transfer_to_team."""
+    return (
+        business_live_transfer(business) != "off"
+        or business_live_transfer_person(business) != "off"
+    )
 
 
 def business_notify_on(business: "Business | None", event: str) -> bool:

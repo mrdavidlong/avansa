@@ -32,6 +32,8 @@ from app.models import (
     business_booking_link_url,
     business_booking_mode,
     business_live_transfer,
+    business_live_transfer_offered,
+    business_live_transfer_person,
 )
 
 log = structlog.get_logger()
@@ -335,9 +337,12 @@ class AgentConfigService:
             # business's own list or its vertical's defaults.
             emergency_rules=business_emergency_rules(business),
             # Phone only, and only when the owner turned it on (Settings → Team
-            # & alerts). Whether it's allowed at this moment (after hours only)
-            # is decided by the tool itself at call time.
-            live_transfer=for_vapi and business_live_transfer(business) != "off",
+            # & alerts), separately for emergencies and for "wants a person".
+            # Whether it's allowed at this moment (after hours only) is
+            # decided by the tool itself at call time.
+            live_transfer=for_vapi and business_live_transfer_offered(business),
+            live_transfer_emergency=for_vapi and business_live_transfer(business) != "off",
+            live_transfer_person=for_vapi and business_live_transfer_person(business) != "off",
         )
 
     async def render_vapi_assistant(self, business_id: str, db: AsyncSession) -> dict[str, Any]:
@@ -745,7 +750,7 @@ class AgentConfigService:
                         },
                     },
                 },
-                *([_TRANSFER_TO_TEAM_TOOL] if business_live_transfer(business) != "off" else []),
+                *([_TRANSFER_TO_TEAM_TOOL] if business_live_transfer_offered(business) else []),
                 {
                     "type": "function",
                     "function": {
