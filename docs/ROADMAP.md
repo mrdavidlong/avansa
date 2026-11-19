@@ -374,9 +374,38 @@ pipelines, tags, custom fields, automations) still stand.
 | Workflow builder / automations (GoHighLevel, HubSpot) | Non-goal | No. That's the "agent builder" we said we won't make. |
 | Integrations with field-service software | ❌ (Housecall Pro planned, V1.5) | Later phase, but the most-asked integration will decide which first. Push leads and bookings in; pull job outcomes out. |
 
-**Dreateam.ai:** we couldn't identify this product (the closest search
-match is "Dreamteam AI", an AI-mentor app unrelated to CRM). Add the right
-name or link and we'll add it to this table.
+### Dreamteam (dreamteam.ai): the AI-native CRM benchmark
+
+What it is (from its home page, 2026-11-18): an "AI-native CRM" for lean
+**B2B sales teams**. Its pitch is "Legacy CRMs wait for someone to type":
+it builds each deal's record from email, calendar, meeting recordings and
+notes, and four named AI teammates do the work: Rachel (research briefs on
+contacts and companies), Sally (meeting prep, deal status, follow-up
+drafts), Raj (pipeline monitoring, flags at-risk deals) and Alex (sets up
+pipelines and routing rules from plain-English requests). Also: fields
+filled in automatically from conversations, "ask your CRM" questions,
+data-quality flags (missing fields, duplicates), and access from Claude or
+ChatGPT via MCP plus a public API. SOC 2 Type II. No public pricing
+("Schedule a demo"). Announced a $53M raise (Accel, Together Fund, Premji
+Invest).
+
+It isn't a competitor: it sells to B2B sales teams working deals, and we
+sell to service businesses answering homeowners. But its *idea* is the one
+to copy: **the CRM fills itself in from conversations, and the AI does the
+follow-through.** We already start there (the AI writes the lead, the
+contact and the caller type from every call), which is exactly what a
+plumber with no time for data entry needs. What to take:
+
+| Dreamteam idea | Avansa version | Priority |
+|---|---|---|
+| Fields fill themselves from conversations | Already the core: leads, contacts, caller type. Extend: address, equipment ("12-year-old Carrier furnace"), job notes, quote amount (M2), all with the edit history Contacts already keeps. | P1 (M4) |
+| "Ask your CRM" | Ask in plain English: "which quotes from last month never booked?", "who hasn't had a tune-up in a year?". Read-only, business-scoped queries. Pairs with campaigns: the answer becomes a recipient list. | P1 (M5) |
+| Raj: pipeline monitoring, flags risk | A weekly "needs your attention" digest: quotes going cold, unhappy customers who booked anyway, unanswered emails, conversations the agent graded poorly (§3). Fits the existing weekly report. | P1 (M6) |
+| Rachel: research briefs | Before a booked job: a short brief for the tech ("returning customer, last visit fixed the capacitor, asked about financing"). Built from our own history, not web research about homeowners (privacy). | P2 (M7) |
+| Alex: configure in plain English | Owners change settings by asking ("we're closed the day after Thanksgiving", "stop offering Saturday slots"), shown as a diff to approve. Same machinery as the tuning loop's suggested fix (§3 step 2). Not a workflow builder: it only edits settings that already exist. | P2 (M8) |
+| MCP + API access from Claude/ChatGPT | An Avansa MCP server: owners ask Claude or ChatGPT about their leads and bookings. Read-only first, tenant-scoped by the owner's login. Cheap to build, and fits the "agent platform" long term (CLAUDE.md principle 5). | P2 (M9) |
+| Data-quality flags | Contacts already merges duplicates on import. Add: "3 contacts look like the same person" and "missing address" prompts. | P2 (in M4) |
+| Named AI teammates | Matches PRD §2's "AI Employees" vision. Today it's one receptionist; naming the jobs (answering, follow-up, reviews) as teammates is a positioning choice worth testing in sales conversations, not a build item. | — |
 
 ---
 
@@ -411,6 +440,9 @@ pay), **P2** = Later, **—** = not planned. Sizes are rough.
 | A1 | Lead-source tracking (numbers + UTM) | Ads | P1 | ~3 days | §6 |
 | M1 | Owner tasks from conversations | CRM | P1 | ~2 days | §7 |
 | M2 | Quote amount/date on leads | CRM | P1 | ~1 day | §7 |
+| M4 | More fields filled from conversations (address, equipment, job notes) + data-quality prompts | CRM | P1 | ~3 days | §7 Dreamteam |
+| M5 | Ask your contacts in plain English (read-only) | CRM | P1 | ~1 week | §7 Dreamteam |
+| M6 | Weekly "needs your attention" digest | CRM | P1 | ~3 days | §7 Dreamteam |
 | E5 | Connect Gmail/Outlook, draft in the owner's inbox | Email | P2 | ~2–3 weeks + Google security assessment | §2 |
 | E6 | Auto-send by email type | Email | P2 | ~3 days | §2 |
 | Q8 | Shadow mode for new agent versions | Quality | P2 | ~1 week | §3 |
@@ -419,6 +451,9 @@ pay), **P2** = Later, **—** = not planned. Sizes are rough.
 | A2 | Send booked/completed conversions to Google/Meta | Ads | P2 | ~1 week | §6 |
 | A3 | Ad research, creation, placement, testing, budget shifting | Ads | P2 | months | §6 |
 | M3 | Field-service software integration (first one) | CRM | P2 | ~2 weeks each | §7 |
+| M7 | Pre-job brief for the tech | CRM | P2 | ~2 days | §7 Dreamteam |
+| M8 | Change settings in plain English (diff to approve) | CRM | P2 | ~1 week | §7 Dreamteam, §3 step 2 |
+| M9 | Avansa MCP server (read-only, tenant-scoped) | Platform | P2 | ~1 week | §7 Dreamteam |
 | O3 | Outbound AI calls the customer requested (callbacks) | Outreach | P2 | ~1 week | §5 |
 | X1 | Cold outreach (SMS, calls, consumer email) | Outreach | — | | §5: legal risk, other product |
 | X2 | LinkedIn automation | Outreach | — | | §5: against LinkedIn terms |
@@ -434,4 +469,3 @@ pay), **P2** = Later, **—** = not planned. Sizes are rough.
    Housecall Pro stays the first integration.
 3. **Ads test budget and timing.** Recommendation: $1–2k after the first
    case study.
-4. **Dreateam.ai**: what's the product or link?
