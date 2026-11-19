@@ -127,13 +127,16 @@ as chat. Never auto-send to a thread the owner has replied in.
 
 ### Terms: sandbox, simulator, and friends
 
-These are different things that work together:
+These are separate ideas that are often used together. The simulator
+decides *who is on the other end*; the sandbox decides *whether the agent's
+actions have real effects*. A simulation needs a sandbox only when the
+agent's tools would touch data or people that matter:
 
 | Term | What it is | Analogy | What we have |
 |---|---|---|---|
 | **Simulator** | An AI that *plays the customer*. Give it a persona, a goal and facts ("Ray, AC broken, wants Tuesday afternoon") and it talks to our agent like a real caller would. It's *who is on the other end*. | A flight-simulator scenario | ✅ `api/evals/simulator.py`, used by the end-to-end evals |
 | **Sandbox** | A safe copy of a business where the agent runs for real, but nothing escapes: texts aren't sent, bookings land on a throwaway calendar, the config under test is a draft, not live. It's *where the test runs*. | A test kitchen | ⚠️ Evals run on a fresh seeded DB (Mike's HVAC). No sandbox for a *real* business's draft config yet. |
-| **Simulation** | One run of a simulator against the agent, inside a sandbox. | One flight in the simulator | ✅ for the golden set |
+| **Simulation** | One run of a simulator against the agent. Inside a sandbox when tools have side effects (the tuning loop below: a real business's draft config). Without one when tools are stubbed, the database is throwaway (our evals seed a fresh Mike's HVAC each run), or real effects are the point (a simulated caller dialing a demo tenant's live number as a smoke or load test). | One flight in the simulator | ✅ for the golden set |
 | **Replay** | Re-running a *real* past conversation against a new config. A word-for-word replay breaks the moment our agent says something different, so we turn the real transcript into a scenario (persona, goal, facts) and let the simulator improvise from there. | Re-flying a real flight's route | ❌ (the manual version is EVALS §3, "From a real conversation to a golden scenario") |
 | **Offline eval** | Grading simulations *before* a change goes live. | Wind tunnel | ✅ the golden set + judge |
 | **Online eval** | Grading *real* production conversations after they happen. | Flight data recorder | ❌ BACKLOG #35 |
