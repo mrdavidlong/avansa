@@ -1507,7 +1507,19 @@ PRD entry before any build work.
   2026-11-18.** Both move endpoints text the customer the new time through
   `app.services.booking_notifications`, subject to opt-outs.
   Feature guide: [features/customer-texts.md](features/customer-texts.md).
-  Cancelling still doesn't text the customer.
+  Cancellations text the customer too (shipped 2026-11-18).
+
+- **Revisit: a per-business switch for booking-change texts** (P3, idea from
+  the founder 2026-11-18; not a commitment to build). Today moved and
+  cancelled texts go out for every business with no off switch, on purpose:
+  after SMS test mode was removed, the rule was that no owner should be able
+  to silence customer texts by accident. Questions to think through before
+  building anything: would a real owner want them off (e.g. they always call
+  the customer themselves, or a move is a back-office fix the customer
+  shouldn't hear about)? Would a per-change "Don't text the customer" checkbox
+  in the move/cancel dialog serve that better than a global setting? If a
+  setting ships, it should default ON and the banner should say when a text
+  was skipped because of it.
 
 - **Onboarding API + one-page onboarding form** (requested 2026-10-02). Today a
   business is onboarded by hand: write a TOML spec, then run

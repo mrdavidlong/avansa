@@ -1,5 +1,5 @@
 /**
- * Unit tests for the notice shown after the owner moves a booking. Run with
+ * Unit tests for the notice shown after the owner moves or cancels a booking. Run with
  * `pnpm test`.
  */
 import assert from "node:assert/strict";
@@ -31,6 +31,22 @@ describe("movedTextNotice", () => {
   for (const c of cases) {
     test(c.name, () => {
       assert.deepEqual(movedTextNotice(c.status, c.customer), c.expected);
+    });
+  }
+});
+
+describe("movedTextNotice for a cancellation", () => {
+  // Each case: the API's customer_text_status, and the expected notice for customer "Sam".
+  const cases: { name: string; status: string; expected: { tone: "ok" | "warn"; text: string } | null }[] = [
+    { name: "sent: says the customer was told it's cancelled", status: "sent", expected: { tone: "ok", text: "Texted Sam that it's cancelled." } },
+    { name: "opted out: asks the owner to tell them", status: "opted_out", expected: { tone: "warn", text: "Sam opted out of texts. Let them know it's cancelled yourself." } },
+    { name: "send error: generic cancellation warning", status: "error", expected: { tone: "warn", text: "Couldn't text Sam that it's cancelled. Let them know it's cancelled yourself." } },
+    { name: "already cancelled: nothing", status: "unchanged", expected: null },
+    { name: "past appointment: nothing", status: "in_past", expected: null },
+  ];
+  for (const c of cases) {
+    test(c.name, () => {
+      assert.deepEqual(movedTextNotice(c.status, "Sam", "cancelled"), c.expected);
     });
   }
 });

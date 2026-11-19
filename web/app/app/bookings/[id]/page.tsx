@@ -108,7 +108,7 @@ export default async function BookingDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  // texted: the move's customer_text_status, carried over the save redirect.
+  // texted: the save's customer_text_status (a move or cancellation), carried over the redirect.
   searchParams: Promise<{ error?: string; texted?: string }>;
 }) {
   requireAuth();
@@ -143,7 +143,7 @@ export default async function BookingDetailPage({
       }
       redirect(`/bookings/${id}?error=save`);
     }
-    // A time change texts the customer; carry the outcome so the page can say so.
+    // A time change or a cancellation texts the customer; carry the outcome so the page can say so.
     redirect(
       textStatus
         ? `/bookings/${id}?texted=${encodeURIComponent(textStatus)}`
@@ -198,7 +198,13 @@ export default async function BookingDetailPage({
     );
   }
 
-  const notice = movedTextNotice(texted, booking.customer_name);
+  // A text status on a now-cancelled booking came from cancelling it (a cancel
+  // returns before any time change is applied).
+  const notice = movedTextNotice(
+    texted,
+    booking.customer_name,
+    booking.status === "cancelled" ? "cancelled" : "moved",
+  );
 
   return (
     <div className="space-y-6">

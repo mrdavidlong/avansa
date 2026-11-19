@@ -606,9 +606,9 @@ class BookingRead(ORMSchema, BookingBase):
     sync_error_reason: str | None = None
     meeting_url: str | None = None
     owner_approved_at: datetime | None
-    # Set only on the response to a move the owner made: what happened to the
-    # text telling the customer the new time. "sent", a send_sms status such
-    # as "opted_out" or "skipped_no_creds", or "no_phone" / "in_past" /
+    # Set only on the response to a move or cancellation the owner made: what
+    # happened to the text telling the customer. "sent", a send_sms status
+    # such as "opted_out" or "skipped_no_creds", or "no_phone" / "in_past" /
     # "unchanged" (see app.services.booking_notifications). None otherwise.
     customer_text_status: str | None = None
     created_at: datetime
