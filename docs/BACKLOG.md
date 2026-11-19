@@ -1469,17 +1469,11 @@ another dev business, provision it a line again from the admin page.
 Ideas from the founder that aren't in PRD V1 scope. Each needs sign-off and a
 PRD entry before any build work.
 
-- **Tell the customer when the owner moves their booking** (found 2026-11-16
-  building the calendar view). PRD §8's owner-edit flow says an edit
-  "notifies customer", but nothing does today: not the booking page, not
-  drag-to-move on `/calendar`, not `POST /bookings/{id}/reschedule`. Google
-  events carry no attendees, so Google doesn't email them either. For now the
-  calendar's confirm dialog tells the owner to let the customer know. A fix
-  would text the new time via `send_sms` (opt-out ledger already enforced) from
-  the shared reschedule path, so every surface gets it. It texts a
-  customer-given number, so it needs the founder's go-ahead and the SMS
-  test-mode guard first. Priority: medium (owners can forget to tell
-  customers, and a customer who shows up at the old time is a trust hit).
+- ~~**Tell the customer when the owner moves their booking**~~ — **SHIPPED
+  2026-11-18.** Both move endpoints text the customer the new time through
+  `app.services.booking_notifications`, subject to opt-outs and SMS test mode.
+  Feature guide: [features/customer-texts.md](features/customer-texts.md).
+  Cancelling still doesn't text the customer.
 
 - **Onboarding API + one-page onboarding form** (requested 2026-10-02). Today a
   business is onboarded by hand: write a TOML spec, then run
@@ -2136,24 +2130,14 @@ PRD entry before any build work.
     another one in this conversation.
   - **Caller-ID lookup** matches any of the customer's verified numbers.
 
-- **Test-mode guard for texts to customers** (raised 2026-10-01).
-  **Prerequisite for any new customer-facing SMS:** missed-call text-back,
-  appointment reminders (#28), campaigns, verification codes. While testing,
-  the founder gives fake numbers and other people's real numbers, and prod
-  Twilio is live (a real booking-link text went out 2026-06-24). Add a
-  per-business `sms_test_mode` (on for demo and test businesses, and the
-  default until a business goes live):
-  - Texts go only to an allowlist of the owner's or tester's numbers. Every
-    other text is **logged as `status="suppressed_test_mode"` and not sent**,
-    so tests still show what would have been sent.
-  - Enforce it in `send_sms` itself, the one choke point, the same way
-    opt-outs are enforced, so no caller can skip it.
-  - Show a clear "Test mode, texts to customers are not sent" banner in
-    Settings, and require a deliberate switch to turn it off when going
-    live.
-  Today, nothing customer-facing texts except `send_booking_link`, and no
-  business is in `booking_link` mode, so the risk only arrives with the
-  next SMS feature.
+- ~~**Test-mode guard for texts to customers**~~ — **SHIPPED 2026-11-18.**
+  `settings_json.sms_test_mode` (on unless explicitly false, read by
+  `app.models.business_sms_test_mode`) is enforced in `send_sms` through its
+  required `customer_of` argument. In test mode a customer text only goes to
+  numbers on the business's Team & alerts list; anything else returns
+  `status="suppressed_test_mode"` and is logged, not sent. Settings → Team &
+  alerts → Texts to customers shows the banner and the deliberate switch.
+  Feature guide: [features/customer-texts.md](features/customer-texts.md).
 
 - **Phone numbers outside the US/Canada** (raised 2026-10-01). Phone
   validation (`app/agents/tools/phone.py`) treats a number without a leading
