@@ -166,24 +166,6 @@ def business_video_meeting_enabled(business: "Business | None") -> bool:
     return bool((business.settings_json or {}).get("video_meeting_enabled"))
 
 
-def business_sms_test_mode(business: "Business | None") -> bool:
-    """True when texts to this business's customers must not really go out.
-
-    Stored at settings_json.sms_test_mode. It is OFF unless the owner has
-    switched it on (the key is exactly True): customers expect the booking link
-    or the "your appointment moved" text they were promised, so a business
-    texts them by default (founder's call, 2026-11-18). An owner turns test mode
-    on while testing with fake or borrowed numbers.
-    `app.services.sms.send_sms` enforces it; in test mode a customer text only
-    goes to numbers on the business's own Team & alerts list.
-    A missing business counts as test mode, so an unidentified sender never
-    texts a customer.
-    """
-    if business is None:
-        return True
-    return (business.settings_json or {}).get("sms_test_mode") is True
-
-
 def business_booking_link_url(business: "Business | None") -> str | None:
     """The owner's booking link the AI may text, or None when not applicable.
 

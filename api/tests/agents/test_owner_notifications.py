@@ -76,7 +76,7 @@ def _stub_sms(monkeypatch, module_path: str) -> list[tuple[str, str]]:
     """
     calls: list[tuple[str, str]] = []
 
-    async def _fake_send_sms(db, to: str, body: str, *, customer_of=None):
+    async def _fake_send_sms(db, to: str, body: str):
         calls.append((to, body))
         sid = "SM_test" if len(calls) == 1 else f"SM_test_{len(calls)}"
         return SmsResult(ok=True, status="sent", sid=sid)
@@ -364,7 +364,7 @@ async def test_send_exception_is_recorded_as_error(db: AsyncSession, monkeypatch
     """send_sms blowing up must not raise out of notify_owner, and the trace
     should say so rather than silently omitting the attempt."""
 
-    async def _boom(db, to: str, body: str, *, customer_of=None):
+    async def _boom(db, to: str, body: str):
         raise RuntimeError("twilio down")
 
     monkeypatch.setattr("app.services.owner_notifications.send_sms", _boom)
@@ -509,7 +509,7 @@ async def test_notify_owner_creates_delivery_receipt_when_sid_present(
 
 
 async def test_no_delivery_receipt_when_send_has_no_sid(db: AsyncSession, monkeypatch) -> None:
-    async def _fake_send_sms(db, to: str, body: str, *, customer_of=None):
+    async def _fake_send_sms(db, to: str, body: str):
         return SmsResult(ok=False, status="opted_out", sid=None)
 
     monkeypatch.setattr("app.services.owner_notifications.send_sms", _fake_send_sms)

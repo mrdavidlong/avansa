@@ -1505,7 +1505,7 @@ PRD entry before any build work.
 
 - ~~**Tell the customer when the owner moves their booking**~~ — **SHIPPED
   2026-11-18.** Both move endpoints text the customer the new time through
-  `app.services.booking_notifications`, subject to opt-outs and SMS test mode.
+  `app.services.booking_notifications`, subject to opt-outs.
   Feature guide: [features/customer-texts.md](features/customer-texts.md).
   Cancelling still doesn't text the customer.
 
@@ -2164,15 +2164,13 @@ PRD entry before any build work.
     another one in this conversation.
   - **Caller-ID lookup** matches any of the customer's verified numbers.
 
-- ~~**Test-mode guard for texts to customers**~~ — **SHIPPED 2026-11-18.**
-  `settings_json.sms_test_mode` (off unless explicitly true since the
-  founder's call on 2026-11-18, read by
-  `app.models.business_sms_test_mode`) is enforced in `send_sms` through its
-  required `customer_of` argument. In test mode a customer text only goes to
-  numbers on the business's Team & alerts list; anything else returns
-  `status="suppressed_test_mode"` and is logged, not sent. Settings → Team &
-  alerts → Texts to customers shows the banner and the deliberate switch.
-  Feature guide: [features/customer-texts.md](features/customer-texts.md).
+- ~~**Test-mode guard for texts to customers**~~ — **BUILT, THEN REMOVED
+  2026-11-18.** Shipped in PR #123 (on by default), made opt-in in PR #124,
+  then removed: the founder judged that an owner switching it on by accident,
+  so customers silently miss booking links and booking-moved texts, was a
+  bigger risk than its value. Test with your own phone number instead. Don't
+  re-add without the founder's sign-off. Record:
+  [features/customer-texts.md](features/customer-texts.md) "History".
 
 - **Phone numbers outside the US/Canada** (raised 2026-10-01). Phone
   validation (`app/agents/tools/phone.py`) treats a number without a leading

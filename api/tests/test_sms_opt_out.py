@@ -162,7 +162,7 @@ async def test_send_sms_refuses_an_opted_out_recipient(db: AsyncSession, monkeyp
     db.add(SmsOptOut(phone=CUSTOMER_NUMBER, from_number=BUSINESS_NUMBER))
     await db.flush()
 
-    result = await send_sms(db, CUSTOMER_NUMBER, "hello", customer_of=None)
+    result = await send_sms(db, CUSTOMER_NUMBER, "hello")
 
     assert result.ok is False
     assert result.status == "opted_out"
@@ -181,7 +181,7 @@ async def test_send_sms_refuses_opt_out_before_checking_creds(
     db.add(SmsOptOut(phone=CUSTOMER_NUMBER, from_number=ALL_SENDING_NUMBERS))
     await db.flush()
 
-    result = await send_sms(db, CUSTOMER_NUMBER, "hello", customer_of=None)
+    result = await send_sms(db, CUSTOMER_NUMBER, "hello")
 
     assert result.status == "opted_out"
 
@@ -196,7 +196,7 @@ async def test_send_sms_allows_a_recipient_who_opted_out_of_another_number(
     db.add(SmsOptOut(phone=CUSTOMER_NUMBER, from_number=OTHER_BUSINESS_NUMBER))
     await db.flush()
 
-    result = await send_sms(db, CUSTOMER_NUMBER, "hello", customer_of=None)
+    result = await send_sms(db, CUSTOMER_NUMBER, "hello")
 
     # Got past the opt-out gate and stopped at the (unset) credentials instead.
     assert result.status == "skipped_no_creds"
@@ -204,7 +204,7 @@ async def test_send_sms_allows_a_recipient_who_opted_out_of_another_number(
 
 @pytest.mark.asyncio
 async def test_send_sms_rejects_an_invalid_destination(db: AsyncSession) -> None:
-    result = await send_sms(db, "not-a-phone", "hello", customer_of=None)
+    result = await send_sms(db, "not-a-phone", "hello")
 
     assert result.ok is False
     assert result.status == "invalid_number"

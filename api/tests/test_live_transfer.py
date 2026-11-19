@@ -65,7 +65,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     monkeypatch.setattr(settings, "live_transfer_bridge_number", _BRIDGE)
     texts: list[tuple[str, str]] = []
 
-    async def _sms(db, to: str, body: str, media_url: str | None = None, *, customer_of=None) -> SmsResult:  # noqa: ANN001
+    async def _sms(db, to: str, body: str, media_url: str | None = None) -> SmsResult:  # noqa: ANN001
         texts.append((to, body))
         return SmsResult(ok=True, status="sent", sid=f"SM_{len(texts)}")
 

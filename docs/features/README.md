@@ -25,7 +25,7 @@ disagree, the code wins. Fix the doc in the same PR.
 |---|---|---|
 | Contacts: list, spam filtering, lead outcomes, CSV import and export, merge, customer email, email campaigns | [contacts.md](contacts.md) | Live. Customer email and campaigns are off until Resend is set up |
 | Live transfer: put an emergency caller through to the team, live | [live-transfer.md](live-transfer.md) | Built, off everywhere until a real-call re-test |
-| Texts to customers: SMS test mode, and "your appointment moved" texts when the business moves a booking | [customer-texts.md](customer-texts.md) | Live. Businesses text customers by default; test mode is an owner opt-in |
+| Texts to customers: "your appointment moved" texts when the business moves a booking | [customer-texts.md](customer-texts.md) | Live |
 
 Features shipped before this folder existed (booking modes, escalation,
 sentiment, the knowledge base, team invites) are documented in

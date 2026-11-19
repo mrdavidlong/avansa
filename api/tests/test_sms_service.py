@@ -42,7 +42,7 @@ def test_normalize_e164_rejects_garbage() -> None:
 
 @pytest.mark.asyncio
 async def test_send_sms_invalid_number_returns_error(db: AsyncSession) -> None:
-    result = await send_sms(db, "nope", "hi", customer_of=None)
+    result = await send_sms(db, "nope", "hi")
     assert result.ok is False
     assert result.status == "invalid_number"
 
@@ -69,7 +69,7 @@ async def test_send_sms_no_creds_is_noop(db: AsyncSession, monkeypatch: pytest.M
     monkeypatch.setattr(sms_module.settings, "twilio_auth_token", None, raising=False)
     monkeypatch.setattr(sms_module.settings, "twilio_from_number", None, raising=False)
 
-    result = await send_sms(db, "(425) 555-0100", "Book here: https://example.com", customer_of=None)
+    result = await send_sms(db, "(425) 555-0100", "Book here: https://example.com")
     assert result.ok is True
     assert result.status == "skipped_no_creds"
     assert result.sid is None
@@ -117,7 +117,7 @@ async def test_send_sms_includes_status_callback_when_webhook_url_set(
     )
     transport = _install_recording_httpx(monkeypatch)
 
-    result = await send_sms(db, "(425) 555-0199", "hi", customer_of=None)
+    result = await send_sms(db, "(425) 555-0199", "hi")
 
     assert result.ok is True
     assert (
@@ -134,7 +134,7 @@ async def test_send_sms_omits_status_callback_when_webhook_url_unset(
     monkeypatch.setattr(sms_module.settings, "webhook_url", None, raising=False)
     transport = _install_recording_httpx(monkeypatch)
 
-    result = await send_sms(db, "(425) 555-0199", "hi", customer_of=None)
+    result = await send_sms(db, "(425) 555-0199", "hi")
 
     assert result.ok is True
     assert "StatusCallback" not in transport.calls[0]["content"]

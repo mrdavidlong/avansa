@@ -195,7 +195,7 @@ async def test_send_booking_link_success_writes_message_and_consent(
     # Stub the sender so the success path is hermetic — otherwise the result
     # depends on whether real Twilio creds happen to be loaded from .env
     # (which differs by working directory and would make a live API call).
-    async def _fake_send_sms(db, to: str, body: str, *, customer_of=None):
+    async def _fake_send_sms(db, to: str, body: str):
         return SmsResult(ok=True, status="sent", sid="SM_test")
 
     monkeypatch.setattr("app.agents.tools.messaging.send_sms", _fake_send_sms)
@@ -239,7 +239,7 @@ async def test_send_booking_link_skipped_no_creds_does_not_confirm(
     # (ok=True so flows don't crash). The tool must NOT tell the agent the link
     # was texted — nothing was delivered (trust P0). No outbound Message or
     # consent marker should be written either.
-    async def _fake_send_sms(db, to: str, body: str, *, customer_of=None):
+    async def _fake_send_sms(db, to: str, body: str):
         return SmsResult(ok=True, status="skipped_no_creds")
 
     monkeypatch.setattr("app.agents.tools.messaging.send_sms", _fake_send_sms)
@@ -305,7 +305,7 @@ async def test_send_booking_link_explicit_number_is_one_off(db: AsyncSession, mo
     # changed number is update_customer_contact's job, not this tool's.
     sent_to: dict = {}
 
-    async def _fake_send_sms(db, to: str, body: str, *, customer_of=None):
+    async def _fake_send_sms(db, to: str, body: str):
         sent_to["to"] = to
         return SmsResult(ok=True, status="sent", sid="SM_test")
 
@@ -341,7 +341,7 @@ async def test_send_booking_link_greets_only_a_real_name(
 ) -> None:
     sent: dict = {}
 
-    async def _fake_send_sms(db, to: str, body: str, *, customer_of=None):
+    async def _fake_send_sms(db, to: str, body: str):
         sent["body"] = body
         return SmsResult(ok=True, status="sent", sid="SM_test")
 
@@ -478,16 +478,10 @@ def _blank_twilio(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sms_module.settings, "twilio_from_number", None, raising=False)
 
 
-async def _turn_on_test_mode(db: AsyncSession, business_id: uuid.UUID) -> None:
-    business = await db.get(Business, business_id)
-    business.settings_json = {**business.settings_json, "sms_test_mode": True}
-    await db.flush()
-
-
 @pytest.mark.asyncio
 async def test_phone_call_texts_link_by_default(db: AsyncSession, monkeypatch) -> None:
-    """Booking-link business on default settings, caller on a phone call: test mode doesn't
-    hold the text back; it reaches the Twilio step (skipped_no_creds here)."""
+    """Booking-link business, caller on a phone call, the real send_sms: the text is
+    attempted for the caller's number (skipped_no_creds here, as Twilio is blanked)."""
     _blank_twilio(monkeypatch)
     business_id, conversation_id = await _seed(db, sms_on=True)
     tokens = _ctx(business_id, conversation_id, db)
@@ -497,37 +491,3 @@ async def test_phone_call_texts_link_by_default(db: AsyncSession, monkeypatch) -
         _reset(tokens)
     log = (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link"))).scalars().one()
     assert log.output_json["status"] == "skipped_no_creds"
-
-
-@pytest.mark.asyncio
-async def test_phone_call_in_test_mode_holds_text(db: AsyncSession, monkeypatch) -> None:
-    """Owner turned test mode on, caller isn't on the team list: no text, and the agent
-    is told it couldn't send rather than that it texted."""
-    _blank_twilio(monkeypatch)
-    business_id, conversation_id = await _seed(db, sms_on=True)
-    await _turn_on_test_mode(db, business_id)
-    tokens = _ctx(business_id, conversation_id, db)
-    try:
-        result = await send_booking_link.ainvoke({})
-    finally:
-        _reset(tokens)
-    assert "couldn't send" in result.lower()
-    log = (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link"))).scalars().one()
-    assert log.output_json["status"] == "suppressed_test_mode"
-
-
-@pytest.mark.asyncio
-async def test_web_chat_shares_link_even_in_test_mode(db: AsyncSession, monkeypatch) -> None:
-    """Web chat on a booking-link business with test mode on: nothing is texted, so test
-    mode doesn't apply, and the link still goes straight into the chat reply."""
-    _blank_twilio(monkeypatch)
-    business_id, conversation_id = await _seed(db, sms_on=True, with_customer=False)
-    await _turn_on_test_mode(db, business_id)
-    tokens = _ctx(business_id, conversation_id, db, source="web_chat")
-    try:
-        result = await send_booking_link.ainvoke({})
-    finally:
-        _reset(tokens)
-    assert "https://cal.com/mike" in result
-    log = (await db.execute(select(ToolLog).where(ToolLog.tool_name == "send_booking_link"))).scalars().one()
-    assert log.output_json["status"] == "shared_in_chat"

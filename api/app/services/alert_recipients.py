@@ -112,7 +112,6 @@ async def request_consent(
             recipient.phone,
             consent_request_text(business, recipient),
             media_url=contact_card_url(business.id),
-            customer_of=None,  # a team member, not a customer
         )
     except Exception as exc:
         log.warning(

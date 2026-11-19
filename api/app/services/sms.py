@@ -9,13 +9,6 @@ number pair the carrier itself enforces — see the `SmsOptOut` docstring for wh
 that key and not a flag on `Customer`. `send_sms` consults it on every send, so
 the rule is enforced at the boundary rather than in each caller.
 
-Test mode (`business_sms_test_mode`) is enforced here too. Every caller must say
-whether the text goes to a business's customer (`customer_of=business`) or to
-the business's own team (`customer_of=None`). The argument has no default, so a
-new caller can't forget to choose. In test mode a customer text only goes out
-when the number is on that business's Team & alerts list; anything else comes
-back as status="suppressed_test_mode" and is logged, not sent.
-
 Sending real traffic requires A2P 10DLC brand + campaign registration — see
 docs/SMS_AND_FOLLOWUPS_SETUP.md.
 """
@@ -24,7 +17,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from uuid import UUID
 
 import httpx
 import structlog
@@ -32,13 +24,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models import (
-    ALL_SENDING_NUMBERS,
-    AlertRecipient,
-    Business,
-    SmsOptOut,
-    business_sms_test_mode,
-)
+from app.models import ALL_SENDING_NUMBERS, SmsOptOut
 
 log = structlog.get_logger()
 
@@ -51,8 +37,7 @@ _E164_RE = re.compile(r"^\+[1-9]\d{7,14}$")
 class SmsResult:
     ok: bool
     sid: str | None = None  # Twilio message SID on success
-    # sent | skipped_no_creds | opted_out | suppressed_test_mode |
-    # invalid_number | error
+    # sent | skipped_no_creds | opted_out | invalid_number | error
     status: str = "sent"
     error: str | None = None
 
@@ -189,50 +174,15 @@ async def clear_opt_out(db: AsyncSession, phone: str, from_number: str | None) -
     return len(ids)
 
 
-# ── Test mode ───────────────────────────────────────────────────
-
-
-async def is_team_number(db: AsyncSession, business_id: UUID, phone: str) -> bool:
-    """Whether `phone` belongs to someone on this business's Team & alerts list.
-
-    The test-mode allowlist: the owner and testers add themselves to that list,
-    so their own numbers still get real texts while every customer number is
-    held back. Numbers are compared in E.164 form, so a list entry saved as
-    "(425) 555-0100" matches "+14255550100".
-
-    Args:
-        db: Active session.
-        business_id: The business whose list to check.
-        phone: An E.164 number (send_sms normalizes before calling).
-
-    Returns:
-        True when a person on that business's list has this phone number.
-    """
-    rows = await db.execute(
-        select(AlertRecipient.phone).where(
-            AlertRecipient.business_id == business_id,
-            AlertRecipient.phone.is_not(None),
-        )
-    )
-    return any(normalize_e164(number or "") == phone for number in rows.scalars())
-
-
 # ── Sending ─────────────────────────────────────────────────────
 
 
-async def send_sms(
-    db: AsyncSession,
-    to: str,
-    body: str,
-    media_url: str | None = None,
-    *,
-    customer_of: Business | None,
-) -> SmsResult:
-    """Send one SMS from the shared Avansa number, honoring opt-outs and test mode.
+async def send_sms(db: AsyncSession, to: str, body: str, media_url: str | None = None) -> SmsResult:
+    """Send one SMS from the shared Avansa number, honoring opt-outs.
 
-    The opt-out and test-mode checks run before the credential check so the
-    rules hold identically in dev (no Twilio wired) and prod: they are policy
-    decisions, not delivery details.
+    The opt-out check runs before the credential check so the rule holds
+    identically in dev (no Twilio wired) and prod — an opt-out is a policy
+    decision, not a delivery detail.
 
     No-ops with a log line when Twilio creds aren't configured (dev), so the
     surrounding call/chat flow keeps working without Twilio wired up.
@@ -243,15 +193,9 @@ async def send_sms(
         body: Message text.
         media_url: Optional public URL of one attachment (e.g. a vCard),
             which makes the text an MMS.
-        customer_of: The business when the recipient is one of its customers,
-            or None when the text goes to a business's own team (alerts,
-            transfer heads-ups, consent requests). Required, with no default,
-            so every caller decides; a customer text from a business in test
-            mode only reaches numbers on its Team & alerts list.
 
     Returns:
         SmsResult — only status="sent" means it actually went out.
-        status="suppressed_test_mode" means test mode held it back (ok=False).
     """
     normalized = normalize_e164(to)
     if normalized is None:
@@ -261,24 +205,6 @@ async def send_sms(
     if await is_opted_out(db, normalized, settings.twilio_from_number):
         log.info("sms.skipped_opted_out", to=normalized)
         return SmsResult(ok=False, status="opted_out", error="Recipient opted out of SMS")
-
-    if (
-        customer_of is not None
-        and business_sms_test_mode(customer_of)
-        and not await is_team_number(db, customer_of.id, normalized)
-    ):
-        # Logged with the body so a tester can see exactly what would have gone out.
-        log.info(
-            "sms.suppressed_test_mode",
-            business_id=str(customer_of.id),
-            to=normalized,
-            body=body,
-        )
-        return SmsResult(
-            ok=False,
-            status="suppressed_test_mode",
-            error="Test mode is on: texts to customers aren't sent",
-        )
 
     if not sms_creds_loaded():
         log.info("sms.skipped_no_creds", to=normalized, body_len=len(body))

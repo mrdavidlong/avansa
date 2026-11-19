@@ -607,115 +607,6 @@ function LiveTransferSection({ live }: { live: boolean }) {
   );
 }
 
-/**
- * Texts to customers: live (the default) or test mode.
- *
- * Mirrors app.models.business_sms_test_mode: test mode is off unless
- * settings_json.sms_test_mode is exactly true. In test mode a text meant for a
- * customer (a booking link, a "your booking moved" text) only goes out when the
- * number belongs to someone on the list above, so testers can use fake or
- * borrowed numbers safely. Going live takes a second, deliberate click.
- */
-function CustomerTextsSection({
-  initialBusiness,
-  live,
-  onBusinessChange,
-}: {
-  initialBusiness: Business | null;
-  live: boolean;
-  onBusinessChange: (business: Business) => void;
-}) {
-  const sj = initialBusiness?.settings_json ?? {};
-  const testMode = sj.sms_test_mode === true;
-  const [confirming, setConfirming] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function setTestMode(next: boolean) {
-    setSaving(true);
-    setError(null);
-    try {
-      // PATCH /business replaces settings_json whole, so send the merged dict.
-      onBusinessChange(await api.updateBusiness({ settings_json: { ...sj, sms_test_mode: next } }));
-      setConfirming(false);
-    } catch (err) {
-      setError(apiErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <section className="flex flex-col gap-3 text-sm">
-      <h3 className="text-sm font-semibold text-slate-800">Texts to customers</h3>
-      {testMode ? (
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-amber-800">
-          <p className="font-medium">Test mode: texts to customers are not sent.</p>
-          <p className="mt-1 text-xs">
-            Booking links and &ldquo;your appointment moved&rdquo; texts only go to people on the
-            list above. Every other text is logged, not sent, so it&apos;s safe to test with any
-            number.
-          </p>
-        </div>
-      ) : (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-800">
-          <p className="font-medium">Live: customers get texts.</p>
-          <p className="mt-1 text-xs">
-            Booking links and &ldquo;your appointment moved&rdquo; texts go to the customer&apos;s
-            number. Customers can reply STOP to opt out.
-          </p>
-        </div>
-      )}
-      {live && testMode && !confirming && (
-        <div>
-          <button
-            onClick={() => setConfirming(true)}
-            className="rounded-md border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-          >
-            Start texting customers
-          </button>
-        </div>
-      )}
-      {live && testMode && confirming && (
-        <div className="flex flex-col gap-2 rounded-md border border-slate-200 px-4 py-3">
-          <p className="text-slate-700">
-            Real customers will get texts again, including any test numbers saved on
-            contacts. Turn test mode off when you&apos;re done testing.
-          </p>
-          <div className="flex gap-2">
-            <button
-              onClick={() => setTestMode(false)}
-              disabled={saving}
-              className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
-            >
-              {saving ? "Saving…" : "Yes, text real customers"}
-            </button>
-            <button
-              onClick={() => setConfirming(false)}
-              disabled={saving}
-              className="rounded-md border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
-      {live && !testMode && (
-        <div>
-          <button
-            onClick={() => setTestMode(true)}
-            disabled={saving}
-            className="rounded-md border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-          >
-            {saving ? "Saving…" : "Turn on test mode"}
-          </button>
-        </div>
-      )}
-      {error && <p className="text-xs text-red-700">{error}</p>}
-    </section>
-  );
-}
-
 export function AlertsTab({
   initialBusiness,
   live,
@@ -733,11 +624,6 @@ export function AlertsTab({
       <CardContent>
         <div className="flex max-w-2xl flex-col gap-8">
           <AlertListSection live={live} />
-          <CustomerTextsSection
-            initialBusiness={initialBusiness}
-            live={live}
-            onBusinessChange={onBusinessChange}
-          />
           <EventsSection
             initialBusiness={initialBusiness}
             live={live}

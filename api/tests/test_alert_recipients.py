@@ -63,7 +63,7 @@ class _Sends:
         self.texts: list[tuple[str, str, str | None]] = []  # (to, body, media_url)
         self.emails: list[tuple[list[str], str]] = []  # (to, subject)
 
-        async def _sms(db, to: str, body: str, media_url: str | None = None, *, customer_of=None) -> SmsResult:  # noqa: ANN001
+        async def _sms(db, to: str, body: str, media_url: str | None = None) -> SmsResult:  # noqa: ANN001
             self.texts.append((to, body, media_url))
             sid = f"SM_{len(self.texts)}" if sms_status == "sent" else None
             return SmsResult(ok=sms_status == "sent", status=sms_status, sid=sid)

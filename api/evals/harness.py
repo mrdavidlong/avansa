@@ -39,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents import graph as graph_module
 from app.agents.tools import messaging as messaging_module
 from app.core.config import settings
-from app.models import Business, Conversation, Message, ToolLog
+from app.models import Conversation, Message, ToolLog
 from app.services import owner_notifications as owner_notifications_module
 from app.services import sms as sms_module
 from app.services.sms import SmsResult
@@ -211,8 +211,6 @@ async def _intercepted_send_sms(
     to: str,
     body: str,
     media_url: str | None = None,
-    *,
-    customer_of: Business | None,
 ) -> SmsResult:
     """Replacement for ``send_sms`` (same signature): record on the current run, report not delivered."""
     recorder = _current_recorder.get()

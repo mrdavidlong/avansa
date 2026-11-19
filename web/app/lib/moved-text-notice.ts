@@ -38,11 +38,6 @@ export function movedTextNotice(
       return null;
     case "sent":
       return { tone: "ok", text: `Texted ${who} the new time.` };
-    case "suppressed_test_mode":
-      return {
-        tone: "warn",
-        text: `Texts to customers are in test mode, so ${who} wasn't texted. ${tellThem}`,
-      };
     case "opted_out":
       return { tone: "warn", text: `${whoAtStart} opted out of texts. ${tellThem}` };
     case "no_phone":
