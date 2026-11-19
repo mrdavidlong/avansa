@@ -15,6 +15,7 @@ import {
   type DaySpan,
   type Placement,
 } from "@/lib/calendar-layout";
+import { movedTextNotice, type MovedTextNotice } from "@/lib/moved-text-notice";
 
 // Height of one hour row, in pixels.
 const HOUR_PX = 48;
@@ -154,6 +155,8 @@ export function CalendarGrid({
   const [pending, setPending] = useState<PendingMove | null>(null);
   const [saving, setSaving] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
+  // After a move: whether the customer was texted the new time.
+  const [moveNotice, setMoveNotice] = useState<MovedTextNotice | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<CalendarGoogleEvent | null>(null);
 
   useEffect(() => {
@@ -264,10 +267,11 @@ export function CalendarGrid({
     setSaving(true);
     setMoveError(null);
     try {
-      await api.updateBooking(pending.booking.id, {
+      const moved = await api.updateBooking(pending.booking.id, {
         start_time: pending.newStart.toISOString(),
         end_time: pending.newEnd.toISOString(),
       });
+      setMoveNotice(movedTextNotice(moved.customer_text_status, pending.booking.customer_name));
       setPending(null);
       router.refresh();
     } catch (err) {
@@ -281,6 +285,26 @@ export function CalendarGrid({
 
   return (
     <>
+      {moveNotice ? (
+        <div
+          role="status"
+          className={`mb-3 flex items-start justify-between gap-3 rounded-md border px-4 py-2 text-sm ${
+            moveNotice.tone === "ok"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-amber-200 bg-amber-50 text-amber-800"
+          }`}
+        >
+          <span>{moveNotice.text}</span>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setMoveNotice(null)}
+            className="shrink-0 text-current opacity-60 hover:opacity-100"
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
       <div className="overflow-x-auto">
         <div className={days.length > 1 ? "min-w-[720px]" : undefined}>
           {/* Day headers */}
@@ -504,7 +528,9 @@ export function CalendarGrid({
                   <p className="text-slate-500">Its Google Calendar event moves too.</p>
                 ) : null}
                 <p className="text-slate-500">
-                  The customer isn&apos;t notified automatically, so let them know the new time.
+                  {pending.booking.customer_phone
+                    ? `We'll text ${pending.booking.customer_name ?? "the customer"} the new time.`
+                    : "There's no phone number on file, so let the customer know the new time yourself."}
                 </p>
                 {pendingInPast ? (
                   <p className="text-red-700">That time has already passed. Pick a later time.</p>

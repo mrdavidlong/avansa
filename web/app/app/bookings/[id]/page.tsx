@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { type BookingStatus, type Conversation, type Lead } from "@/lib/api";
+import { movedTextNotice } from "@/lib/moved-text-notice";
 import { serverApi } from "@/lib/server-api";
 import { EscalationToggle } from "@/components/escalation-toggle";
 import { requireAuth } from "@/lib/require-auth";
@@ -107,11 +108,12 @@ export default async function BookingDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string }>;
+  // texted: the move's customer_text_status, carried over the save redirect.
+  searchParams: Promise<{ error?: string; texted?: string }>;
 }) {
   requireAuth();
   const { id } = await params;
-  const { error } = await searchParams;
+  const { error, texted } = await searchParams;
 
   async function saveBooking(formData: FormData) {
     "use server";
@@ -130,8 +132,10 @@ export default async function BookingDetailPage({
     if (startRaw) patch.start_time = naiveLocalToUTC(startRaw, tz).toISOString();
     if (endRaw) patch.end_time = naiveLocalToUTC(endRaw, tz).toISOString();
 
+    let textStatus: string | null | undefined;
     try {
-      await (await serverApi()).updateBooking(id, patch);
+      const saved = await (await serverApi()).updateBooking(id, patch);
+      textStatus = saved.customer_text_status;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
       if (msg.includes("409")) {
@@ -139,7 +143,12 @@ export default async function BookingDetailPage({
       }
       redirect(`/bookings/${id}?error=save`);
     }
-    redirect(`/bookings/${id}`);
+    // A time change texts the customer; carry the outcome so the page can say so.
+    redirect(
+      textStatus
+        ? `/bookings/${id}?texted=${encodeURIComponent(textStatus)}`
+        : `/bookings/${id}`,
+    );
   }
 
   async function retrySync() {
@@ -189,6 +198,8 @@ export default async function BookingDetailPage({
     );
   }
 
+  const notice = movedTextNotice(texted, booking.customer_name);
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -200,6 +211,19 @@ export default async function BookingDetailPage({
           </Link>
         }
       />
+
+      {notice && (
+        <div
+          role="status"
+          className={`rounded-md border px-4 py-3 text-sm ${
+            notice.tone === "ok"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-amber-200 bg-amber-50 text-amber-800"
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
 
       {error && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
