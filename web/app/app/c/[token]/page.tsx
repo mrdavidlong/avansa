@@ -7,6 +7,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { shouldClaimOnCall } from "@/lib/claim-on-call";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
 // Mirrors app.schemas.ClaimView / ClaimResponse.
@@ -211,6 +213,25 @@ export default function ClaimPage({ params }: { params: { token: string } }) {
     }
   }
 
+  // Tapping "Call <name>" claims the request on the way to the dialer, so
+  // someone who calls and forgets "I'll take it" still stops the team being
+  // re-alerted. The tel: link opens the dialer straight away (waiting for the
+  // request first could get the dialer blocked); keepalive lets the request
+  // finish even if the phone leaves the page for the call.
+  function claimOnCall() {
+    if (!view || !shouldClaimOnCall(view.status)) return;
+    const notClaimed = "Couldn't mark this as yours. Tap \"I'll take it\" so the team knows.";
+    fetch(`${API_BASE}/api/v1/claims/${encodeURIComponent(params.token)}/claim`, {
+      method: "POST",
+      keepalive: true,
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(notClaimed);
+        setView(await res.json());
+      })
+      .catch(() => setError(notClaimed));
+  }
+
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-6">
       <div className="mx-auto flex max-w-md flex-col gap-4">
@@ -246,6 +267,7 @@ export default function ClaimPage({ params }: { params: { token: string } }) {
               {view.customer_phone ? (
                 <a
                   href={`tel:${view.customer_phone}`}
+                  onClick={claimOnCall}
                   className="mt-4 block rounded-lg bg-emerald-600 py-3 text-center text-base font-semibold text-white"
                 >
                   Call {view.customer_name?.split(" ")[0] ?? "them"} ·{" "}
@@ -262,7 +284,9 @@ export default function ClaimPage({ params }: { params: { token: string } }) {
               {view.status === "open" && (
                 <>
                   <p className="text-sm text-slate-600">
-                    {view.you}, take it so the rest of the team knows not to call too.
+                    {view.customer_phone
+                      ? `${view.you}, calling them takes it for you, so the rest of the team doesn't call too. Handling it another way? Take it here.`
+                      : `${view.you}, take it so the rest of the team knows not to call too.`}
                   </p>
                   <button
                     onClick={takeIt}

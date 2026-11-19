@@ -28,8 +28,7 @@ Where things stand, for whoever picks this up:
 | 7 | Re-run the real-call test (runbook below) | Claude, with David's phone | ⏳ After step 6 |
 | 8 | Turn it on for pilots (Emergencies: Any time) | Owner, in Settings | ⏳ After step 7 passes |
 
-Related, not blocking: claim page's "Call" also claiming (P2), the AI knowing
-a request is already claimed (P2), calling customers from the business number
+Related, not blocking: the AI knowing a request is already claimed (P2), calling customers from the business number
 (P3), a dedicated local bridge number (P3), all in [BACKLOG](../BACKLOG.md).
 
 ### Re-test runbook (step 7)

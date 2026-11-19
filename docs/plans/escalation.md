@@ -100,7 +100,9 @@ Every alert carries a **claim link**:
 > Mike's HVAC: Jane Doe needs a callback (billing). Take it: business.avansa.ai/c/…
 
 The link opens a page with the customer, the problem, a "Call Jane" button
-and "I'll take it." The first person to tap it owns the escalation.
+and "I'll take it." The first person to tap either owns the escalation:
+calling claims it on the way to the dialer (2026-11-19), and "I'll take it"
+is for handling it another way (a text, web chat, another phone).
 Everyone else gets "Tom is handling Jane Doe," and the Inbox shows "Claimed
 by Tom." The existing Handled toggle closes it.
 

@@ -400,14 +400,6 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
   the toll-free a proper voice answer. Config only, no code. Details:
   [features/live-transfer.md](features/live-transfer.md), "The bridge
   number".
-- **P2 — "Call John" on the claim page should also claim it** (2026-11-19,
-  David agreed). Today the alert link's page (`web/app/app/c/[token]/page.tsx`)
-  has a plain `tel:` "Call <name>" link and a separate "I'll take it" button;
-  only the button records the claim, texts the rest of the team and stops the
-  10-minute re-alert. Someone who taps Call and forgets the button leaves it
-  unclaimed. Fix: tapping Call claims first (`POST /api/v1/claims/{token}/claim`),
-  then opens the dialer; keep "I'll take it" for handling it another way
-  (another phone, a text, web chat).
 - **P2 — The AI doesn't know a request was already claimed** (2026-11-19).
   If the customer calls the business's Avansa line again after a team member
   claimed their request, the AI treats it as a fresh call (nothing in the

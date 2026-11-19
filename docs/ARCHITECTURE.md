@@ -1572,7 +1572,9 @@ person's escalation text or email ends with their own "Take it:" link,
 works while the escalation is open, at most 7 days). The public page
 (`web/app/app/c/[token]`, API `GET/POST /api/v1/claims/{token}`) shows the
 customer, a Call button and the last few messages, but only while the
-escalation is open. "I'll take it" is one conditional UPDATE, so exactly one
+escalation is open. Tapping Call also claims (the page posts the claim with
+`keepalive` as the dialer opens; `web/app/lib/claim-on-call.ts`) while
+nobody has it. "I'll take it" is one conditional UPDATE, so exactly one
 person wins (`conversations.escalation_claimed_by/_at/_via`), and everyone
 else who was alerted gets "Tom is handling Jane Doe". The Inbox shows the
 claim. `open_escalation` schedules one re-alert 10 minutes later (scheduler
