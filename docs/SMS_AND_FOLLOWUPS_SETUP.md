@@ -155,6 +155,15 @@ number) pair, START deletes it, and `send_sms()` refuses any destination with a
 standing opt-out — checked before the credential check, so the rule behaves the
 same in dev as in prod.
 
+**SMS test mode.** Every business starts in test mode
+(`settings_json.sms_test_mode`, on unless explicitly `false`). `send_sms()`
+then sends a customer text only to numbers on that business's Team & alerts
+list; anything else returns `suppressed_test_mode` and is logged with its body,
+not sent. Team texts (alerts, transfer heads-ups) aren't affected. The owner
+goes live in Settings → Team & alerts → Texts to customers. To try a customer
+text on a real phone in test mode, add that phone to the team list. Details:
+[features/customer-texts.md](features/customer-texts.md).
+
 While every business shares one Avansa number, a STOP stops us texting that
 person entirely; that matches the carrier, which blocks the pair regardless of
 what we store. Once businesses have their own numbers, the same rows scope the

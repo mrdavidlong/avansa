@@ -25,6 +25,7 @@ from app.core.auth import AuthUser, get_current_user
 from app.core.database import get_db
 from app.models import Booking
 from app.schemas import BookingCreate, BookingRead, BookingReschedule, BookingUpdate
+from app.services.booking_notifications import text_customer_booking_moved
 from app.services.lead_outcomes import complete_lead_for_booking
 
 router = APIRouter()
@@ -123,13 +124,26 @@ async def get_booking(
     return booking
 
 
+async def _with_moved_text(db: AsyncSession, booking: Booking, old_start: datetime) -> BookingRead:
+    """Text the customer about an owner's move and return the booking with the outcome.
+
+    Both move paths (PATCH with new times, POST /reschedule) end here, so every
+    dashboard surface tells the customer. The send result rides back on
+    `customer_text_status` so the owner sees whether the customer was told.
+    """
+    text_status = await text_customer_booking_moved(db, booking, old_start)
+    return BookingRead.model_validate(booking).model_copy(
+        update={"customer_text_status": text_status}
+    )
+
+
 @router.patch("/{booking_id}", response_model=BookingRead)
 async def update_booking(
     booking_id: UUID,
     payload: BookingUpdate,
     user: AuthUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> Booking:
+) -> Booking | BookingRead:
     booking = (await db.execute(select(Booking).where(Booking.id == booking_id))).scalar_one_or_none()
     if booking is None or booking.business_id != user.business_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
@@ -151,6 +165,7 @@ async def update_booking(
 
     # Time change — route through adapter so GCal event is patched.
     if payload.start_time or payload.end_time:
+        old_start = booking.start_time
         new_start = payload.start_time or booking.start_time
         duration = booking.end_time - booking.start_time
         new_end = payload.end_time or (new_start + duration)
@@ -173,11 +188,12 @@ async def update_booking(
             await db.flush()
             if remaining.get("status") == "completed":
                 await complete_lead_for_booking(db, booking)
-        return (await db.execute(
+        moved = (await db.execute(
             select(Booking)
             .where(Booking.id == booking_id)
             .options(selectinload(Booking.business), selectinload(Booking.customer), selectinload(Booking.service), selectinload(Booking.provider))
         )).scalar_one()
+        return await _with_moved_text(db, moved, old_start)
 
     # Other field updates (status=completed/no_show, owner_approved_at, etc.) — direct DB.
     for field, value in payload.model_dump(exclude_unset=True).items():
@@ -199,10 +215,11 @@ async def reschedule_booking(
     payload: BookingReschedule,
     user: AuthUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> Booking:
+) -> BookingRead:
     booking = await db.get(Booking, booking_id)
     if booking is None or booking.business_id != user.business_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+    old_start = booking.start_time
 
     adapter = await get_booking_adapter(db, user.business_id)
     try:
@@ -222,7 +239,7 @@ async def reschedule_booking(
     # Re-query with relationships eagerly loaded — `db.refresh` would reload
     # the row but not the related Business/Customer/etc., leaving the response
     # schema's nested fields (including business_timezone) as None.
-    return (await db.execute(
+    moved = (await db.execute(
         select(Booking)
         .where(Booking.id == booking_id)
         .options(
@@ -232,6 +249,7 @@ async def reschedule_booking(
             selectinload(Booking.provider),
         )
     )).scalar_one()
+    return await _with_moved_text(db, moved, old_start)
 
 
 @router.post("/{booking_id}/resync", response_model=BookingRead)

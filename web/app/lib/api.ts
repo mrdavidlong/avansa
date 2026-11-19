@@ -364,6 +364,10 @@ export interface Booking {
   owner_approved_at: string | null;
   created_at: string;
   updated_at: string;
+  // Only on the response to a move the owner made: what happened to the text
+  // telling the customer the new time ("sent", "suppressed_test_mode",
+  // "no_phone", …). See lib/moved-text-notice.ts for what each one means.
+  customer_text_status?: string | null;
 }
 
 /** A read-only event from the owner's Google Calendar, shown on /calendar for context. */

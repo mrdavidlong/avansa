@@ -396,7 +396,8 @@ async def send_booking_link(customer_phone: str = "") -> str:
         f"{booking_url} Reply STOP to opt out."
     )
 
-    result = await send_sms(db, to_number, body)
+    # A customer-given number: test mode holds it back unless it is a team number.
+    result = await send_sms(db, to_number, body, customer_of=business)
 
     await write_tool_log(
         db=db,

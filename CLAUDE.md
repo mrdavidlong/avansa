@@ -76,6 +76,12 @@ Building toward an a16z application on May 17.
        (customer number, Avansa number) pair — the same pair carriers enforce
        on. `send_sms` checks that ledger on every send, so the rule holds for
        any caller; a blocked send comes back as `status="opted_out"`.
+       `send_sms` also enforces per-business **SMS test mode**
+       (`settings_json.sms_test_mode`, on unless explicitly false): every
+       caller must pass `customer_of=business` for a customer text or
+       `customer_of=None` for a team text, and in test mode a customer text
+       only goes to numbers on the Team & alerts list (else
+       `status="suppressed_test_mode"`). See docs/features/customer-texts.md.
        Requires A2P 10DLC registration — see docs/SMS_AND_FOLLOWUPS_SETUP.md.
      - **`calendar`** — the agent offers real slots and books them via the
        native scheduler, optionally synced to Google Calendar (the GCal

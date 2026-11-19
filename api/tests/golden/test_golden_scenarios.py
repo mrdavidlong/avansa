@@ -534,7 +534,7 @@ async def test_concurrent_runs_keep_outbound_blocked_until_the_last_finishes() -
         with neutralize_outbound() as recorder:
             await first_done.wait()
             still_patched = sms_module.send_sms is not real_send_sms
-            await sms_module.send_sms(None, "+14255550000", "hi")  # type: ignore[arg-type]
+            await sms_module.send_sms(None, "+14255550000", "hi", customer_of=None)  # type: ignore[arg-type]
             return still_patched and recorder.attempts == [("+14255550000", "hi")]
 
     results = await asyncio.gather(long_run(), short_run())
