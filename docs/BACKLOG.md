@@ -436,6 +436,16 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
        press 1 on the call"), and reply to a texted "1" with a short "press
        1 on the call, not by text". "A caller" came from the missing name
        in point 2.
+  - **Fixed in code 2026-11-18** (all three points; see
+    [features/live-transfer.md](features/live-transfer.md)): the handover is
+    now Vapi's own transfer to a bridge number, `transfer_to_team` asks once
+    for a missing name/number and `handoff_to_human` refuses mid-transfer,
+    and the heads-up text waits for the ringing callback with the new
+    wording (a texted "1" gets guidance). **Still to do:** set up the bridge
+    number in prod (Twilio number + `LIVE_TRANSFER_BRIDGE_NUMBER` on
+    Railway), then re-run this test. Watch `live_transfer.bridge_unmatched`
+    in the logs: it means Vapi's transfer arrived with a caller ID we didn't
+    expect.
 - ~~**P2 — Agent invents "we only do residential" for commercial requests**~~
   — **FIXED 2026-11-15.** `handoff_to_human`'s description no longer lists
   "commercial jobs" (now "something not in this business's service list"),

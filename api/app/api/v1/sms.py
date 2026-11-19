@@ -1,8 +1,10 @@
 """Twilio SMS webhooks: inbound texts and outbound delivery-status callbacks.
 
-`/inbound` scope is A2P compliance only: honor STOP / HELP / START keywords so
-we never text a number that has opted out. Conversational SMS intake is a
-separate, larger feature and is intentionally not handled here.
+`/inbound` scope is A2P compliance: honor STOP / HELP / START keywords so
+we never text a number that has opted out. One extra: a team member who
+texts "1" back to a live-transfer heads-up is told to press 1 on the call.
+Conversational SMS intake is a separate, larger feature and is
+intentionally not handled here.
 
 Opt-outs are recorded in `sms_opt_outs` against the pair of numbers involved —
 the customer's number and the Avansa number they texted (Twilio's `To`) — which
@@ -37,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.services.alert_recipients import record_consent_reply
+from app.services.alert_recipients import is_alert_recipient, record_consent_reply
 from app.services.owner_notifications import record_delivery_status
 from app.services.sms import clear_opt_out, record_opt_out
 
@@ -45,6 +47,11 @@ log = structlog.get_logger()
 router = APIRouter()
 
 # Carrier-standard opt-out / opt-in / help keywords (case-insensitive).
+# Reply to a team member who texts "1" after a live-transfer heads-up.
+_TEXTED_1_REPLY = (
+    "Texting 1 doesn't connect you. To take a live transfer, answer the phone call "
+    "from your Avansa number and press 1 during the call."
+)
 _STOP_KEYWORDS = {"stop", "stopall", "unsubscribe", "cancel", "end", "quit"}
 _START_KEYWORDS = {"start", "yes", "unstop"}
 _HELP_KEYWORDS = {"help", "info"}
@@ -109,7 +116,7 @@ async def inbound_sms(
     body: str = Form(default="", alias="Body"),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """Handle inbound SMS — STOP/START/HELP keywords only (A2P compliance)."""
+    """Handle inbound SMS: STOP/START/HELP keywords (A2P compliance), plus a team member's texted "1"."""
     # Signature covers every field Twilio sent, not just the three we read
     # above, so pull the full form rather than reusing the typed params.
     form_params = {key: str(value) for key, value in (await request.form()).items()}
@@ -149,6 +156,11 @@ async def inbound_sms(
         return _twiml(
             "Avansa booking assistant. Reply STOP to unsubscribe. Msg & data rates may apply."
         )
+
+    if keyword == "1" and await is_alert_recipient(db, from_number):
+        # The live-transfer heads-up says "press 1 on the call"; someone who
+        # texts 1 back instead would otherwise hear nothing and miss the call.
+        return _twiml(_TEXTED_1_REPLY)
 
     # Anything else: ack with no reply (conversational SMS is out of scope here).
     return _twiml(None)

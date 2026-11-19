@@ -399,9 +399,9 @@ async def vapi_webhook(
                 # Caller ID from the call itself, so "this number" resolves to
                 # the line they're calling from (app.agents.tools.phone).
                 caller_number=(call.get("customer") or {}).get("number"),
-                # Twilio's id for this call (our numbers live in Twilio), so
-                # transfer_to_team can redirect it to the team's phones.
-                call_sid=call.get("phoneCallProviderId"),
+                # Vapi's live-control URL for this call, so transfer_to_team
+                # can have Vapi hand the caller to our bridge number.
+                control_url=(call.get("monitor") or {}).get("controlUrl"),
             )
             log.info(
                 "vapi.tool_call.result",
