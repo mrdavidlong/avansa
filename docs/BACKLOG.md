@@ -452,7 +452,32 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     and the heads-up text waits for the ringing callback with the new
     wording (a texted "1" gets guidance). Bridge set up in prod 2026-11-19
     on the toll-free (888) 618-8356 (voice webhook + Railway
-    `LIVE_TRANSFER_BRIDGE_NUMBER`). **Still to do:** re-run this test. Watch `live_transfer.bridge_unmatched`
+    `LIVE_TRANSFER_BRIDGE_NUMBER`).
+  - **Re-test 2026-11-19: the code worked; Twilio refused the call.**
+    Scripted caller from the dev line (+1 425-474-7769), conversation
+    `6cbb33f3…`, Twilio call `CA9f459cf3e2013b7c306dcc1a0344abe4`, Vapi call
+    `01a1f29b-7ecd-7334-a543-804104316af0`. The AI asked for the name and
+    number, called `transfer_to_team` once (no double escalation), and Vapi
+    transferred to the bridge with the caller's number as caller ID
+    (`endedReason: assistant-forwarded-call`). But Twilio refused the dial to
+    the bridge as "busy" with error **10004, call concurrency limit
+    exceeded**: the account's only Trust Hub profile is a *Starter Customer
+    Profile* (individual), which caps simultaneous calls. The refusal came on
+    the third call leg (script, Mike's line, the bridge dial), so the cap
+    looks like 2. The 2-minute handover check then sent the urgent alert as
+    designed. Blocked on the P1 "Twilio concurrency limit" item below; re-run
+    after that.
+- **P1 — Twilio account limits simultaneous calls (Starter profile)**
+  (2026-11-19). Twilio error 10004 on the live-transfer re-test: our account
+  has only a Starter Customer Profile, and Twilio caps concurrent calls until
+  a **Primary Business Customer Profile** is approved (Twilio console → Trust
+  Hub → Customer Profiles; needs the business's legal name, EIN, address and
+  an authorized representative, so David submits it). Why P1 beyond live
+  transfer: every inbound call to every business's AI line counts, so if the
+  cap really is 2, a third simultaneous caller across all pilots would get a
+  busy signal. A live transfer alone uses 4 legs (customer in, dial to
+  bridge, bridge in, dial to the team member). After approval, check the
+  concurrency limit in the console, then re-run the live-transfer test. Watch `live_transfer.bridge_unmatched`
     in the logs: it means Vapi's transfer arrived with a caller ID we didn't
     expect.
 - ~~**P2 — Agent invents "we only do residential" for commercial requests**~~
