@@ -425,6 +425,17 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
        Emergencies section (get name and number first). Needs an eval case
        plus a code guard (e.g. `transfer_to_team` refusing without a name
        and number, and `handoff_to_human` refusing while a transfer runs).
+    3. **The heads-up text went out for a ring that never happened, and
+       its wording invites a texted "1".** David got "incoming Avansa
+       transfer from A caller - gas smell in basement. Pick up and press 1
+       to take it." from the shared SMS number at the moment the call
+       dropped, then replied "1" by text, which does nothing. Fix: send the
+       text only once the ring really starts (the `<Number>`
+       statusCallback's `ringing` event, not when `/start` is served), say
+       which number will call ("Answer the call from (425) 534-5024 and
+       press 1 on the call"), and reply to a texted "1" with a short "press
+       1 on the call, not by text". "A caller" came from the missing name
+       in point 2.
 - ~~**P2 — Agent invents "we only do residential" for commercial requests**~~
   — **FIXED 2026-11-15.** `handoff_to_human`'s description no longer lists
   "commercial jobs" (now "something not in this business's service list"),
