@@ -77,7 +77,8 @@ Building toward an a16z application on May 17.
        on. `send_sms` checks that ledger on every send, so the rule holds for
        any caller; a blocked send comes back as `status="opted_out"`.
        `send_sms` also enforces per-business **SMS test mode**
-       (`settings_json.sms_test_mode`, on unless explicitly false): every
+       (`settings_json.sms_test_mode`, off unless explicitly true; owners
+       turn it on while testing): every
        caller must pass `customer_of=business` for a customer text or
        `customer_of=None` for a team text, and in test mode a customer text
        only goes to numbers on the Team & alerts list (else

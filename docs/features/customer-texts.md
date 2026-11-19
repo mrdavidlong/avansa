@@ -4,13 +4,14 @@
 
 Avansa texts customers from the shared Avansa number in two cases: the AI
 texts a booking link on a phone call (`booking_link` mode), and the business
-moves a booking, so the customer learns the new time. Every business starts in
-**SMS test mode**. In test mode a text meant for a customer only goes out when
-the number belongs to someone on the business's Team & alerts list; every
-other one is logged and not sent.
+moves a booking, so the customer learns the new time. Both go out by default.
+An owner who is testing can turn on **SMS test mode**: a text meant for a
+customer then only goes out when the number belongs to someone on the
+business's Team & alerts list; every other one is logged and not sent.
 
-Live: both. Every existing business is in test mode until its owner switches
-it off in Settings → Team & alerts → **Texts to customers**.
+Live: both, texting customers by default. Test mode is in Settings → Team &
+alerts → **Texts to customers**. Web chat never texts: in booking-link mode the
+AI puts the link straight into the chat, test mode or not.
 
 ## Who it's for and why
 
@@ -20,8 +21,8 @@ it off in Settings → Team & alerts → **Texts to customers**.
   flow says an edit notifies the customer.
 - **Whoever is testing.** Testers give the AI fake numbers and other people's
   real numbers, and prod Twilio is live: a real booking-link text went out on
-  2026-06-24. Test mode keeps those strangers from getting texts until the
-  business really goes live.
+  2026-06-24. Turning test mode on keeps those strangers from getting texts
+  while testing.
 
 ## How people use it
 
@@ -36,10 +37,15 @@ it off in Settings → Team & alerts → **Texts to customers**.
 **Moving a booking (booking page).** The owner edits the start time and
 saves. The page reloads with the same banner.
 
-**Going live.** Settings → Team & alerts → Texts to customers shows an amber
-"Test mode: texts to customers are not sent" box. **Start texting customers**
-asks for a second click ("Yes, text real customers"). **Switch back to test
-mode** turns it back on in one click.
+**Test mode.** Settings → Team & alerts → Texts to customers shows a green
+"Live: customers get texts" box. **Turn on test mode** switches it on in one
+click and shows an amber "Test mode: texts to customers are not sent" box.
+**Start texting customers** asks for a second click ("Yes, text real
+customers") before turning it off again.
+
+**Web chat (booking-link mode).** The customer asks to book; the AI pastes the
+owner's booking link into the chat. Nothing is texted, so test mode doesn't
+apply.
 
 The text itself, in the business's timezone:
 
@@ -73,10 +79,11 @@ POST /bookings/{id}/reschedule ───┴─► adapter.reschedule_booking (ov
 
 Rules, and where they live:
 
-- **Test mode is on unless switched off.** `app.models.business_sms_test_mode()`
-  reads `settings_json.sms_test_mode`; only an explicit `false` means live. A
-  missing key, or no business at all, is test mode. No migration needed: every
-  existing business reads as test mode.
+- **Test mode is off unless switched on.** `app.models.business_sms_test_mode()`
+  reads `settings_json.sms_test_mode`; only an explicit `true` means test mode.
+  A missing key means the business texts customers (founder's call,
+  2026-11-18: customers who ask for the link must get it). No business at all
+  counts as test mode.
 - **One choke point.** `app.services.sms.send_sms` takes a required
   keyword-only `customer_of`. Customer texts pass the business; team texts
   (alerts, live-transfer heads-ups, the "Reply YES" consent request) pass
@@ -100,7 +107,6 @@ Key files: `api/app/services/sms.py`, `api/app/services/booking_notifications.py
 
 - Every customer text ends "Reply STOP to opt out", and the opt-out ledger is
   checked on every send.
-- Test mode is the default for every business, including the prod demo tenants.
 - Each attempt, sent or not, writes a `booking_moved_text` tool log with the
   number, the body and the outcome, so there's an audit trail of what was or
   would have been sent. A test-mode hold also logs `sms.suppressed_test_mode`
@@ -115,8 +121,9 @@ Real texts need Twilio creds and A2P 10DLC registration:
 sample messages should include the appointment-moved text before a live
 business uses it.
 
-To test against a real phone while in test mode, add that number to the
-business's Team & alerts list.
+Turn test mode on before testing with fake or borrowed numbers. To still get
+real texts on your own phone in test mode, add your number to the business's
+Team & alerts list (untick "Text alerts" if you don't want its alerts).
 
 ## Known limits
 
@@ -133,10 +140,15 @@ business's Team & alerts list.
   list, opt-out precedence).
 - `api/tests/test_booking_moved_text.py`: message wording and both move
   endpoints (sent, test-mode hold, no phone, past, status-only edit, 409).
+- `api/tests/agents/test_send_booking_link.py`: the booking link on a phone
+  call (texted by default, held in test mode) and in web chat (shared in the
+  chat, test mode or not).
 - `web/app/lib/moved-text-notice.test.ts`: the banner wording for every status.
 
 ## History
 
 - BACKLOG items "Test-mode guard for texts to customers" (2026-10-01) and
   "Tell the customer when the owner moves their booking" (2026-11-16).
-- Shipped together on 2026-11-18.
+- Shipped together on 2026-11-18 (PR #123), with test mode on by default.
+- Same day: the founder made texting customers the default and test mode an
+  opt-in, so a customer who asks for the booking link gets it.

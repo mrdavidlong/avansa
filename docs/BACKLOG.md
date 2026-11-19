@@ -2140,7 +2140,8 @@ PRD entry before any build work.
   - **Caller-ID lookup** matches any of the customer's verified numbers.
 
 - ~~**Test-mode guard for texts to customers**~~ — **SHIPPED 2026-11-18.**
-  `settings_json.sms_test_mode` (on unless explicitly false, read by
+  `settings_json.sms_test_mode` (off unless explicitly true since the
+  founder's call on 2026-11-18, read by
   `app.models.business_sms_test_mode`) is enforced in `send_sms` through its
   required `customer_of` argument. In test mode a customer text only goes to
   numbers on the business's Team & alerts list; anything else returns
