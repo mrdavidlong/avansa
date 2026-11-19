@@ -401,6 +401,30 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
   nobody answering, the fallback plays and the urgent alert arrives. Also
   confirm Vapi's call ends cleanly when the call is redirected (its
   end-of-call report should still arrive).
+  - **Tried 2026-11-18: FAILED, keep live transfer off everywhere.** A
+    scripted Twilio caller (+1 888-618-8356) rang Mike's HVAC's prod line,
+    with live transfer on Always for 2 minutes (reverted, drift clean=10).
+    Conversation `d6216734-8a9d-489f-acb7-ab26d67565bc`, Twilio call
+    `CA129d48a2e559ca1b560356be2371ad8a`, Vapi call
+    `01a1f224-42cb-7000-818e-84be372851f6`. What happened:
+    1. **The call drops at the handover (blocker).** `redirect_call` moved
+       the call to `/transfer/{id}/start` and Twilio fetched it (correct
+       TwiML: intro, `<Dial>` with screening). But the call ended within a
+       second, before the `<Dial>` placed any call to the person. Twilio's
+       call events show a second API update to the call in the same second,
+       right after Vapi's stream-stopped callback: most likely Vapi hanging
+       up the call it thinks it still owns (Vapi logged `endedReason:
+       customer-ended-call`). Not confirmed which update was whose (Twilio
+       hides the parameters). Next step: find a way to hand the call off
+       that Vapi doesn't undo, e.g. Vapi's own transfer to a number of ours
+       that serves the call script, or telling Vapi to drop its stream
+       without hanging up. Then re-run this test.
+    2. **The AI escalated twice and skipped the callback details.** It
+       called `transfer_to_team` and `handoff_to_human` in the same turn,
+       and passed "unknown" for name and phone, skipping step 3 of the
+       Emergencies section (get name and number first). Needs an eval case
+       plus a code guard (e.g. `transfer_to_team` refusing without a name
+       and number, and `handoff_to_human` refusing while a transfer runs).
 - ~~**P2 — Agent invents "we only do residential" for commercial requests**~~
   — **FIXED 2026-11-15.** `handoff_to_human`'s description no longer lists
   "commercial jobs" (now "something not in this business's service list"),
