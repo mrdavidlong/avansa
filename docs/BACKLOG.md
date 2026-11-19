@@ -400,6 +400,26 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
   the toll-free a proper voice answer. Config only, no code. Details:
   [features/live-transfer.md](features/live-transfer.md), "The bridge
   number".
+- **P2 — "Call John" on the claim page should also claim it** (2026-11-19,
+  David agreed). Today the alert link's page (`web/app/app/c/[token]/page.tsx`)
+  has a plain `tel:` "Call <name>" link and a separate "I'll take it" button;
+  only the button records the claim, texts the rest of the team and stops the
+  10-minute re-alert. Someone who taps Call and forgets the button leaves it
+  unclaimed. Fix: tapping Call claims first (`POST /api/v1/claims/{token}/claim`),
+  then opens the dialer; keep "I'll take it" for handling it another way
+  (another phone, a text, web chat).
+- **P2 — The AI doesn't know a request was already claimed** (2026-11-19).
+  If the customer calls the business's Avansa line again after a team member
+  claimed their request, the AI treats it as a fresh call (nothing in the
+  prompt or tools reads `escalation_claimed_by`), so it may take the message
+  again and alert everyone a second time instead of saying "Tom from the team
+  is calling you back".
+- **P3 — Call customers back from the business number** (2026-11-19, product
+  decision). The claim page's Call button dials from the team member's own
+  cell, so the customer sees their personal number. Option: Twilio
+  click-to-call (ring the team member, then bridge to the customer with the
+  business's Avansa line as caller ID). Also counts against the Twilio
+  concurrency limit (2 calls).
 - **P1 — Try live transfer on a real call before turning it on anywhere**
   (2026-11-08). Phase 3 is unit-tested and its call script was walked through
   locally, but no real call has gone through it. With David's phone: put him
@@ -468,18 +488,27 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     designed. Blocked on the P1 "Twilio concurrency limit" item below; re-run
     after that.
 - **P1 — Twilio account limits simultaneous calls (Starter profile)**
-  (2026-11-19). Twilio error 10004 on the live-transfer re-test: our account
-  has only a Starter Customer Profile, and Twilio caps concurrent calls until
-  a **Primary Business Customer Profile** is approved (Twilio console → Trust
-  Hub → Customer Profiles; needs the business's legal name, EIN, address and
-  an authorized representative, so David submits it). Why P1 beyond live
-  transfer: every inbound call to every business's AI line counts, so if the
-  cap really is 2, a third simultaneous caller across all pilots would get a
-  busy signal. A live transfer alone uses 4 legs (customer in, dial to
-  bridge, bridge in, dial to the team member). After approval, check the
-  concurrency limit in the console, then re-run the live-transfer test. Watch `live_transfer.bridge_unmatched`
-    in the logs: it means Vapi's transfer arrived with a caller ID we didn't
-    expect.
+  (2026-11-19). Twilio error 10004 on the live-transfer re-test: our account's
+  only Trust Hub profile is a Starter (Individual) Customer Profile. Twilio's
+  concurrent-call caps: no profile 2, **Individual 3**, Business unlimited
+  (accounts upgraded on or after 2026-02-03). Sole proprietors are routed to
+  the Individual profile, so that doesn't lift it. A live transfer needs 4
+  calls at once (customer in, Vapi's dial to the bridge, the bridge leg, the
+  dial to the team member), so it can't work at all under 3, in prod or in
+  testing (one account). It also caps normal traffic: a 4th simultaneous
+  caller across all pilots gets a busy signal.
+  **David's step (pick one):** (1, recommended) form a company (LLC or
+  Delaware C-corp; likely needed for a16z anyway), get its free EIN, then
+  submit a **Primary Business Customer Profile** (Twilio console → Trust Hub
+  → Customer Profiles: legal name, EIN, address, authorized representative);
+  (2) ask Twilio support to raise the limit on the Individual profile; (3) a
+  sole-proprietor EIN (free, irs.gov), unconfirmed whether Twilio accepts it
+  for a Business profile. No code workaround keeps ring-in-turn + fallback.
+  **Then Claude:** confirm the new limit (re-place a 3+-leg test call; no
+  10004 in Monitor → Alerts), then re-run the live-transfer test
+  ([features/live-transfer.md](features/live-transfer.md), "Next steps").
+  Watch `live_transfer.bridge_unmatched` in the logs: it means Vapi's
+  transfer arrived with a caller ID we didn't expect.
 - ~~**P2 — Agent invents "we only do residential" for commercial requests**~~
   — **FIXED 2026-11-15.** `handoff_to_human`'s description no longer lists
   "commercial jobs" (now "something not in this business's service list"),
