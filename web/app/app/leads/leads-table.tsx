@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type Booking, type Conversation, type Lead } from "@/lib/api";
+import { type Booking, type BookingStatus, type Conversation, type Lead } from "@/lib/api";
 import { EscalationToggle } from "@/components/escalation-toggle";
+import { leadDisplayStage } from "@/lib/lead-display-stage";
+import { contactStageClass, contactStageLabel } from "../contacts/contact-format";
 
 // All formatters take an explicit business timezone (`tz`). Passing undefined
 // to toLocaleString falls back to the browser timezone, which is wrong for an
@@ -38,15 +40,6 @@ function renderDateTime(iso: string | undefined, tz: string | null) {
   );
 }
 
-const stageBadgeClass: Record<string, string> = {
-  new: "bg-slate-100 text-slate-700",
-  qualified: "bg-emerald-50 text-emerald-700",
-  booked: "bg-blue-50 text-blue-700",
-  quoted: "bg-violet-50 text-violet-700",
-  completed: "bg-emerald-50 text-emerald-700",
-  lost: "bg-rose-50 text-rose-700",
-};
-
 const SOURCE_LABELS: Record<string, string> = {
   web_chat: "Web Chat",
   vapi_inbound: "Voice Inbound",
@@ -75,6 +68,17 @@ type LeadCaptureIntake = {
 
 function getLeadCaptureIntake(lead: Partial<Lead>): LeadCaptureIntake {
   return (lead.intake_json ?? {}) as LeadCaptureIntake;
+}
+
+// Every booking status per lead (lead id -> statuses, cancelled ones included),
+// so the stage pill can tell a live booking from one that was cancelled.
+function buildBookingStatusesByLead(bookings: Partial<Booking>[]): Map<string, BookingStatus[]> {
+  const byLead = new Map<string, BookingStatus[]>();
+  for (const booking of bookings) {
+    if (!booking.lead_id || !booking.status) continue;
+    byLead.set(booking.lead_id, [...(byLead.get(booking.lead_id) ?? []), booking.status]);
+  }
+  return byLead;
 }
 
 function buildBookingsByLead(bookings: Partial<Booking>[]) {
@@ -125,6 +129,7 @@ export function LeadsTable({
 }) {
   const router = useRouter();
   const bookingsByLead = buildBookingsByLead(bookings);
+  const bookingStatusesByLead = buildBookingStatusesByLead(bookings);
   const conversationByLead = buildConversationByLead(conversations);
 
   return (
@@ -145,6 +150,7 @@ export function LeadsTable({
         {leads.map((lead) => {
           const booking = lead.id ? bookingsByLead.get(lead.id) : undefined;
           const conversation = lead.id ? conversationByLead.get(lead.id) : undefined;
+          const stage = leadDisplayStage(lead.stage ?? "new", (lead.id && bookingStatusesByLead.get(lead.id)) || []);
           return (
             <tr
               key={lead.id}
@@ -165,12 +171,8 @@ export function LeadsTable({
                 {lead.customer?.address ?? "—"}
               </td>
               <td className="px-5 py-3">
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                    stageBadgeClass[lead.stage ?? "new"] ?? ""
-                  }`}
-                >
-                  {lead.stage}
+                <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${contactStageClass[stage]}`}>
+                  {contactStageLabel[stage]}
                 </span>
               </td>
               <td className="px-5 py-3 text-slate-600">

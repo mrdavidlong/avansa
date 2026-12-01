@@ -22,6 +22,17 @@ export const contactStageClass: Record<ContactStage, string> = {
   lost: "bg-rose-50 text-rose-700",
 };
 
+// What each stage means, shown above the list so an owner can read the pills
+// without guessing. Must match how app/services/contacts.py derives the stage.
+export const contactStageDescription: Record<ContactStage, string> = {
+  contacted: "Talked with your front office but never asked for service.",
+  lead: "Asked for service; nothing scheduled yet (or the booking was cancelled).",
+  booked: "Has an appointment scheduled.",
+  quoted: "You marked that you sent them a quote.",
+  completed: "The job is done: you marked it Completed, or its booking was completed.",
+  lost: "You marked that the job isn't happening.",
+};
+
 // Why a lead was lost, as the owner picks and reads it.
 export const lostReasonLabel: Record<LostReason, string> = {
   price: "Price",

@@ -189,7 +189,7 @@ export default async function BookingDetailPage({
           title="Booking not found"
           description="This booking does not exist or could not be loaded."
           action={
-            <Link href="/bookings" className="text-sm text-slate-500 hover:text-slate-800">
+            <Link href="/bookings" className="text-sm text-slate-500 underline underline-offset-2 hover:text-slate-800">
               ← All Bookings
             </Link>
           }
@@ -212,7 +212,7 @@ export default async function BookingDetailPage({
         title={booking.customer_name ?? `Booking ${id.slice(0, 8)}`}
         description={`${booking.service_name ?? "Service"} · ${formatBookingRange(booking.start_time, booking.end_time, booking.business_timezone)}`}
         action={
-          <Link href="/bookings" className="text-sm text-slate-500 hover:text-slate-800">
+          <Link href="/bookings" className="text-sm text-slate-500 underline underline-offset-2 hover:text-slate-800">
             ← All Bookings
           </Link>
         }

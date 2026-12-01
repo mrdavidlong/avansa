@@ -255,7 +255,7 @@ export default async function InboxPage({
                   <td className="px-5 py-3">
                     {conversation.id && live ? (
                       <Link href={`/inbox/${conversation.id}`} className="block">
-                        <div className="font-medium text-slate-800">
+                        <div className="font-medium text-slate-800 underline underline-offset-2">
                           {conversationTitle(conversation)}
                         </div>
                         {conversation.customer_phone && (
