@@ -14,6 +14,7 @@ import {
   lostReasonLabel,
 } from "./contact-format";
 import { ExportContacts } from "./export-contacts";
+import { StageKey } from "./stage-key";
 
 // Contacts per page.
 const PAGE_SIZE = 50;
@@ -228,6 +229,7 @@ export default async function ContactsPage({
                 />
               ) : null}
             </div>
+            <StageKey showLastJob />
           </CardHeader>
           <CardContent className="p-0">
             {filters.filtered ? (
@@ -261,7 +263,7 @@ export default async function ContactsPage({
                     {list.contacts.map((contact) => (
                       <tr key={contact.id} className="hover:bg-slate-50">
                         <td className="px-5 py-3">
-                          <Link href={`/contacts/${contact.id}`} className="font-medium text-slate-900 hover:underline">
+                          <Link href={`/contacts/${contact.id}`} className="font-medium text-slate-900 underline underline-offset-2">
                             {/* No saved name shows a dash like every other empty column; the
                                 number already has its own Phone column, so repeating it here
                                 read like a bug. The dash stays a link to the contact. */}
@@ -314,12 +316,12 @@ export default async function ContactsPage({
                 </span>
                 <div className="flex gap-3">
                   {filters.page > 0 ? (
-                    <Link href={hrefFor(filters, { page: filters.page - 1 })} className="hover:underline">
+                    <Link href={hrefFor(filters, { page: filters.page - 1 })} className="underline underline-offset-2">
                       Previous
                     </Link>
                   ) : null}
                   {(filters.page + 1) * PAGE_SIZE < list.total ? (
-                    <Link href={hrefFor(filters, { page: filters.page + 1 })} className="hover:underline">
+                    <Link href={hrefFor(filters, { page: filters.page + 1 })} className="underline underline-offset-2">
                       Next
                     </Link>
                   ) : null}

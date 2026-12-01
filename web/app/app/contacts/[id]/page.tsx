@@ -59,7 +59,7 @@ export default async function ContactPage({ params }: { params: { id: string } }
   return (
     <div>
       <div className="mb-3 text-sm">
-        <Link href="/contacts" className="text-slate-500 hover:underline">
+        <Link href="/contacts" className="text-slate-500 underline underline-offset-2">
           ← Contacts
         </Link>
       </div>
@@ -146,7 +146,7 @@ export default async function ContactPage({ params }: { params: { id: string } }
                   {contact.leads.map((lead) => (
                     <li key={lead.id} className="py-3">
                       <div className="flex items-center justify-between gap-2">
-                        <Link href={`/leads/${lead.id}`} className="font-medium text-slate-900 hover:underline">
+                        <Link href={`/leads/${lead.id}`} className="font-medium text-slate-900 underline underline-offset-2">
                           {lead.service_name ?? "Service request"}
                         </Link>
                         <span className="text-xs text-slate-500">
@@ -174,7 +174,7 @@ export default async function ContactPage({ params }: { params: { id: string } }
                 <ul className="divide-y divide-slate-100 text-sm">
                   {contact.bookings.map((booking) => (
                     <li key={booking.id} className="flex items-center justify-between gap-2 py-3">
-                      <Link href={`/bookings/${booking.id}`} className="font-medium text-slate-900 hover:underline">
+                      <Link href={`/bookings/${booking.id}`} className="font-medium text-slate-900 underline underline-offset-2">
                         {booking.service_name ?? "Booking"}
                       </Link>
                       <span className="text-xs text-slate-500">
@@ -198,7 +198,7 @@ export default async function ContactPage({ params }: { params: { id: string } }
                 <ul className="divide-y divide-slate-100 text-sm">
                   {contact.conversations.map((conversation) => (
                     <li key={conversation.id} className="flex items-center justify-between gap-2 py-3">
-                      <Link href={`/inbox/${conversation.id}`} className="font-medium text-slate-900 hover:underline">
+                      <Link href={`/inbox/${conversation.id}`} className="font-medium text-slate-900 underline underline-offset-2">
                         {channelLabel[conversation.channel] ?? conversation.channel}
                         {conversation.escalation_status === "needs_review" ? (
                           <span className="ml-2 rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">

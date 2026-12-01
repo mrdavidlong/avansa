@@ -7,15 +7,8 @@ import { EscalationToggle } from "@/components/escalation-toggle";
 import { TranscriptRefresh } from "./transcript-refresh";
 import { LeadOutcome } from "./lead-outcome";
 import { requireAuth } from "@/lib/require-auth";
-
-const stageBadgeClass: Record<string, string> = {
-  new: "bg-slate-100 text-slate-700",
-  qualified: "bg-emerald-50 text-emerald-700",
-  booked: "bg-blue-50 text-blue-700",
-  quoted: "bg-violet-50 text-violet-700",
-  completed: "bg-emerald-50 text-emerald-700",
-  lost: "bg-rose-50 text-rose-700",
-};
+import { leadDisplayStage } from "@/lib/lead-display-stage";
+import { contactStageClass, contactStageLabel } from "../../contacts/contact-format";
 
 const channelBadgeClass: Record<string, string> = {
   chat: "bg-violet-50 text-violet-700",
@@ -113,7 +106,7 @@ export default async function LeadDetailPage({
           action={
             <Link
               href="/leads"
-              className="text-sm text-slate-500 hover:text-slate-800"
+              className="text-sm text-slate-500 underline underline-offset-2 hover:text-slate-800"
             >
               ← All Leads
             </Link>
@@ -142,6 +135,8 @@ export default async function LeadDetailPage({
       : "New request — needs booking";
   const followupNote = intake.cancellation_note ?? intake.change_note ?? null;
   const primaryBooking = bookings[0];
+  // Same stage the Contacts and Leads lists show (a cancelled booking reads as Lead).
+  const displayStage = leadDisplayStage(lead.stage, bookings.map((booking) => booking.status));
   const primaryBookingRange = primaryBooking
     ? formatBookingRange(primaryBooking.start_time, primaryBooking.end_time, tz)
     : "";
@@ -158,7 +153,7 @@ export default async function LeadDetailPage({
         action={
           <Link
             href="/leads"
-            className="text-sm text-slate-500 hover:text-slate-800"
+            className="text-sm text-slate-500 underline underline-offset-2 hover:text-slate-800"
           >
             ← All Leads
           </Link>
@@ -197,10 +192,8 @@ export default async function LeadDetailPage({
                 <div className="flex items-center justify-between py-2">
                   <dt className="text-slate-500">Stage</dt>
                   <dd>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${stageBadgeClass[lead.stage] ?? ""}`}
-                    >
-                      {lead.stage}
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${contactStageClass[displayStage]}`}>
+                      {contactStageLabel[displayStage]}
                     </span>
                   </dd>
                 </div>

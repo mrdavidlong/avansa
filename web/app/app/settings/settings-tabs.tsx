@@ -511,14 +511,14 @@ function ServicesTab({
                       <div className="flex gap-3">
                         <button
                           onClick={() => startEdit(svc)}
-                          className="text-xs text-slate-400 hover:text-slate-700 hover:underline"
+                          className="text-xs text-slate-400 hover:text-slate-700 underline underline-offset-2"
                         >
                           Edit
                         </button>
                         <button
                           onClick={() => deleteService(svc.id)}
                           disabled={saving === svc.id}
-                          className="text-xs text-rose-400 hover:text-rose-700 hover:underline disabled:opacity-50"
+                          className="text-xs text-rose-400 hover:text-rose-700 underline underline-offset-2 disabled:opacity-50"
                         >
                           Delete
                         </button>
@@ -1942,7 +1942,7 @@ function KnowledgeTab({ live }: { live: boolean }) {
                         {live && (
                           <button
                             onClick={() => remove(source.id)}
-                            className="text-xs text-rose-400 hover:text-rose-700 hover:underline"
+                            className="text-xs text-rose-400 hover:text-rose-700 underline underline-offset-2"
                           >
                             Delete
                           </button>

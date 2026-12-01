@@ -2,6 +2,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { type Booking, type Conversation, type Lead } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
+import { StageKey } from "../contacts/stage-key";
 import { LeadsTable } from "./leads-table";
 import { requireAuth } from "@/lib/require-auth";
 
@@ -43,7 +44,7 @@ export default async function LeadsPage() {
     <div>
       <PageHeader
         title="Leads"
-        description="Inbound opportunities with qualification status."
+        description="Every request your front office took, and how far it got."
       />
 
       <Card>
@@ -51,6 +52,7 @@ export default async function LeadsPage() {
           <h2 className="text-sm font-semibold text-slate-900">
             All leads ({leads.length})
           </h2>
+          <StageKey />
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">

@@ -8,7 +8,7 @@ export default function CampaignsPage() {
   return (
     <div>
       <div className="mb-3 text-sm">
-        <Link href="/contacts" className="text-slate-500 hover:underline">
+        <Link href="/contacts" className="text-slate-500 underline underline-offset-2">
           ← Contacts
         </Link>
       </div>
