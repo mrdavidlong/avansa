@@ -148,7 +148,7 @@ export default async function InboxConversationPage({
           action={
             <Link
               href="/inbox"
-              className="text-sm text-slate-500 hover:text-slate-800"
+              className="text-sm text-slate-500 underline underline-offset-2 hover:text-slate-800"
             >
               ← Inbox
             </Link>
@@ -166,7 +166,7 @@ export default async function InboxConversationPage({
         action={
           <Link
             href="/inbox"
-            className="text-sm text-slate-500 hover:text-slate-800"
+            className="text-sm text-slate-500 underline underline-offset-2 hover:text-slate-800"
           >
             ← Inbox
           </Link>

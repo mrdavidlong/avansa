@@ -1310,3 +1310,12 @@ where it's wrong, and the owner only finds out on a real emergency.
 **How to apply:** for each case the setting covers, write one line: what
 happens, when, and whose phone it reaches. If the cases want different
 answers, give them separate settings, and lead with that recommendation.
+
+## L32 — Clickable text must look clickable before hover (2026-11-30)
+David didn't know the contact page's "Furnace Repair" and "← Contacts" were
+links: they were plain text with `hover:underline` only.
+**Why:** owners scan the page; a link that only reveals itself on hover (and
+never on a phone, which has no hover) reads as a label.
+**How to apply:** text links and text-style buttons in the dashboard use
+`underline underline-offset-2` always (hover may change color). Never
+`hover:underline` alone. Pills, chips and real buttons are exempt.

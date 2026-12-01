@@ -58,7 +58,12 @@ Each person has:
 - **Stage**: how far their *latest* request got, as a pill. "Contacted"
   means they talked to the AI but asked for nothing. "Lead" means they asked
   for service and nothing is scheduled. Then "Booked", "Quoted", "Completed"
-  and "Lost".
+  and "Lost". A one-line key under the filter chips explains each stage
+  (`contactStageDescription` in `contact-format.ts`), plus **Last job**, which
+  stays empty until a job is Completed: a booked appointment isn't a job yet.
+  The Leads list and lead page show the same stage names, colors and key,
+  worked out the same way (`web/app/lib/lead-display-stage.ts`), so a lead
+  whose bookings were all cancelled reads "Lead" on every page, not "booked".
 - **Customer badge**: they've had work done. That covers a completed job, a
   lead the owner marked Completed, telling the AI "I'm an existing customer",
   or being imported as a past customer. The badge is independent of stage:
