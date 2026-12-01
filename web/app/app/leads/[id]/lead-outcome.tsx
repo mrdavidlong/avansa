@@ -13,11 +13,17 @@ const OUTCOMES: { stage: LeadStage; label: string; hint: string }[] = [
   { stage: "lost", label: "Lost", hint: "They didn't go ahead" },
 ];
 
+// Stages an owner can undo back to an open request: a mis-tapped Lost, or a
+// quote that's being renegotiated. Not Completed: its finished bookings would
+// still show the job as done, so reopening there would look like it failed.
+const REOPENABLE_STAGES: LeadStage[] = ["lost", "quoted"];
+
 /**
  * "What happened?": one tap to record the lead's outcome. Most jobs are
  * scheduled and done outside Avansa, so this is how the Contacts page, the
  * follow-up list and the Overview learn about them. Lost asks for a reason
- * first. Nothing here messages the customer.
+ * first. Lost and Quoted can be reopened as an open Lead. Nothing here
+ * messages the customer.
  */
 export function LeadOutcome({
   leadId,
@@ -126,6 +132,16 @@ export function LeadOutcome({
             </button>
           </div>
         </div>
+      ) : null}
+      {REOPENABLE_STAGES.includes(stage) && !choosingLostReason ? (
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => void save("new")}
+          className="text-xs text-slate-500 underline underline-offset-2 hover:text-slate-800 disabled:opacity-50"
+        >
+          Reopen as Lead
+        </button>
       ) : null}
       {stage === "lost" && lostReason && !choosingLostReason ? (
         <p className="text-xs text-slate-500">

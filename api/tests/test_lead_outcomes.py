@@ -128,6 +128,29 @@ async def test_lost_with_reason_and_note_then_won_back(
     )
 
 
+@pytest.mark.parametrize(
+    "from_stage",
+    ["lost", "quoted"],
+    ids=lambda s: f"reopen-from-{s}",
+)
+async def test_reopen_as_lead(
+    client: AsyncClient, db: AsyncSession, business: Business, from_stage: str
+) -> None:
+    """Tapping "Reopen as Lead" on a Lost or Quoted request (a mis-tap, or the deal is open
+    again) saves stage "new", clears any lost reason, and Contacts shows Lead."""
+    _, lead = await _customer_with_lead(db, from_stage)
+    if from_stage == "lost":
+        lead.lost_reason = "price"
+        lead.lost_note = "too expensive"
+        await db.flush()
+    resp = await client.patch(f"/api/v1/leads/{lead.id}", json={"stage": "new"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert (body["stage"], body["lost_reason"], body["lost_note"]) == ("new", None, None)
+    rows = (await client.get("/api/v1/contacts")).json()["contacts"]
+    assert [row["stage"] for row in rows] == ["lead"]
+
+
 async def test_unknown_lost_reason_is_rejected(
     client: AsyncClient, db: AsyncSession, business: Business
 ) -> None:
