@@ -100,7 +100,10 @@ alone would create duplicates with nothing to match on.
 1. The owner opens a lead and taps **What happened?**: Booked, Quoted,
    Completed or Lost. Lost asks for a reason: price, went with someone
    else, just wanted an estimate, decided not to, never responded, outside
-   our area, or other.
+   our area, or other. A Lost or Quoted request has a **Reopen as Lead**
+   link under the buttons, for a mis-tap or a deal that's open again; it
+   clears any lost reason. (Not on Completed: its finished bookings would
+   still show the job as done.)
 2. The contact's stage follows. Completed gives the Customer badge and sets
    Last job.
 3. Quotes with no answer for 2+ days collect under the **Quotes waiting 2+
