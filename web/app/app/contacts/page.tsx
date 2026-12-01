@@ -262,7 +262,10 @@ export default async function ContactsPage({
                       <tr key={contact.id} className="hover:bg-slate-50">
                         <td className="px-5 py-3">
                           <Link href={`/contacts/${contact.id}`} className="font-medium text-slate-900 hover:underline">
-                            {contact.name || formatPhone(contact.phone) || "Unknown"}
+                            {/* No saved name shows a dash like every other empty column; the
+                                number already has its own Phone column, so repeating it here
+                                read like a bug. The dash stays a link to the contact. */}
+                            {contact.name || "—"}
                           </Link>
                           {contact.email ? <div className="text-xs text-slate-500">{contact.email}</div> : null}
                         </td>
