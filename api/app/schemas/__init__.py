@@ -184,6 +184,7 @@ class ContactListRead(BaseModel):
     all_count: int  # every visible contact matching the search, any stage
     filtered_count: int  # contacts hidden as spam, vendors, wrong numbers, job seekers
     quote_waiting_count: int  # quoted 2+ days ago with no answer: the follow-up list
+    past_appointment_count: int  # Booked, visit ended, no outcome recorded yet
     customer_count: int  # contacts with the Customer badge
     stage_counts: dict[str, int]  # stage name -> number of contacts in it
 

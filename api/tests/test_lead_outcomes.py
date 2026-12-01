@@ -128,6 +128,29 @@ async def test_lost_with_reason_and_note_then_won_back(
     )
 
 
+@pytest.mark.parametrize(
+    "from_stage",
+    ["lost", "quoted"],
+    ids=lambda s: f"reopen-from-{s}",
+)
+async def test_reopen_as_lead(
+    client: AsyncClient, db: AsyncSession, business: Business, from_stage: str
+) -> None:
+    """Tapping "Reopen as Lead" on a Lost or Quoted request (a mis-tap, or the deal is open
+    again) saves stage "new", clears any lost reason, and Contacts shows Lead."""
+    _, lead = await _customer_with_lead(db, from_stage)
+    if from_stage == "lost":
+        lead.lost_reason = "price"
+        lead.lost_note = "too expensive"
+        await db.flush()
+    resp = await client.patch(f"/api/v1/leads/{lead.id}", json={"stage": "new"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert (body["stage"], body["lost_reason"], body["lost_note"]) == ("new", None, None)
+    rows = (await client.get("/api/v1/contacts")).json()["contacts"]
+    assert [row["stage"] for row in rows] == ["lead"]
+
+
 async def test_unknown_lost_reason_is_rejected(
     client: AsyncClient, db: AsyncSession, business: Business
 ) -> None:
@@ -253,6 +276,35 @@ async def test_quotes_waiting_filter(
     body = (await client.get("/api/v1/contacts", params={"quote_waiting": "true"})).json()
     assert len(body["contacts"]) == (1 if waiting else 0)
     assert body["quote_waiting_count"] == (1 if waiting else 0)
+
+
+@pytest.mark.parametrize(
+    ("bookings", "listed"),
+    [
+        pytest.param([("scheduled", -1)], True, id="visit-ended-yesterday-no-outcome"),
+        pytest.param([("scheduled", 1)], False, id="visit-is-tomorrow"),
+        pytest.param([("completed", -1)], False, id="visit-marked-completed"),
+        pytest.param([("cancelled", -1)], False, id="visit-cancelled-so-lead"),
+        pytest.param([], False, id="owner-tapped-booked-no-visit-time"),
+        pytest.param([("scheduled", -2), ("scheduled", 3)], True, id="one-passed-one-upcoming"),
+    ],
+)
+async def test_past_appointments_filter(
+    client: AsyncClient,
+    db: AsyncSession,
+    business: Business,
+    bookings: list[tuple[str, int]],
+    listed: bool,
+) -> None:
+    """Table: a booked lead's bookings as (status, days from now), and whether the
+    contact is on the "Past appointments" list (and its count). Only a scheduled
+    visit that already ended, with no outcome recorded, counts."""
+    _, lead = await _customer_with_lead(db, "booked")
+    for booking_status, days in bookings:
+        await _booking(db, lead, booking_status, datetime.now(UTC) + timedelta(days=days))
+    body = (await client.get("/api/v1/contacts", params={"past_appointment": "true"})).json()
+    assert len(body["contacts"]) == (1 if listed else 0)
+    assert body["past_appointment_count"] == (1 if listed else 0)
 
 
 async def test_overview_counts_outcomes(

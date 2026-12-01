@@ -100,12 +100,22 @@ alone would create duplicates with nothing to match on.
 1. The owner opens a lead and taps **What happened?**: Booked, Quoted,
    Completed or Lost. Lost asks for a reason: price, went with someone
    else, just wanted an estimate, decided not to, never responded, outside
-   our area, or other.
+   our area, or other. A Lost or Quoted request has a **Reopen as Lead**
+   link under the buttons, for a mis-tap or a deal that's open again; it
+   clears any lost reason. (Not on Completed: its finished bookings would
+   still show the job as done.)
 2. The contact's stage follows. Completed gives the Customer badge and sets
    Last job.
 3. Quotes with no answer for 2+ days collect under the **Quotes waiting 2+
    days** chip, the follow-up list. The Overview shows jobs completed in the
    last 30 days and the number of quotes waiting.
+4. Booked contacts whose appointment has ended with nothing recorded collect
+   under the **Past appointments: what happened?** chip (`?appointments=past`,
+   API `past_appointment=true`). Nothing marks a visit done on its own, so
+   without this list Completed and Last job stay empty. It counts only a
+   still-scheduled booking whose end time has passed; an owner's Booked tap
+   with no calendar booking has no time, so it never appears. The chip hides
+   at 0.
 
 ### 3.3 Importing an existing customer list
 

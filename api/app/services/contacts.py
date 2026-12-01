@@ -180,7 +180,9 @@ def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
         A SQLAlchemy subquery with columns id, name, phone, email, address,
         created_at, source, stage, stage_changed_at (when their latest lead's stage
         last changed), lost_reason (their latest lead's, when Lost),
-        is_customer, is_filtered, last_contact_at, last_job_at, latest_service.
+        is_customer, is_filtered, last_contact_at, last_job_at, latest_service,
+        oldest_open_visit_end (end of the earliest scheduled visit on their
+        latest lead; NULL when none).
     """
     last_contact_at = (
         select(func.max(Conversation.created_at))
@@ -203,6 +205,14 @@ def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
     last_job_at = _latest_of(
         _latest_of(last_completed_booking, last_completed_lead), Customer.last_service_at
     )
+    # The end of the earliest still-"scheduled" visit on their latest lead: once
+    # that's in the past, the visit happened (or didn't) and nobody has said
+    # which, so it belongs on the "Past appointments" follow-up list.
+    oldest_open_visit_end = (
+        select(func.min(Booking.end_time))
+        .where(Booking.lead_id == _latest_lead_column(Lead.id), Booking.status == "scheduled")
+        .scalar_subquery()
+    )
     stmt: Select[Any] = select(
         Customer.id,
         Customer.name,
@@ -219,6 +229,7 @@ def contacts_subquery(business_id: UUID, search: str | None = None) -> Any:
         last_contact_at.label("last_contact_at"),
         last_job_at.label("last_job_at"),
         _latest_lead_service().label("latest_service"),
+        oldest_open_visit_end.label("oldest_open_visit_end"),
     ).where(Customer.business_id == business_id)
 
     term = (search or "").strip().lower()
@@ -243,6 +254,19 @@ def _is_quote_waiting(contacts: Any, now: datetime | None) -> ColumnElement[bool
     )
 
 
+def _is_past_appointment(contacts: Any, now: datetime | None) -> ColumnElement[bool]:
+    """SQL: the contact is Booked but a scheduled visit's end time has passed with no outcome.
+
+    Nothing marks a visit done on its own, so without this list a finished job
+    stays "Booked" forever and Completed / Last job never fill in. An owner's
+    Booked tap with no calendar booking has no visit time, so it never shows.
+    """
+    return and_(
+        contacts.c.stage == "booked",
+        contacts.c.oldest_open_visit_end < (now or datetime.now(UTC)),
+    )
+
+
 def _matching_contacts(
     contacts: Any,
     *,
@@ -250,6 +274,7 @@ def _matching_contacts(
     customers_only: bool,
     filtered: bool,
     quote_waiting: bool,
+    past_appointment: bool,
     now: datetime | None,
 ) -> Select[Any]:
     """Select the rows of `contacts` (a contacts_subquery) that the page's filters keep.
@@ -267,6 +292,8 @@ def _matching_contacts(
         matching = matching.where(contacts.c.is_customer)
     if quote_waiting:
         matching = matching.where(_is_quote_waiting(contacts, now))
+    if past_appointment:
+        matching = matching.where(_is_past_appointment(contacts, now))
     return matching
 
 
@@ -290,6 +317,7 @@ class ContactListResult:
     all_count: int  # every visible contact matching the search
     filtered_count: int  # contacts hidden as spam, vendors, wrong numbers, job seekers
     quote_waiting_count: int  # visible contacts quoted 2+ days ago with no answer
+    past_appointment_count: int  # visible Booked contacts whose visit passed with no outcome
 
 
 async def list_contacts(
@@ -301,6 +329,7 @@ async def list_contacts(
     customers_only: bool = False,
     filtered: bool = False,
     quote_waiting: bool = False,
+    past_appointment: bool = False,
     sort: str = "last_contact",
     limit: int = 50,
     offset: int = 0,
@@ -318,11 +347,14 @@ async def list_contacts(
             visible ones. The stage and customer filters still apply.
         quote_waiting: Only contacts whose latest lead has been Quoted for
             longer than QUOTE_FOLLOW_UP_AFTER with no answer: the follow-up list.
+        past_appointment: Only Booked contacts whose scheduled visit has ended
+            with no outcome recorded (the "what happened?" list).
         sort: One of CONTACT_SORTS. "last_contact" and "last_job" are newest
             first with never-contacted / no-job contacts last; "name" is A-Z.
         limit: Page size (the endpoint caps it).
         offset: Rows to skip, for paging.
-        now: The current time (tests pass a fixed one), for quote_waiting.
+        now: The current time (tests pass a fixed one), for quote_waiting
+            and past_appointment.
 
     Returns:
         ContactListResult. Chip counts ignore the stage filter, so every chip
@@ -360,6 +392,9 @@ async def list_contacts(
     quote_waiting_count = (
         await db.execute(select(func.count()).where(visible, _is_quote_waiting(contacts, now)))
     ).scalar_one()
+    past_appointment_count = (
+        await db.execute(select(func.count()).where(visible, _is_past_appointment(contacts, now)))
+    ).scalar_one()
 
     matching = _matching_contacts(
         contacts,
@@ -367,6 +402,7 @@ async def list_contacts(
         customers_only=customers_only,
         filtered=filtered,
         quote_waiting=quote_waiting,
+        past_appointment=past_appointment,
         now=now,
     )
     total = (await db.execute(select(func.count()).select_from(matching.subquery()))).scalar_one()
@@ -381,6 +417,7 @@ async def list_contacts(
         all_count=all_count,
         filtered_count=filtered_count,
         quote_waiting_count=quote_waiting_count,
+        past_appointment_count=past_appointment_count,
     )
 
 
@@ -393,6 +430,7 @@ async def contacts_for_export(
     customers_only: bool = False,
     filtered: bool = False,
     quote_waiting: bool = False,
+    past_appointment: bool = False,
     sort: str = "last_contact",
     now: datetime | None = None,
 ) -> list[dict[str, Any]]:
@@ -415,6 +453,7 @@ async def contacts_for_export(
         customers_only=customers_only,
         filtered=filtered,
         quote_waiting=quote_waiting,
+        past_appointment=past_appointment,
         now=now,
     )
     result = await db.execute(matching.order_by(*_contact_order(contacts, sort)))

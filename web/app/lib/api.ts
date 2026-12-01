@@ -155,6 +155,7 @@ export interface ContactList {
   all_count: number; // every visible contact matching the search
   filtered_count: number; // contacts hidden as spam, vendors, wrong numbers, job seekers
   quote_waiting_count: number; // quoted 2+ days ago with no answer: the follow-up list
+  past_appointment_count: number; // Booked, visit ended, no outcome recorded yet
   customer_count: number; // contacts with the Customer badge
   stage_counts: Record<ContactStage, number>;
 }
@@ -308,6 +309,7 @@ export interface ContactListParams {
   customersOnly?: boolean;
   filtered?: boolean; // list the hidden contacts instead
   quoteWaiting?: boolean; // only quotes with no answer for 2+ days
+  pastAppointment?: boolean; // only Booked contacts whose visit passed with no outcome
   sort?: ContactSort;
   limit?: number;
   offset?: number;
@@ -620,6 +622,7 @@ function contactListQuery(opts: ContactListParams): string {
   if (opts.customersOnly) params.set("customers_only", "true");
   if (opts.filtered) params.set("filtered", "true");
   if (opts.quoteWaiting) params.set("quote_waiting", "true");
+  if (opts.pastAppointment) params.set("past_appointment", "true");
   if (opts.sort) params.set("sort", opts.sort);
   if (opts.limit) params.set("limit", String(opts.limit));
   if (opts.offset) params.set("offset", String(opts.offset));
