@@ -256,17 +256,21 @@ with what triggers it.
 ╔══ WRITE — when the owner hits save ════════════════════════════════════╗
 ║                                                                        ║
 ║   Owner edits Settings ▸ Concierge Agent                               ║
-║        │ PATCH /api/v1/agents/{id}            agents.py:62             ║
+║        │ PATCH /api/v1/agents/{id}       agents.py update_agent()      ║
 ║        ▼ (writes the row and returns — no rendering, no Vapi call)     ║
 ║   ┌────────────────────────────────────────────────────┐               ║
 ║   │  agents row  +  business.settings_json             │ ◄─ the single ║
 ║   └────────────────────────────────────────────────────┘    source of  ║
-║        │ the dashboard THEN makes a second call:              truth    ║
-║        │ POST /api/v1/agents/deploy  (debounced ~2s,                   ║
-║        │ settings-tabs.tsx:101, so a burst of edits = one deploy)      ║
-║        ▼ deploy_to_vapi()                     :672                     ║
+║        │                                                     truth     ║
+║        ├─► Web chat: nothing to do. It has no stored copy; it re-reads ║
+║        │   these rows on its next turn (see READ below).               ║
+║        │                                                               ║
+║        │ Phone: the dashboard THEN makes a second call:                ║
+║        │ POST /api/v1/agents/deploy  (debounced 2s by syncToVapi()     ║
+║        │ in settings-tabs.tsx, so a burst of edits = one deploy)       ║
+║        ▼ deploy_to_vapi()                                              ║
 ║   render_vapi_assistant()  ──HTTP──►  Vapi stores the assistant and    ║
-║        :169                           returns vapi_assistant_id        ║
+║                                       returns vapi_assistant_id        ║
 ║                                                  │                     ║
 ║   persisted to business.settings_json  ◄─────────┘                     ║
 ║   .vapi_assistant_id — so the next deploy PATCHes that assistant       ║
@@ -275,7 +279,7 @@ with what triggers it.
 ╚════════════════════════════════════════════════════════════════════════╝
                             │
              every read below re-loads from those same rows
-             via _load_config()                agent_config_service.py:76
+             via AgentConfigService._load_config()
                             │
 ╔══ READ — when a conversation happens ══════════════════════════════════╗
 ║                            ▼                                           ║
@@ -283,12 +287,12 @@ with what triggers it.
 ║                  ┌─────────┴──────────────┐                            ║
 ║                  ▼                        ▼                            ║
 ║        render_system_prompt()     (voice was already rendered          ║
-║             :114                   at deploy time — Vapi serves        ║
+║                  │                 at deploy time — Vapi serves        ║
 ║                  │                 its stored copy)                    ║
 ║                  ▼                        ▼                            ║
 ║        Web chat: rendered fresh    Phone: Vapi runs the call from      ║
 ║        on EVERY turn               the assistant it has stored;        ║
-║        (graph.py:359)              our API is called only for tools    ║
+║        (graph.py run_chat_turn())  our API is called only for tools    ║
 ╚════════════════════════════════════════════════════════════════════════╝
 ```
 
@@ -297,15 +301,17 @@ chat lazily per turn, the two can disagree. Chat picks up a settings change on
 the very next message; the phone only picks it up once a deploy succeeds. If that
 `POST /agents/deploy` fails, the owner still sees their change saved (the `PATCH`
 succeeded on its own) while the phone keeps running the previous prompt. The
-"Last synced" timestamp in Settings (`settings-tabs.tsx:2157`) is the signal to
-check, and `run_vapi_tool_call` re-validates booking mode server-side as a
+"Last synced" timestamp in Settings (`VoiceAgentTab` in `settings-tabs.tsx`) is
+the signal to check, and `run_vapi_tool_call` re-validates booking mode server-side as a
 backstop against exactly this drift.
 
-Code: [`PATCH /agents/{id}`](../api/app/api/v1/agents.py#L62) ·
-[`_load_config`](../api/app/agents/config/agent_config_service.py#L76) ·
-[`render_system_prompt`](../api/app/agents/config/agent_config_service.py#L114) ·
-[`render_vapi_assistant`](../api/app/agents/config/agent_config_service.py#L169) ·
-[`deploy_to_vapi`](../api/app/agents/config/agent_config_service.py#L672) ·
+Code: [`PATCH /agents/{id}` → `update_agent`](../api/app/api/v1/agents.py) ·
+[`_load_config`](../api/app/agents/config/agent_config_service.py) ·
+[`render_system_prompt`](../api/app/agents/config/agent_config_service.py) ·
+[`render_vapi_assistant`](../api/app/agents/config/agent_config_service.py) ·
+[`deploy_to_vapi`](../api/app/agents/config/agent_config_service.py) ·
+[`run_chat_turn`](../api/app/agents/graph.py) ·
+[`syncToVapi`](../web/app/app/settings/settings-tabs.tsx) ·
 [`concierge.j2`](../api/app/agents/config/templates/concierge.j2)
 
 **One template, two render paths (not two separate prompts).** Chat and voice
@@ -324,7 +330,7 @@ wrapper. We do it this way for two reasons:
    The single flag lets one template honor those differences without a fork.
 
 **Nice touch for authoring:** two preview endpoints
-([`GET /api/v1/agents/preview/system-prompt` and `/preview/vapi-assistant`](../api/app/api/v1/agents.py#L202))
+([`GET /api/v1/agents/preview/system-prompt` and `/preview/vapi-assistant`](../api/app/api/v1/agents.py) — `preview_system_prompt` / `preview_vapi_assistant`)
 render exactly what the live agent will use, so the effect of a settings change
 can be seen without starting a conversation.
 
