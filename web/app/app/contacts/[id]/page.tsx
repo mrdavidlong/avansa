@@ -28,7 +28,6 @@ function historyValue(field: string, value: string | null): string {
 
 const leadStageLabel: Record<string, string> = {
   new: "New",
-  qualified: "Qualified",
   booked: "Booked",
   quoted: "Quoted",
   completed: "Completed",

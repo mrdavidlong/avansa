@@ -425,7 +425,7 @@ class CustomerSummary(BaseModel):
 
 
 # Where a lead stands; see app.models.LEAD_STAGES.
-LeadStage = Literal["new", "qualified", "booked", "quoted", "completed", "lost"]
+LeadStage = Literal["new", "booked", "quoted", "completed", "lost"]
 # Why a lead was lost; see app.models.LOST_REASONS.
 LostReason = Literal[
     "price", "competitor", "estimate_only", "decided_not_to", "no_response", "out_of_scope", "other"

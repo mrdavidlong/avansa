@@ -82,7 +82,7 @@ Customer opens chat → Avansa asks intake questions using shared knowledge → 
      "Hi, this is [Business Name]. We missed your call — what can we help you with?"
 6. Customer replies → AI conducts intake over SMS → creates booking
 7. Lead appears in owner's Inbox with full SMS transcript
-8. Lead stage advances: new → qualified → booked as the conversation progresses
+8. Lead stage advances: new → booked as the conversation progresses
 ```
 
 The SMS conversation is AI-driven text (not a link to call back). The same intake tools used by voice and chat handle the SMS thread.
@@ -142,7 +142,7 @@ Follow-ups are **proactive, scheduled outreach** that Avansa sends on behalf of 
 | Trigger type | What creates it | Default timing | Channel |
 |---|---|---|---|
 | `missed_call_recovery` | Call rings the business, owner doesn't answer | 60 seconds after missed call | SMS |
-| `quote_followup` | Lead created (stage: new or qualified) but no booking made | 24h, then 72h, then 7 days | SMS |
+| `quote_followup` | Lead created (stage: new) but no booking made | 24h, then 72h, then 7 days | SMS |
 | `appointment_reminder` | Booking created in `scheduled` state | 24h before appointment start | SMS |
 | `review_request` | Booking moves to `completed` | 24h after appointment end | SMS |
 
@@ -219,7 +219,7 @@ scheduled → no_show        (customer didn't show; triggers no-show follow-up i
 | `cancelled` | Appointment cancelled; record kept for audit history | Owner cancels via booking detail page |
 | `no_show` | Customer missed the appointment | Mark manually |
 
-**Lead stage sync:** Lead stages (`new → qualified → booked`) are independent from booking status. `booked` is set when a booking is created. The `completed` booking status is the win signal — it triggers the review-request follow-up. No manual lead stage update is required.
+**Lead stage sync:** Lead stages (`new → booked`) are independent from booking status. `booked` is set when a booking is created. The `completed` booking status is the win signal — it triggers the review-request follow-up. No manual lead stage update is required.
 
 **Rescheduling (V1):** Owner edits the start/end time directly on the booking detail page. The booking stays in `scheduled` status. Calendar picker with availability-dot UI is planned for V1.5.
 
@@ -479,7 +479,7 @@ Customer, Lead, Conversation, Message, Booking, FollowUp, ServiceCatalogItem, Pr
 |---|---|
 | First-response time (chat/SMS) | < 10 seconds median |
 | Missed-call recovery rate | > 30% of missed calls book or schedule callback |
-| Booking conversion (qualified lead → booked) | > 40% |
+| Booking conversion (lead → booked) | > 40% |
 | Sync error rate | < 1% |
 | Auto-book accuracy (bookings not cancelled within 24h of creation) | > > 95% |
 | Recovered revenue surfaced to owner weekly | $1,000+ in pilot week 4 |

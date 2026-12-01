@@ -12,7 +12,6 @@ describe("leadDisplayStage", () => {
   // Each case: the lead's stored stage, its bookings' statuses, and the pill the page shows.
   const cases: { name: string; stage: LeadStage; bookings: BookingStatus[]; expected: ContactStage }[] = [
     { name: "new request, no booking: Lead", stage: "new", bookings: [], expected: "lead" },
-    { name: "legacy 'qualified' is still just an open request: Lead", stage: "qualified", bookings: [], expected: "lead" },
     { name: "AI booked a slot that's still on: Booked", stage: "booked", bookings: ["scheduled"], expected: "booked" },
     { name: "owner tapped Booked with no calendar booking: Booked", stage: "booked", bookings: [], expected: "booked" },
     { name: "only booking was cancelled: back to Lead", stage: "booked", bookings: ["cancelled"], expected: "lead" },

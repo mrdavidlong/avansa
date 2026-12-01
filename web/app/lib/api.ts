@@ -104,8 +104,8 @@ export interface AgentUpdate {
 
 export type BookingStatus = "scheduled" | "completed" | "cancelled" | "no_show";
 
-// Where a lead stands. The AI sets new / qualified / booked; the owner taps the rest.
-export type LeadStage = "new" | "qualified" | "booked" | "quoted" | "completed" | "lost";
+// Where a lead stands. The AI sets new / booked; the owner taps the rest.
+export type LeadStage = "new" | "booked" | "quoted" | "completed" | "lost";
 
 // Why a lead was lost, picked when marking it Lost.
 export type LostReason =

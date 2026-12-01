@@ -540,7 +540,7 @@ async def seed(session: AsyncSession) -> None:
         dict(
             business_id=BUSINESS_ID,
             customer_id=CUSTOMER_A_ID,
-            stage="qualified",
+            stage="new",
             service_id=SERVICE_AC_TUNEUP_ID,
             source="vapi_inbound",
             intake_json={"system_age_years": 6, "last_service_year": 2023},
@@ -587,7 +587,7 @@ async def seed(session: AsyncSession) -> None:
         dict(
             business_id=BUSINESS_ID,
             customer_id=CUSTOMER_D_ID,
-            stage="qualified",
+            stage="new",
             service_id=SERVICE_FURNACE_REPAIR_ID,
             source="missed_call",
             intake_json={"symptom": "won't start", "system_age_years": 8},
@@ -1184,7 +1184,7 @@ async def seed(session: AsyncSession) -> None:
     await upsert(
         session, Lead, VP_LEAD_2_ID,
         dict(business_id=VISION_PLUS_ID, customer_id=VP_CUSTOMER_2_ID,
-             stage="qualified", service_id=VP_SERVICE_DRY_EYE_ID, source="vapi_inbound",
+             stage="new", service_id=VP_SERVICE_DRY_EYE_ID, source="vapi_inbound",
              intake_json={"dry_eye_symptoms_duration": "6 months", "prior_treatment": False, "contact_lens_wearer": True},
              score=78),
     )
