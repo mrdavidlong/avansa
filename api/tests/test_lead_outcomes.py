@@ -307,6 +307,63 @@ async def test_past_appointments_filter(
     assert body["past_appointment_count"] == (1 if listed else 0)
 
 
+async def _other_customer_with_newer_lead(db: AsyncSession) -> None:
+    """A second contact whose lead is newer than everyone else's: the case that
+    exposed "latest lead" being read across all customers instead of per contact."""
+    other = Customer(business_id=BUSINESS_ID, name="Other Person", phone="+14255550199")
+    db.add(other)
+    await db.flush()
+    db.add(
+        Lead(
+            business_id=BUSINESS_ID,
+            customer_id=other.id,
+            stage="new",
+            created_at=datetime.now(UTC) + timedelta(minutes=5),
+        )
+    )
+    await db.flush()
+
+
+@pytest.mark.parametrize(
+    ("lead_stage", "booking_statuses", "expected"),
+    [
+        pytest.param("booked", ["cancelled"], "lead", id="all-cancelled-reads-lead"),
+        pytest.param("booked", ["completed"], "completed", id="completed-booking-reads-completed"),
+        pytest.param("booked", ["scheduled"], "booked", id="live-booking-reads-booked"),
+    ],
+)
+async def test_stage_uses_each_contacts_own_latest_lead(
+    client: AsyncClient,
+    db: AsyncSession,
+    business: Business,
+    lead_stage: str,
+    booking_statuses: list[str],
+    expected: str,
+) -> None:
+    """Two contacts, the other one with the newest lead in the business: Sarah's
+    stage still comes from her own lead's bookings (cancelled -> Lead,
+    completed -> Completed, scheduled -> Booked), not from the other contact's."""
+    _, lead = await _customer_with_lead(db, lead_stage)
+    for booking_status in booking_statuses:
+        await _booking(db, lead, booking_status, datetime.now(UTC) - timedelta(days=2))
+    await _other_customer_with_newer_lead(db)
+    rows = (await client.get("/api/v1/contacts")).json()["contacts"]
+    assert {row["name"]: row["stage"] for row in rows}["Sarah Kim"] == expected
+
+
+async def test_past_appointments_with_other_contacts(
+    client: AsyncClient, db: AsyncSession, business: Business
+) -> None:
+    """Two contacts, the other one with the newest lead: Sarah's visit that ended
+    yesterday with no outcome is still on the Past appointments list (count 1)."""
+    _, lead = await _customer_with_lead(db, "booked")
+    await _booking(db, lead, "scheduled", datetime.now(UTC) - timedelta(days=1))
+    await _other_customer_with_newer_lead(db)
+    body = (await client.get("/api/v1/contacts", params={"past_appointment": "true"})).json()
+    assert [row["name"] for row in body["contacts"]] == ["Sarah Kim"]
+    assert body["past_appointment_count"] == 1
+
+
 async def test_overview_counts_outcomes(
     client: AsyncClient, db: AsyncSession, business: Business
 ) -> None:
