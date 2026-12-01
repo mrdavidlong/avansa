@@ -2,7 +2,11 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { type Booking, type Conversation, type Lead } from "@/lib/api";
 import { serverApi } from "@/lib/server-api";
+import { CONTACT_STAGE_ORDER } from "../contacts/contact-format";
 import { StageKey } from "../contacts/stage-key";
+
+// Every stage a lead can show: a lead always asked for service, so never Contacted.
+const LEAD_PAGE_STAGES = CONTACT_STAGE_ORDER.filter((stage) => stage !== "contacted");
 import { LeadsTable } from "./leads-table";
 import { requireAuth } from "@/lib/require-auth";
 
@@ -52,7 +56,7 @@ export default async function LeadsPage() {
           <h2 className="text-sm font-semibold text-slate-900">
             All leads ({leads.length})
           </h2>
-          <StageKey />
+          <StageKey stages={LEAD_PAGE_STAGES} />
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
