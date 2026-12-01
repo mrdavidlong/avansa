@@ -112,6 +112,7 @@ async def list_contacts_endpoint(
     customers_only: bool = False,
     filtered: bool = False,
     quote_waiting: bool = False,
+    past_appointment: bool = False,
     sort: str = "last_contact",
     limit: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(0, ge=0),
@@ -122,7 +123,9 @@ async def list_contacts_endpoint(
     contacted | lead | booked; `customers_only` keeps only contacts with the
     Customer badge; `filtered` lists the hidden contacts (spam, vendors,
     wrong numbers, job seekers) instead; `quote_waiting` keeps only contacts
-    quoted 2+ days ago with no answer (the follow-up list); `sort` is last_contact (default) |
+    quoted 2+ days ago with no answer (the follow-up list); `past_appointment`
+    keeps only Booked contacts whose visit ended with no outcome recorded;
+    `sort` is last_contact (default) |
     last_job | name.
 
     Raises:
@@ -144,6 +147,7 @@ async def list_contacts_endpoint(
         customers_only=customers_only,
         filtered=filtered,
         quote_waiting=quote_waiting,
+        past_appointment=past_appointment,
         sort=sort,
         limit=limit,
         offset=offset,
@@ -156,6 +160,7 @@ async def list_contacts_endpoint(
         stage_counts=result.stage_counts,
         filtered_count=result.filtered_count,
         quote_waiting_count=result.quote_waiting_count,
+        past_appointment_count=result.past_appointment_count,
     )
 
 
@@ -172,12 +177,13 @@ async def export_contacts_endpoint(
     customers_only: bool = False,
     filtered: bool = False,
     quote_waiting: bool = False,
+    past_appointment: bool = False,
     sort: str = "last_contact",
 ) -> Response:
     """Download the contacts the list shows with these filters, every page, as a CSV file.
 
     Takes the list's query params (`q`, `stage`, `customers_only`,
-    `filtered`, `quote_waiting`, `sort`). Owner-only, like import: the whole
+    `filtered`, `quote_waiting`, `past_appointment`, `sort`). Owner-only, like import: the whole
     customer list is the business's most valuable data, and a staff member
     leaving with it is the case to prevent. Each export is logged with who
     ran it and how many contacts it held.
@@ -205,6 +211,7 @@ async def export_contacts_endpoint(
         customers_only=customers_only,
         filtered=filtered,
         quote_waiting=quote_waiting,
+        past_appointment=past_appointment,
         sort=sort,
     )
     unsubscribed = set(

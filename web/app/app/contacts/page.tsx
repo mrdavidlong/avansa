@@ -31,6 +31,7 @@ type Filters = {
   customersOnly: boolean;
   filtered: boolean; // showing the hidden contacts (spam, vendors, ...)
   quoteWaiting: boolean; // only quotes with no answer for 2+ days
+  pastAppointment: boolean; // only Booked contacts whose visit passed with no outcome
   sort: ContactSort;
   page: number; // 0-based
 };
@@ -49,6 +50,7 @@ function readFilters(searchParams: Record<string, string | string[] | undefined>
     customersOnly: one("customers") === "1",
     filtered: one("filtered") === "1",
     quoteWaiting: one("quotes") === "waiting",
+    pastAppointment: one("appointments") === "past",
     sort: SORT_OPTIONS.some((option) => option.value === sort) ? (sort as ContactSort) : "last_contact",
     page: Number.isFinite(page) && page > 0 ? page : 0,
   };
@@ -63,6 +65,7 @@ function hrefFor(filters: Filters, changes: Partial<Filters>): Route {
   if (next.customersOnly) params.set("customers", "1");
   if (next.filtered) params.set("filtered", "1");
   if (next.quoteWaiting) params.set("quotes", "waiting");
+  if (next.pastAppointment) params.set("appointments", "past");
   if (next.sort !== "last_contact") params.set("sort", next.sort);
   if (next.page > 0) params.set("page", String(next.page));
   const qs = params.toString();
@@ -79,6 +82,7 @@ async function getContacts(filters: Filters): Promise<{ list: ContactList | null
         customersOnly: filters.customersOnly,
         filtered: filters.filtered,
         quoteWaiting: filters.quoteWaiting,
+        pastAppointment: filters.pastAppointment,
         sort: filters.sort,
         limit: PAGE_SIZE,
         offset: filters.page * PAGE_SIZE,
@@ -131,6 +135,7 @@ export default async function ContactsPage({
                   customersOnly: filters.customersOnly,
                   filtered: filters.filtered,
                   quoteWaiting: filters.quoteWaiting,
+                  pastAppointment: filters.pastAppointment,
                   sort: filters.sort,
                 }}
                 count={list.total}
@@ -166,6 +171,7 @@ export default async function ContactsPage({
               {filters.customersOnly ? <input type="hidden" name="customers" value="1" /> : null}
               {filters.filtered ? <input type="hidden" name="filtered" value="1" /> : null}
               {filters.quoteWaiting ? <input type="hidden" name="quotes" value="waiting" /> : null}
+              {filters.pastAppointment ? <input type="hidden" name="appointments" value="past" /> : null}
               <input
                 type="search"
                 name="q"
@@ -194,38 +200,52 @@ export default async function ContactsPage({
             </form>
             <div className="flex flex-wrap gap-2">
               <Chip
-                href={hrefFor(filters, { stage: null, customersOnly: false, filtered: false, quoteWaiting: false })}
-                active={!filters.stage && !filters.customersOnly && !filters.filtered && !filters.quoteWaiting}
+                href={hrefFor(filters, { stage: null, customersOnly: false, filtered: false, quoteWaiting: false, pastAppointment: false })}
+                active={!filters.stage && !filters.customersOnly && !filters.filtered && !filters.quoteWaiting && !filters.pastAppointment}
                 label="All"
                 count={list.all_count}
               />
               {CONTACT_STAGE_ORDER.map((stage) => (
                 <Chip
                   key={stage}
-                  href={hrefFor(filters, { stage, customersOnly: false, filtered: false, quoteWaiting: false })}
-                  active={filters.stage === stage && !filters.filtered && !filters.quoteWaiting}
+                  href={hrefFor(filters, { stage, customersOnly: false, filtered: false, quoteWaiting: false, pastAppointment: false })}
+                  active={filters.stage === stage && !filters.filtered && !filters.quoteWaiting && !filters.pastAppointment}
                   label={contactStageLabel[stage]}
                   count={list.stage_counts[stage] ?? 0}
                 />
               ))}
               <Chip
-                href={hrefFor(filters, { stage: null, customersOnly: true, filtered: false, quoteWaiting: false })}
+                href={hrefFor(filters, { stage: null, customersOnly: true, filtered: false, quoteWaiting: false, pastAppointment: false })}
                 active={filters.customersOnly && !filters.filtered}
                 label="Customers"
                 count={list.customer_count}
               />
               <Chip
-                href={hrefFor(filters, { stage: null, customersOnly: false, filtered: true, quoteWaiting: false })}
+                href={hrefFor(filters, { stage: null, customersOnly: false, filtered: true, quoteWaiting: false, pastAppointment: false })}
                 active={filters.filtered}
                 label="Filtered"
                 count={list.filtered_count}
               />
               {list.quote_waiting_count > 0 || filters.quoteWaiting ? (
                 <Chip
-                  href={hrefFor(filters, { stage: null, customersOnly: false, filtered: false, quoteWaiting: true })}
+                  href={hrefFor(filters, { stage: null, customersOnly: false, filtered: false, quoteWaiting: true, pastAppointment: false })}
                   active={filters.quoteWaiting}
                   label="Quotes waiting 2+ days"
                   count={list.quote_waiting_count}
+                />
+              ) : null}
+              {list.past_appointment_count > 0 || filters.pastAppointment ? (
+                <Chip
+                  href={hrefFor(filters, {
+                    stage: null,
+                    customersOnly: false,
+                    filtered: false,
+                    quoteWaiting: false,
+                    pastAppointment: true,
+                  })}
+                  active={filters.pastAppointment}
+                  label="Past appointments: what happened?"
+                  count={list.past_appointment_count}
                 />
               ) : null}
             </div>
@@ -238,11 +258,17 @@ export default async function ContactsPage({
                 choose &quot;This is a real contact&quot; if the AI got it wrong.
               </p>
             ) : null}
+            {filters.pastAppointment ? (
+              <p className="px-5 pb-3 text-sm text-slate-500">
+                Their appointment time has passed and nobody has recorded how it went. Open each request
+                and tap What happened? (Completed, Quoted or Lost) to clear it from this list.
+              </p>
+            ) : null}
             {list.contacts.length === 0 ? (
               <p className="px-5 pb-6 text-sm text-slate-500">
                 {filters.filtered
                   ? "Nothing filtered out."
-                  : filters.q || filters.stage || filters.customersOnly || filters.quoteWaiting
+                  : filters.q || filters.stage || filters.customersOnly || filters.quoteWaiting || filters.pastAppointment
                   ? "No contacts match these filters."
                   : "No contacts yet. Everyone who calls, texts or chats with your AI receptionist shows up here, or import your existing customer list."}
               </p>
