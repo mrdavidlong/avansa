@@ -59,12 +59,21 @@ class ContactDeleteBlockedError(Exception):
 
 
 def _latest_lead_column(column: Any) -> Any:
-    """Scalar subquery: `column` of the contact's most recent lead, or NULL if none."""
+    """Scalar subquery: `column` of the contact's most recent lead, or NULL if none.
+
+    `correlate(Customer)` ties it to the outer contact row even when it's nested
+    inside another subquery (e.g. "bookings on the latest lead"). Without it,
+    SQLAlchemy only auto-correlates to the directly enclosing SELECT, which has
+    no `customers`, so it added its own and read the newest lead of *any*
+    contact: a contact's cancelled or completed bookings were judged against
+    someone else's lead.
+    """
     return (
         select(column)
         .where(Lead.customer_id == Customer.id)
         .order_by(Lead.created_at.desc())
         .limit(1)
+        .correlate(Customer)
         .scalar_subquery()
     )
 

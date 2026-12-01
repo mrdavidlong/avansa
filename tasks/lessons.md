@@ -1319,3 +1319,18 @@ never on a phone, which has no hover) reads as a label.
 **How to apply:** text links and text-style buttons in the dashboard use
 `underline underline-offset-2` always (hover may change color). Never
 `hover:underline` alone. Pills, chips and real buttons are exempt.
+
+## L33 — Per-row SQL needs a test with two rows (2026-11-30)
+The Contacts stage read "bookings on the contact's latest lead" through a
+nested scalar subquery. SQLAlchemy auto-correlates only to the directly
+enclosing SELECT, so it silently read the newest lead of *any* contact. Every
+test had one customer, where "newest overall" and "newest of theirs" are the
+same lead, so it passed for months; prod showed the new Past appointments
+chip at 0 with 5 qualifying visits.
+**Why:** single-row fixtures can't tell a correlated subquery from an
+uncorrelated one.
+**How to apply:** any query that derives a value per row (per contact, per
+lead) gets at least one test with a second row that would win if the scoping
+were wrong. Nested subqueries that must reach an outer table use an explicit
+`.correlate(<Model>)`; compile the query and look for a stray
+`FROM a, b` when in doubt.
