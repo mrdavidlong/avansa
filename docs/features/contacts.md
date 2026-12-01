@@ -109,6 +109,13 @@ alone would create duplicates with nothing to match on.
 3. Quotes with no answer for 2+ days collect under the **Quotes waiting 2+
    days** chip, the follow-up list. The Overview shows jobs completed in the
    last 30 days and the number of quotes waiting.
+4. Booked contacts whose appointment has ended with nothing recorded collect
+   under the **Past appointments: what happened?** chip (`?appointments=past`,
+   API `past_appointment=true`). Nothing marks a visit done on its own, so
+   without this list Completed and Last job stay empty. It counts only a
+   still-scheduled booking whose end time has passed; an owner's Booked tap
+   with no calendar booking has no time, so it never appears. The chip hides
+   at 0.
 
 ### 3.3 Importing an existing customer list
 
