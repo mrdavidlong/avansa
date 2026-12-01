@@ -183,7 +183,6 @@ async def test_empty_business_lists_nothing(
     [
         pytest.param([], True, "contacted", id="conversation-no-lead-is-contacted"),
         pytest.param(["new"], True, "lead", id="new-lead-is-lead"),
-        pytest.param(["qualified"], False, "lead", id="qualified-lead-is-lead"),
         pytest.param(["booked"], True, "booked", id="booked-lead-is-booked"),
         pytest.param(["booked", "new"], True, "lead", id="most-recent-lead-wins"),
         pytest.param([], False, None, id="no-conversation-no-lead-has-no-stage"),

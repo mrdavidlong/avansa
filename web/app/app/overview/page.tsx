@@ -144,7 +144,6 @@ export default async function OverviewPage() {
                   const stageBadge = a.lead_stage
                     ? {
                         new: "bg-slate-100 text-slate-500",
-                        qualified: "bg-indigo-50 text-indigo-600",
                         booked: "bg-emerald-50 text-emerald-700",
                       }[a.lead_stage] ?? "bg-slate-100 text-slate-500"
                     : null;

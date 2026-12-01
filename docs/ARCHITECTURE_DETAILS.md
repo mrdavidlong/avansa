@@ -1256,7 +1256,7 @@ Business
  │    │                         display-only fallback for customer_name, a linked Customer wins
  │    └── Messages       direction: in | out;  sender_type: customer | ai | owner;
  │                        tool_calls_json (raw LLM tool blocks, for debug — not re-executed)
- ├── Leads              stage: new | qualified | booked;  source: web_chat | phone | sms
+ ├── Leads              stage: new | booked | quoted | completed | lost;  source: web_chat | phone | sms
  │    ├── intake_json         fixed keys (service_type, urgency, address) + booking-flow
  │    │                        flags + LLM-supplied ad-hoc keys (see §6)
  │    ├── conversation_summary (+ _updated_at)   2–4 sentence recap

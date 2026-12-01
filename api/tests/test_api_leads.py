@@ -97,7 +97,7 @@ async def test_create_lead_includes_service_name(
 async def test_get_lead(client: AsyncClient, seed_business: Business) -> None:
     create_resp = await client.post(
         "/api/v1/leads",
-        json={"stage": "qualified", "source": "web_chat"},
+        json={"stage": "new", "source": "web_chat"},
     )
     lead_id = create_resp.json()["id"]
 
@@ -115,22 +115,35 @@ async def test_update_lead_stage(client: AsyncClient, seed_business: Business) -
     create_resp = await client.post("/api/v1/leads", json={"stage": "new"})
     lead_id = create_resp.json()["id"]
 
-    resp = await client.patch(f"/api/v1/leads/{lead_id}", json={"stage": "qualified"})
+    resp = await client.patch(f"/api/v1/leads/{lead_id}", json={"stage": "quoted"})
     assert resp.status_code == 200
-    assert resp.json()["stage"] == "qualified"
+    assert resp.json()["stage"] == "quoted"
+
+
+async def test_retired_qualified_stage_is_rejected(
+    client: AsyncClient, seed_business: Business
+) -> None:
+    """The legacy "qualified" stage was retired (folded into "new"): creating or
+    moving a lead to it answers 422 and leaves the lead as it was."""
+    create_resp = await client.post("/api/v1/leads", json={"stage": "qualified"})
+    assert create_resp.status_code == 422
+    lead_id = (await client.post("/api/v1/leads", json={"stage": "new"})).json()["id"]
+    resp = await client.patch(f"/api/v1/leads/{lead_id}", json={"stage": "qualified"})
+    assert resp.status_code == 422
+    assert (await client.get(f"/api/v1/leads/{lead_id}")).json()["stage"] == "new"
 
 
 async def test_list_leads_stage_filter(
     client: AsyncClient, seed_business: Business
 ) -> None:
     await client.post("/api/v1/leads", json={"stage": "new"})
-    await client.post("/api/v1/leads", json={"stage": "qualified"})
+    await client.post("/api/v1/leads", json={"stage": "booked"})
 
-    resp = await client.get("/api/v1/leads?stage=qualified")
+    resp = await client.get("/api/v1/leads?stage=booked")
     assert resp.status_code == 200
     leads = resp.json()
     assert len(leads) == 1
-    assert leads[0]["stage"] == "qualified"
+    assert leads[0]["stage"] == "booked"
 
 
 async def test_tenant_isolation(client: AsyncClient, seed_business: Business) -> None:

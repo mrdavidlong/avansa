@@ -90,7 +90,7 @@ async def seeded_business(db: AsyncSession) -> Business:
     )
     db.add(biz)
     # One lead so authorized requests have something to return.
-    db.add(Lead(business_id=BIZ_ID, stage="qualified", source="vapi_inbound"))
+    db.add(Lead(business_id=BIZ_ID, stage="new", source="vapi_inbound"))
     await db.flush()
     return biz
 
@@ -218,8 +218,8 @@ async def test_same_email_in_two_businesses_does_not_crash(
         )
     )
     # Give BIZ2 two leads so a wrong home resolution would change the count.
-    db.add(Lead(business_id=BIZ2_ID, stage="qualified", source="vapi_inbound"))
-    db.add(Lead(business_id=BIZ2_ID, stage="qualified", source="vapi_inbound"))
+    db.add(Lead(business_id=BIZ2_ID, stage="new", source="vapi_inbound"))
+    db.add(Lead(business_id=BIZ2_ID, stage="new", source="vapi_inbound"))
     await db.flush()
 
     token = make_jwt({"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL}, signing_keypair)
@@ -277,8 +277,8 @@ async def test_resolves_to_most_recently_linked_business(
     )
     # Two leads in BIZ2 vs the one seeded in BIZ_ID, so the count proves which
     # business was resolved as home.
-    db.add(Lead(business_id=BIZ2_ID, stage="qualified", source="vapi_inbound"))
-    db.add(Lead(business_id=BIZ2_ID, stage="qualified", source="vapi_inbound"))
+    db.add(Lead(business_id=BIZ2_ID, stage="new", source="vapi_inbound"))
+    db.add(Lead(business_id=BIZ2_ID, stage="new", source="vapi_inbound"))
     await db.flush()
 
     token = make_jwt({"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL}, signing_keypair)
@@ -338,8 +338,8 @@ async def _seed_two_memberships(db: AsyncSession) -> None:
             created_at=datetime(2025, 6, 1, tzinfo=UTC),
         )
     )
-    db.add(Lead(business_id=BIZ2_ID, stage="qualified", source="vapi_inbound"))
-    db.add(Lead(business_id=BIZ2_ID, stage="qualified", source="vapi_inbound"))
+    db.add(Lead(business_id=BIZ2_ID, stage="new", source="vapi_inbound"))
+    db.add(Lead(business_id=BIZ2_ID, stage="new", source="vapi_inbound"))
     await db.flush()
 
 
@@ -387,7 +387,7 @@ async def test_member_acting_as_non_member_business_is_ignored(
             plan="standard",
         )
     )
-    db.add(Lead(business_id=stranger, stage="qualified", source="vapi_inbound"))
+    db.add(Lead(business_id=stranger, stage="new", source="vapi_inbound"))
     await db.flush()
     token = make_jwt({"sub": str(SUPABASE_USER_ID), "email": USER_EMAIL}, signing_keypair)
 

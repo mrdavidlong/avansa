@@ -204,7 +204,7 @@ Added from, and Email unsubscribed (Yes/No).
        │                                                                     │
        └──────────────►  customers  (one row per person per business)  ◄─────┘
                             │  conversations.caller_type  (spam? vendor? …)
-                            │  leads.stage  (new/qualified/booked/quoted/completed/lost)
+                            │  leads.stage  (new/booked/quoted/completed/lost)
                             │  bookings.status
                             ▼
                 contacts_subquery()  ← derives stage, Customer badge, Filtered,
@@ -231,7 +231,7 @@ lead and that lead's bookings. The first rule that matches wins:
 2. **Lost** or **Quoted**: the owner's tap.
 3. **Booked**: unless every booking was cancelled or a no-show, in which
    case it's back to **Lead**.
-4. **Lead**: a new or qualified lead.
+4. **Lead**: a new lead.
 5. **Contacted**: has conversations but never a lead.
 6. **No stage**: an imported person with no conversations.
 

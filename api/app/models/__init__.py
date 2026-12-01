@@ -822,15 +822,17 @@ class Message(Base, UUIDPKMixin, TimestampMixin):
 
 # ── Leads ───────────────────────────────────────────────────────
 
-# Where a service request stands. The AI sets new / qualified / booked; the
+# Where a service request stands. The AI sets new / booked; the
 # owner taps the rest from the lead page (Contacts M3), since in most booking
 # modes the job happens outside Avansa and we'd never learn the outcome.
-#   new, qualified — asked for service, nothing scheduled
-#   booked         — a visit or job is scheduled
-#   quoted         — got an estimate, hasn't decided
-#   completed      — the work was done
-#   lost           — didn't go ahead (see LOST_REASONS)
-LEAD_STAGES: tuple[str, ...] = ("new", "qualified", "booked", "quoted", "completed", "lost")
+#   new       — asked for service, nothing scheduled
+#   booked    — a visit or job is scheduled
+#   quoted    — got an estimate, hasn't decided
+#   completed — the work was done
+#   lost      — didn't go ahead (see LOST_REASONS)
+# (A legacy "qualified" stage meant the same as new; nothing set it, and a
+# 2026-11-30 data migration folded the last rows into "new".)
+LEAD_STAGES: tuple[str, ...] = ("new", "booked", "quoted", "completed", "lost")
 # Why a lead was lost, picked by the owner when marking it Lost.
 #   price            — too expensive
 #   competitor       — went with someone else

@@ -44,7 +44,7 @@ log = structlog.get_logger()
 CONTACT_STAGES: tuple[str, ...] = ("contacted", "lead", "booked", "quoted", "completed", "lost")
 
 # Lead.stage values that mean "asked for service, nothing scheduled yet".
-OPEN_LEAD_STAGES: tuple[str, ...] = ("new", "qualified")
+OPEN_LEAD_STAGES: tuple[str, ...] = ("new",)
 
 # How long a quote can wait for an answer before it shows under "Quotes waiting"
 # (ServiceTitan's playbook follows up unsold estimates after 48 hours).
@@ -91,7 +91,7 @@ def _stage_expression() -> ColumnElement[str | None]:
     3. Booked, unless every booking it had was cancelled or a no-show: then
        it's back to Lead. Cancellations happen in several places (the AI, the
        dashboard, Google Calendar), so this is derived rather than written back.
-    4. Lead: new or qualified.
+    4. Lead: new.
     5. Contacted: conversations but never a lead.
     Someone with neither (e.g. an imported or older record) has no stage.
     """

@@ -6,7 +6,7 @@
  * Why it isn't just `lead.stage`: cancellations happen in several places (the
  * AI, the dashboard, Google Calendar sync) and none of them write the lead
  * back, so a lead whose bookings were all cancelled still says "booked" in the
- * database. And "new" / "qualified" are both just an open request to an owner.
+ * database.
  */
 import type { BookingStatus, ContactStage, LeadStage } from "./api.ts";
 

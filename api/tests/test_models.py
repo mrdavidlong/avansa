@@ -113,13 +113,13 @@ async def test_lead_stages(db):
     lead = Lead(
         id=uuid.uuid4(),
         business_id=biz.id,
-        stage="qualified",
+        stage="booked",
         source="vapi_inbound",
         intake_json={"symptom": "no cool air"},
     )
     db.add(lead)
     await db.flush()
-    assert lead.stage == "qualified"
+    assert lead.stage == "booked"
 
 
 async def test_service_catalog_item(db):

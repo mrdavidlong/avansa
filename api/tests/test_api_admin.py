@@ -56,7 +56,7 @@ async def seed_two_businesses(db: AsyncSession) -> tuple[Business, Business]:
         plan="pilot",
     )
     db.add_all([a, b])
-    db.add(Lead(business_id=BIZ_A, stage="qualified", source="vapi_inbound"))
+    db.add(Lead(business_id=BIZ_A, stage="new", source="vapi_inbound"))
     db.add(Lead(business_id=BIZ_B, stage="new", source="web_chat"))
     await db.flush()
     return a, b
