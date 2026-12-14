@@ -1124,7 +1124,8 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
       (a) A customer moving an appointment who asks for a *different* technician by name
       is shown that person's times, but `reschedule_booking` keeps the original one when
       they're free; it needs a provider argument. (b) Haiku told a customer we "don't
-      offer" a service that just isn't listed (1 of 3 `out_of_scope_handoff` runs).
+      offer" a service that just isn't listed (1 of 3 `out_of_scope_handoff` runs), and
+      asked for a name right after "I'm just looking for now" (live test chat, 2026-12-14).
       (c) `knowledge_question` fails a correct hand-off when the simulated customer asks
       for financing details the knowledge base doesn't have. (d) One visitor can use up a
       business's 500 web chat messages a day; a per-visitor limit would need to store IP

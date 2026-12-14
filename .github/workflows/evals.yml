@@ -10,8 +10,8 @@ name: Evals
 # (per-scenario in api/evals/scenarios/*.json, default 2/3); run_langsmith.py
 # exits non-zero otherwise, which fails this job.
 #
-# Required repository secrets: OPENAI_API_KEY (agent + simulated customer),
-# ANTHROPIC_API_KEY (judge), LANGCHAIN_API_KEY (datasets + experiments).
+# Required repository secrets: OPENAI_API_KEY (simulated customer + knowledge search),
+# ANTHROPIC_API_KEY (agent + judge), LANGCHAIN_API_KEY (datasets + experiments).
 on:
   workflow_dispatch:
     inputs:

@@ -17,16 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Business, Conversation, Message
 from app.services import chat_limits
-from tests.test_api_chat import (  # noqa: F401  (pytest finds the fixtures by name)
-    BUSINESS_ID,
-    STUB_REPLY,
-    RecordedTurn,
-    client,
-    seed_business,
-    stub_agent,
-)
+from tests.conftest import BUSINESS_ID, STUB_REPLY, RecordedTurn
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("stub_agent")]
 
 EMERGENCY_WORDS = "call 911"
 
