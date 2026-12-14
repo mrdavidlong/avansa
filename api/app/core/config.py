@@ -72,13 +72,16 @@ class Settings(BaseSettings):
 
     # ── LLM ──────────────────────────────────────────────
     llm_provider: Literal["openai", "anthropic"] = "openai"
+    # Provider for web chat only; None follows `llm_provider`. Separate so web
+    # chat can move to Claude while the phone agents stay where they are.
+    chat_llm_provider: Literal["openai", "anthropic"] | None = None
 
     # Chat agent (LangGraph ReAct concierge — dashboard widget). Multi-step
     # tool routing, longer free-form turns, persona adherence across a
     # conversation. Latency tolerance is high (~600ms invisible while the
     # user reads). Default to the higher-reasoning model per provider.
     openai_chat_model: str = "gpt-4o"
-    anthropic_chat_model: str = "claude-sonnet-4-6"
+    anthropic_chat_model: str = "claude-haiku-5-5"
 
     # Voice assistants (Vapi-rendered, per-business). Short structured turns
     # (intake fields), real-time latency dominates UX — first-token latency
@@ -100,7 +103,7 @@ class Settings(BaseSettings):
     @property
     def chat_model(self) -> str:
         """Model used by the LangGraph ReAct chat agent (`app/agents/graph.py`)."""
-        if self.llm_provider == "anthropic":
+        if (self.chat_llm_provider or self.llm_provider) == "anthropic":
             return self.anthropic_chat_model
         return self.openai_chat_model
 

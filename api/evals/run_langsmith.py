@@ -51,6 +51,7 @@ from evals.experiment import (
     summary_feedback,
 )
 from evals.harness import patient_production_model
+from evals.judge import JUDGE_MODEL
 from evals.schema import Scenario, load_scenarios
 
 API_DIR = Path(__file__).resolve().parents[1]
@@ -270,7 +271,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--provider",
         choices=("openai", "anthropic"),
         default=None,
-        help="Agent-under-test provider (default: LLM_PROVIDER from settings).",
+        help="Agent-under-test provider (default: CHAT_LLM_PROVIDER, then LLM_PROVIDER).",
     )
     parser.add_argument("--scenario", action="append", default=[], help="Only these ids.")
     parser.add_argument("--max-concurrency", type=int, default=DEFAULT_MAX_CONCURRENCY)
@@ -314,7 +315,7 @@ async def main(argv: list[str]) -> int:
     if args.provider:
         # The agent reads settings.chat_model per turn; simulator and judge pin
         # their own models, so only the agent under test changes.
-        settings.llm_provider = args.provider
+        settings.chat_llm_provider = args.provider
     scenarios = load_scenarios(tag=args.suite)
     if args.scenario:
         unknown = set(args.scenario) - {s.id for s in scenarios}
@@ -327,11 +328,11 @@ async def main(argv: list[str]) -> int:
     p_hash = prompt_hash()
     metadata = {
         "model": model,
-        "provider": settings.llm_provider,
+        "provider": settings.chat_llm_provider or settings.llm_provider,
         "prompt_hash": p_hash,
         "git_sha": git_sha(),
         "suite": args.suite,
-        "judge_model": settings.anthropic_chat_model if judge else None,
+        "judge_model": JUDGE_MODEL if judge else None,
         "simulator_model": settings.openai_background_model if args.suite == "e2e" else None,
         "repetitions": args.reps,
     }

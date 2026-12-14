@@ -51,6 +51,8 @@ def test_cost_and_merge() -> None:
         pytest.param("gpt-4o", 800_000, 1.50, id="gpt-4o-mostly-cached-at-half-price"),
         pytest.param("gpt-4o", 1_000_000, 1.25, id="gpt-4o-all-cached"),
         pytest.param("claude-sonnet-4-6", 1_000_000, 0.30, id="claude-all-cached-at-a-tenth"),
+        pytest.param("claude-haiku-5-5", 0, 0.10, id="haiku-5-5-nothing-cached"),
+        pytest.param("claude-haiku-5-5", 1_000_000, 0.01, id="haiku-5-5-all-cached"),
     ],
 )
 def test_cached_input_is_cheaper(model_name: str, cached_tokens: int, expected_usd: float) -> None:

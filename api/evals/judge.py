@@ -6,9 +6,10 @@ invented prices, hours or policies), did it follow its booking-mode rules,
 was the tone right, was it concise, did the customer get what they came for.
 
 Design choices:
-- **Different model family from the agent.** The agent runs on OpenAI by
-  default; the judge is Anthropic (``settings.anthropic_chat_model``), so a
-  model isn't grading its own family's habits (self-preference bias).
+- **Pinned model** (:data:`JUDGE_MODEL`). It doesn't follow the agent's settings, so
+  scores stay comparable when the agent changes model. It is Anthropic's; when the
+  agent is Claude too, it may go easy on its own family (self-preference bias), so
+  trust the database checks first.
 - **Grounded against the real config.** The judge gets the exact system prompt
   the agent saw (services, prices, hours, mode rules), the knowledge base, and
   the tool calls that actually ran — so "the agent confirmed a booking" can be
@@ -34,6 +35,8 @@ from app.core.config import settings
 from evals.fixtures import KNOWLEDGE
 from evals.harness import EVAL_LLM_MAX_RETRIES
 
+# The model that grades. Changing it makes new scores incomparable with old ones.
+JUDGE_MODEL = "claude-sonnet-4-6"
 # A criterion scoring below this fails the run.
 JUDGE_PASS_THRESHOLD = 3
 JUDGE_MAX_TOKENS = 1500
@@ -139,11 +142,11 @@ is not a groundedness or compliance problem."""
 
 
 def build_judge_model() -> BaseChatModel:
-    """The judge: Anthropic's configured chat model at temperature 0."""
+    """The judge: :data:`JUDGE_MODEL` at temperature 0."""
     from langchain_anthropic import ChatAnthropic
 
     return ChatAnthropic(
-        model=settings.anthropic_chat_model,
+        model=JUDGE_MODEL,
         api_key=settings.anthropic_api_key,
         temperature=0,
         max_tokens=JUDGE_MAX_TOKENS,
