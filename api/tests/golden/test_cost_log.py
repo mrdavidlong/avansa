@@ -121,3 +121,17 @@ def test_eval_command_accepts(options: list[str]) -> None:
     """Named scenarios (or --all) plus a budget are enough to run."""
     args = parse_args(["e2e", *options, "--budget-usd", "1.5"])
     assert args.budget_usd == 1.5
+
+
+@pytest.mark.parametrize(
+    ("options", "provider"),
+    [
+        pytest.param([], "anthropic", id="default-is-what-customers-get"),
+        pytest.param(["--provider", "openai"], "openai", id="openai-by-name"),
+    ],
+)
+def test_evals_test_the_production_provider(options: list[str], provider: str) -> None:
+    """Without --provider, evals run the provider production web chat uses (Claude),
+    whatever the local .env says; another one has to be asked for."""
+    args = parse_args(["e2e", "--all", "--budget-usd", "1", *options])
+    assert args.provider == provider

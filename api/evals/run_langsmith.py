@@ -298,8 +298,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--provider",
         choices=("openai", "anthropic"),
-        default=None,
-        help="Agent-under-test provider (default: CHAT_LLM_PROVIDER, then LLM_PROVIDER).",
+        # Not read from .env: a laptop's .env follows LLM_PROVIDER, so evals would grade
+        # gpt-4o, which customers no longer get and which costs about 50 times more.
+        default="anthropic",
+        help="Agent-under-test provider (default: the one production web chat runs on).",
     )
     which = parser.add_mutually_exclusive_group(required=True)
     which.add_argument("--scenario", action="append", default=[], help="Only these ids.")
@@ -349,10 +351,9 @@ async def _run_backend(
 async def main(argv: list[str]) -> int:
     """Run one suite; return the process exit code (1 = gate failed)."""
     args = parse_args(argv)
-    if args.provider:
-        # The agent reads settings.chat_model per turn; simulator and judge pin
-        # their own models, so only the agent under test changes.
-        settings.chat_llm_provider = args.provider
+    # The agent reads settings.chat_model per turn; simulator and judge pin
+    # their own models, so only the agent under test changes.
+    settings.chat_llm_provider = args.provider
     scenarios = load_scenarios(tag=args.suite)
     if args.scenario:
         unknown = set(args.scenario) - {s.id for s in scenarios}
@@ -365,7 +366,7 @@ async def main(argv: list[str]) -> int:
     p_hash = prompt_hash()
     metadata = {
         "model": model,
-        "provider": settings.chat_llm_provider or settings.llm_provider,
+        "provider": args.provider,
         "prompt_hash": p_hash,
         "git_sha": git_sha(),
         "suite": args.suite,

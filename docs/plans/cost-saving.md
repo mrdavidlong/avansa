@@ -1,6 +1,6 @@
 # Plan: spend less
 
-**Status: mostly shipped, 2026-12-14.** Front Office has almost no customer traffic yet, so most of
+**Status: shipped 2026-12-14, except #8.** Front Office has almost no customer traffic yet, so most of
 the bill was our own testing. Tips borrowed from avansa-assistant's `docs/SAVING_MONEY.md`.
 
 ## What we spend
@@ -25,7 +25,7 @@ together; `avansa-dev` has none of its own. Not checked: the Supabase plan.
 | 2 | Web chat limits: 2,000 characters a message, 50 messages a chat, 500 a day per business | A script can't run up the bill | Live 2026-12-13 (PR #140) |
 | 3 | The eval command needs a scenario and a budget; one shared cost log (`make eval-costs`) | No accidental full runs | Done (PR #140) |
 | 4 | Grade evals on the Claude Code subscription | A graded test chat went from about 3 cents to 0.2 cents | Done |
-| 5 | Web chat on Claude Haiku 5.5 instead of gpt-4o | About $0.002 a chat instead of roughly $0.10 (estimate) | Passed the check below |
+| 5 | Web chat on Claude Haiku 5.5 instead of gpt-4o | About $0.002 a chat instead of roughly $0.10 (estimate) | Live 2026-12-14 (PR #141) |
 | 6 | Conversation summaries on the background model | Small | Done |
 | 7 | Clubhouse Golf line released | $1.15 a month | Done 2026-12-13 |
 | 8 | Test the phone agent in text; real calls only for voice problems | Most of the Vapi bill | Arrives with the test agent |
@@ -59,5 +59,7 @@ the request on. It did pass it on.
 **To go back:** remove `CHAT_LLM_PROVIDER` from the API's production settings.
 
 **The phone stays on gpt-4o-mini** for now. The model is under a tenth of a call's cost, so
-moving it saves almost nothing; the reason would be one provider. It needs its own check.
+moving it saves almost nothing; the reason would be one provider. It needs its own check,
+`reasoningEffort` set (avansa-assistant's calls once spoke the model's reasoning aloud), about
+five real test calls (about $1.50), and a redeploy of every live assistant.
 OpenAI also stays for knowledge search, which uses its embeddings.

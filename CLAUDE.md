@@ -33,7 +33,7 @@ Building toward an a16z application on May 17.
 | Voice       | Vapi (ElevenLabs voices, model follows LLM_PROVIDER)       |
 | Auth        | Supabase JWT (dev fallback in `api/app/core/auth.py`)      |
 | Jobs        | In-process scheduler + `scheduled_tasks` table (`app/services/scheduler.py`) |
-| LLM         | OpenAI gpt-4o (default) or Anthropic Claude — set `LLM_PROVIDER=openai\|anthropic` in `.env` |
+| LLM         | `LLM_PROVIDER=openai\|anthropic` (default OpenAI: gpt-4o chat, gpt-4o-mini phone). Production web chat runs on Claude Haiku 5.5 through `CHAT_LLM_PROVIDER` |
 
 ## Working principles for this project
 

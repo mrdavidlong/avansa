@@ -235,7 +235,7 @@ right of the Variables tab to paste many at once.
 | `SUPABASE_SERVICE_ROLE_KEY` | `sb_secret_…` from Supabase **Settings → API Keys → Secret keys → Reveal** | Used by admin/invite flows. Without it, invites silently stub instead of sending email. |
 | `OPENAI_API_KEY` | `sk-…` from the **avansa-prod** OpenAI service-account key (see `docs/LLM_KEYS_SETUP.md` for how to create dev/prod keys cleanly) | LangGraph agent + knowledge-base embeddings. |
 | `LLM_PROVIDER` | `openai` | Selects the agent's provider. `anthropic` is the alternative. |
-| `CHAT_LLM_PROVIDER` | unset | Optional. Overrides `LLM_PROVIDER` for web chat only, so web chat can run on Claude while the phone stays on OpenAI. Needs `ANTHROPIC_API_KEY`, and `ANTHROPIC_CHAT_MODEL` set to `claude-haiku-5-5` or removed. |
+| `CHAT_LLM_PROVIDER` | `anthropic` (since 2026-12-14) | Overrides `LLM_PROVIDER` for web chat only, so web chat can run on Claude while the phone stays on OpenAI. Needs `ANTHROPIC_API_KEY`, and `ANTHROPIC_CHAT_MODEL` set to `claude-haiku-5-5` or removed. To put web chat back on gpt-4o, remove this variable. |
 | `WEBHOOK_URL` | `https://api.avansa.ai` | Callback base URL for Vapi tool calls + Google Calendar push notifications. **No trailing slash.** Must match your custom domain in Step 2e (or temporarily use the Railway-assigned `*.up.railway.app` URL until DNS is live). |
 
 #### CONDITIONALLY REQUIRED — only if you use that feature
@@ -303,7 +303,7 @@ places, and dial again — don't try to debug other layers first.
 | `OPENAI_CHAT_MODEL` | `gpt-4o` | Code default. Used by the **chat agent** (LangGraph ReAct in the dashboard widget) — multi-step tool routing where reasoning depth matters and 600ms latency is invisible. |
 | `OPENAI_VOICE_MODEL` | `gpt-4o-mini` | Code default. Used by **voice assistants** (Vapi-rendered per business) — first-token latency on phone calls is felt by the caller on every turn; mini is ~210ms faster than 4o, ~4× cheaper, and quality drop is invisible on short structured intake turns. Independent from `OPENAI_CHAT_MODEL` since voice and chat have opposite latency-vs-reasoning tradeoffs. |
 | `OPENAI_BACKGROUND_MODEL` | `gpt-4o-mini` | Code default. Used by **conversation sentiment scoring** (`app/agents/sentiment.py`), which runs off the conversation on a dashboard page load. Nobody is waiting on it mid-call and it returns a few structured fields, so cost per call dominates — not reasoning depth (chat) or first-token latency (voice). Same value as `OPENAI_VOICE_MODEL` today but a **separate knob on purpose**: retuning voice to a premium low-latency model must not silently raise the cost of scoring every conversation. |
-| `ANTHROPIC_API_KEY`, `ANTHROPIC_CHAT_MODEL`, `ANTHROPIC_VOICE_MODEL`, `ANTHROPIC_BACKGROUND_MODEL` | only if you want a runtime fallback to Anthropic | not needed for `LLM_PROVIDER=openai`. See `docs/LLM_KEYS_SETUP.md` for the workspace-based setup pattern. Same three-surface split as the OpenAI vars — defaults are `claude-haiku-5-5` for chat, `claude-haiku-4-5-20251001` for voice and background. |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_CHAT_MODEL`, `ANTHROPIC_VOICE_MODEL`, `ANTHROPIC_BACKGROUND_MODEL` | the key and the chat model: yes, web chat runs on them; the other two only if the phone or background work moves | See `docs/LLM_KEYS_SETUP.md` for the workspace-based setup pattern. Same three-surface split as the OpenAI vars — defaults are `claude-haiku-5-5` for chat, `claude-haiku-4-5-20251001` for voice and background. |
 | `LANGCHAIN_TRACING_V2=true`, `LANGCHAIN_API_KEY=lsv2_…`, `LANGCHAIN_PROJECT=avansa-prod` | LangSmith tracing | **Leave unset for now.** Prod traces would send customer chats to LangSmith, which the privacy policy (§4) doesn't list yet. Steps to turn it on: BACKLOG Group A #9. |
 | `FOLLOWUP_DISPATCHER_ENABLED`, `FOLLOWUP_DISPATCHER_INTERVAL_SECONDS` | code defaults (`true`, `60`) | Only set if changing |
 
@@ -334,6 +334,9 @@ SUPABASE_URL=https://<ref>.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=sb_secret_...
 OPENAI_API_KEY=sk-...
 LLM_PROVIDER=openai
+ANTHROPIC_API_KEY=sk-ant-...
+CHAT_LLM_PROVIDER=anthropic
+ANTHROPIC_CHAT_MODEL=claude-haiku-5-5
 WEBHOOK_URL=https://api.avansa.ai
 LOG_TO_FILE=false
 ```

@@ -430,7 +430,7 @@ All commands run from `api/`.
 | Component evals as a LangSmith experiment (T2b) | `make eval-component EVAL_ARGS="--all --budget-usd 1"` | ~$0.25 for 4 × 3 runs |
 | End-to-end evals as a LangSmith experiment (T3) | `make eval-e2e EVAL_ARGS="--all --budget-usd 6"` | ~$6 for 10 × 3 runs |
 | One scenario, one run | `uv run python -m evals.run_langsmith e2e --scenario calendar_cancel --reps 1 --budget-usd 1` | ~$0.20 |
-| Compare providers | `make eval-e2e EVAL_ARGS="--all --provider anthropic --reps 1 --budget-usd 4"` | ~$0.25 per run |
+| Compare providers | `make eval-e2e EVAL_ARGS="--all --provider openai --reps 1 --budget-usd 4"`. Without `--provider`, evals run Claude, as production web chat does | gpt-4o: ~$0.10 per run plus grading |
 | What paid tests have cost | `make eval-costs` | free |
 
 **The eval command refuses to start** without naming what to run (`--scenario <id>` or
