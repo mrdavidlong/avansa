@@ -9,11 +9,18 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from typing import Literal
 from uuid import UUID
 
 import structlog
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langchain_core.runnables import RunnableConfig
 from langgraph.prebuilt import create_react_agent
 from sqlalchemy import select
@@ -46,6 +53,31 @@ from app.models import (
 log = structlog.get_logger()
 
 _config_svc = AgentConfigService()
+
+# Most tokens one OpenAI reply may use.
+_OPENAI_MAX_TOKENS = 1024
+# Claude's limit is higher because its thinking counts toward it: at 1,024 a long
+# think could use it all up and leave the customer without an answer.
+_CLAUDE_MAX_TOKENS = 4096
+# How hard each Claude model thinks before replying. Only models that accept the
+# setting are listed; the rest use their default. Low suits short chat replies.
+_CLAUDE_EFFORT: dict[str, Literal["low", "medium", "high"]] = {"claude-haiku-5-5": "low"}
+# Claude discounts repeated text only where it's marked with this; OpenAI does it
+# by itself. The text stays discounted for 5 minutes after each use.
+_CLAUDE_PROMPT_CACHE = {"type": "ephemeral"}
+# conversations.state_json key: what the agent has done in this chat, oldest first,
+# as [{"tool": tool name, "result": what the tool told the agent}].
+_ACTIONS_KEY = "completed_actions"
+# Not remembered: the slots it found are already in the saved state, always up to date.
+_AVAILABILITY_TOOL = "get_availability"
+_KNOWLEDGE_TOOL = "search_knowledge"
+# Keeps the note short: the newest actions matter, and a result's first words say what happened.
+_MAX_ACTIONS = 20
+_MAX_ACTION_RESULT_CHARS = 200
+# Sent when the model finishes a turn with no text, e.g. it refused or ran out of room.
+_EMPTY_REPLY_FALLBACK = (
+    "Sorry, something went wrong on my end. Could you say that again in different words?"
+)
 
 
 def _availability_refinement_from_message(
@@ -223,8 +255,16 @@ def _format_near_time_reply_from_state(
     return "\n".join(lines)
 
 
+def _is_claude(model_name: str) -> bool:
+    """Whether ``model_name`` is an Anthropic model, e.g. "claude-haiku-5-5"."""
+    return model_name.startswith("claude-")
+
+
 def _build_llm(model: str | None = None) -> BaseChatModel:
-    """Return a LangChain chat model based on LLM_PROVIDER env var (default: openai).
+    """Return a LangChain chat model, from the provider its name belongs to.
+
+    The name decides ("claude-..." is Anthropic), not LLM_PROVIDER, because web chat
+    and background work can use different providers (CHAT_LLM_PROVIDER).
 
     Args:
         model: Override the model name. Defaults to ``settings.chat_model`` so
@@ -236,14 +276,17 @@ def _build_llm(model: str | None = None) -> BaseChatModel:
     # the higher-reasoning model even if voice has been switched to a cheaper /
     # lower-latency one (see config.Settings.voice_model vs chat_model).
     model_name = model or settings.chat_model
-    if settings.llm_provider == "anthropic":
+    if _is_claude(model_name):
         from langchain_anthropic import ChatAnthropic
 
+        # No temperature: Claude 5 models reject the request if it's set.
         return ChatAnthropic(
             model=model_name,
             api_key=settings.anthropic_api_key,
-            temperature=0.5,
-            max_tokens=1024,
+            max_tokens=_CLAUDE_MAX_TOKENS,
+            effort=_CLAUDE_EFFORT.get(model_name),
+            # Covers the chat so far, so each round of tool calls re-reads it cheaply.
+            model_kwargs={"cache_control": _CLAUDE_PROMPT_CACHE},
         )
     # Default: openai
     from langchain_openai import ChatOpenAI
@@ -252,7 +295,21 @@ def _build_llm(model: str | None = None) -> BaseChatModel:
         model=model_name,
         api_key=settings.openai_api_key,
         temperature=0.5,
-        max_tokens=1024,
+        max_tokens=_OPENAI_MAX_TOKENS,
+    )
+
+
+def _fixed_prompt(system_prompt: str, model_name: str) -> str | SystemMessage:
+    """The unchanging instructions, marked for Claude's repeated-text discount.
+
+    Claude reads tools, then this prompt, then the changing facts, so a mark here
+    keeps the tools and instructions discounted from one customer message to the
+    next. OpenAI needs no mark and gets the plain text.
+    """
+    if not _is_claude(model_name):
+        return system_prompt
+    return SystemMessage(
+        content=[{"type": "text", "text": system_prompt, "cache_control": _CLAUDE_PROMPT_CACHE}]
     )
 
 
@@ -275,7 +332,10 @@ def _db_messages_to_langchain(db_messages: list[Message]) -> list[BaseMessage]:
 
 
 def _extract_text(content: str | list) -> str:
-    """Pull plain text out of an AIMessage content that may be a list of blocks."""
+    """Pull plain text out of an AIMessage content that may be a list of blocks.
+
+    Returns "" when there's no text, e.g. a step that only thinks or calls a tool.
+    """
     if isinstance(content, str):
         return content
     # Anthropic can return a list of content blocks.
@@ -285,7 +345,7 @@ def _extract_text(content: str | list) -> str:
             parts.append(block["text"])
         elif hasattr(block, "type") and block.type == "text":
             parts.append(block.text)
-    return " ".join(parts).strip() or str(content)
+    return " ".join(parts).strip()
 
 
 async def _build_conversation_state_prompt(
@@ -355,9 +415,50 @@ async def _build_conversation_state_prompt(
                 f"provider_id={slot.get('provider_id')} | start_time={slot.get('start_time')}"
             )
 
+    # The chat history holds only what was said. Without this, Claude saw its own "I've
+    # asked the team", found no proof, and told the customer it hadn't (2026-12-13).
+    actions = (conversation.state_json or {}).get(_ACTIONS_KEY) or []
+    if actions:
+        prompt_lines.append(
+            "- Actions you already took earlier in this chat, with what each one returned. "
+            "They really ran: don't repeat one without a new reason, and don't tell the "
+            "customer it didn't happen or wasn't checked."
+        )
+        prompt_lines.extend(f"  - {a['tool']}: {a['result']}" for a in actions)
+
     if len(prompt_lines) == 1:
         return None
     return "\n".join(prompt_lines)
+
+
+def _actions_taken(new_messages: list[BaseMessage]) -> list[dict[str, str]]:
+    """What the agent did this turn, for the saved-state note on later turns.
+
+    Args:
+        new_messages: The messages this turn added.
+
+    Returns:
+        ``{"tool", "result"}`` per finished tool call, in order. Calls that crashed are
+        left out; a tool that politely refused is kept, with its reason. A knowledge
+        search keeps what was looked up, because its full text is long.
+    """
+    searches = {
+        call["id"]: call["args"].get("query", "")
+        for m in new_messages
+        if isinstance(m, AIMessage)
+        for call in m.tool_calls
+        if call["name"] == _KNOWLEDGE_TOOL
+    }
+    actions: list[dict[str, str]] = []
+    for m in new_messages:
+        if not isinstance(m, ToolMessage) or m.status == "error" or m.name == _AVAILABILITY_TOOL:
+            continue
+        if m.name == _KNOWLEDGE_TOOL:
+            result = f"looked up '{searches.get(m.tool_call_id, '')}' before you answered"
+        else:
+            result = " ".join(str(m.content).split())
+        actions.append({"tool": m.name or "unknown", "result": result[:_MAX_ACTION_RESULT_CHARS]})
+    return actions
 
 
 def _comparable(text: str) -> str:
@@ -514,7 +615,7 @@ async def run_chat_turn(
         agent = create_react_agent(
             model=_build_llm(),
             tools=get_tools(mode=mode),
-            prompt=system_prompt,
+            prompt=_fixed_prompt(system_prompt, settings.chat_model),
         )
 
         # Reconstruct conversation history from DB messages, then append user turn.
@@ -522,10 +623,7 @@ async def run_chat_turn(
         # there, the agent skipped the "is it happening right now?" question on a gas
         # smell in 45 of 60 tries, against 12 of 40 here (2026-12-13). The discount
         # is the same either way.
-        lc_messages: list[BaseMessage] = [
-            SystemMessage(content=turn_context),
-            *_db_messages_to_langchain(prior_messages),
-        ]
+        history = _db_messages_to_langchain(prior_messages)
         availability_refinement = None
         if mode == "calendar":
             availability_refinement = _availability_refinement_from_message(
@@ -551,19 +649,24 @@ async def run_chat_turn(
                     conversation_id=conversation_id,
                 )
                 return deterministic_reply
-            lc_messages.append(
-                SystemMessage(
-                    content=(
-                        "Fresh availability was fetched because the customer added booking "
-                        "availability details. Answer using this result only; do not answer from "
-                        "older offered slots. If the customer asked for times around or close to "
-                        "a clock time, you MUST mention every numbered slot returned in this "
-                        "fresh result, up to three options.\n"
-                        f"{availability_result}"
-                    )
-                )
+            # Joins the changing facts because Claude rejects system messages that
+            # come after the chat has started.
+            turn_context = (
+                f"{turn_context}\n\n"
+                "Fresh availability was fetched because the customer added booking "
+                "availability details in their newest message. Answer using this result "
+                "only; do not answer from older offered slots. If the customer asked for "
+                "times around or close to a clock time, you MUST mention every numbered "
+                "slot returned in this fresh result, up to three options.\n"
+                f"{availability_result}"
             )
-        lc_messages.append(HumanMessage(content=user_message))
+            if conversation is not None:
+                conversation.system_prompt = f"{system_prompt}\n\n{turn_context}"
+        lc_messages: list[BaseMessage] = [
+            SystemMessage(content=turn_context),
+            *history,
+            HumanMessage(content=user_message),
+        ]
 
         # Tags the LangSmith trace (when LANGCHAIN_TRACING_V2 is on) so runs
         # can be filtered by tenant/conversation instead of scrolling one flat list.
@@ -581,6 +684,15 @@ async def run_chat_turn(
         # The final message is always the last AIMessage in the result.
         final_message = result["messages"][-1]
         reply = _extract_text(final_message.content)
+        if not reply:
+            # A blank chat bubble looks broken, so ask the customer to try again.
+            log.error(
+                "agent.chat_turn_empty_reply",
+                business_id=business_id,
+                conversation_id=conversation_id,
+                stop_reason=final_message.response_metadata.get("stop_reason"),
+            )
+            reply = _EMPTY_REPLY_FALLBACK
 
         if conversation is not None:
             deterministic_reply = _format_near_time_reply_from_state(user_message, conversation)
@@ -597,6 +709,16 @@ async def run_chat_turn(
                 reply = deterministic_reply
 
         reply = _with_dropped_safety_words(reply, new_messages, business)
+
+        actions = _actions_taken(new_messages)
+        if conversation is not None and actions:
+            # Re-read under a lock: an owner alert can save to the same column meanwhile.
+            await db.flush()
+            await db.refresh(conversation, with_for_update=True)
+            state = dict(conversation.state_json or {})
+            state[_ACTIONS_KEY] = [*(state.get(_ACTIONS_KEY) or []), *actions][-_MAX_ACTIONS:]
+            conversation.state_json = state
+            await db.flush()
 
         log.info(
             "agent.chat_turn_complete",

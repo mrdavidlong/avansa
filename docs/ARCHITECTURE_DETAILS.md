@@ -219,12 +219,20 @@ calling, and LangGraph routes on a structured field:
 ```python
 def _build_llm(model: str | None = None) -> BaseChatModel:
     model_name = model or settings.chat_model          # default keeps agent callers unchanged
-    if settings.llm_provider == "anthropic":
-        return ChatAnthropic(model=model_name, temperature=0.5, max_tokens=1024)
+    if _is_claude(model_name):                         # the model's name decides
+        return ChatAnthropic(model=model_name, max_tokens=4096, effort=..., ...)
     return ChatOpenAI(model=model_name, temperature=0.5, max_tokens=1024)   # default
 ```
-Controlled by `LLM_PROVIDER` (`openai` default). The `model` argument exists so
+Controlled by `LLM_PROVIDER` (`openai` default). `CHAT_LLM_PROVIDER` overrides it
+for web chat only; unset, web chat follows `LLM_PROVIDER`. The `model` argument exists so
 non-agent callers can pick their own surface; the agent itself never passes it.
+
+Claude gets different settings: no `temperature` (Claude 5 models reject it), low
+effort on Haiku 5.5, more output room because its thinking counts toward the limit,
+and cache marks on the fixed prompt, without which Claude gives no repeated-text
+discount. All system messages must come before the chat; Claude rejects later ones.
+A reply with no text becomes "could you say that again?" and is logged as
+`agent.chat_turn_empty_reply`.
 
 **Three model surfaces, not two.** Each resolves per provider and is tuned for a
 different dominant pressure — mixing them is the smell that
@@ -232,7 +240,7 @@ different dominant pressure — mixing them is the smell that
 
 | Property | Surface | Optimizes for | Default (OpenAI / Anthropic) |
 |---|---|---|---|
-| `settings.chat_model` | LangGraph chat agent | Reasoning depth, tool routing; ~600ms is invisible to someone reading | `gpt-4o` / `claude-sonnet-4-6` |
+| `settings.chat_model` | LangGraph chat agent | Reasoning depth, tool routing; ~600ms is invisible to someone reading | `gpt-4o` / `claude-haiku-5-5` |
 | `settings.voice_model` | Vapi voice assistants | First-token latency, felt on every turn of a call | `gpt-4o-mini` / `claude-haiku-4-5` |
 | `settings.background_model` | Sentiment scoring (§3) | Cost per call — nobody is waiting, output is a few structured fields | `gpt-4o-mini` / `claude-haiku-4-5` |
 
@@ -262,6 +270,7 @@ phone read/write the same tables. Memory lives in tiers:
 |---|---|---|---|---|
 | **Working memory** (dialogue) | `messages` rows (FK → `conversations`) | Every customer ↔ AI turn as ordered, append-only rows | After each turn (chat); all at once at end-of-call (voice) | Lives with the conversation |
 | **Scratch / slot memory** | `conversations.state_json` → `last_offered_slots`, `last_availability_intent` | The 2–3 slots actually offered to the customer, plus the day/time-of-day constraint behind them — full field lists below | When `get_availability` runs — written with an explicit flush, since the next turn's prompt depends on it | Overwritten each availability lookup |
+| **Action memory** (web chat) | `conversations.state_json` → `completed_actions` | What the agent did earlier in this chat: tool name and the start of its result, newest 10. Lookups are left out. Without it the model sees only its own words and may deny what it did | End of each web chat turn that ran such a tool | Lives with the conversation |
 | **Derived read** (not agent memory) | `conversations.state_json` → `sentiment` | How the *customer* felt: label, 0–100 score, one-line reason, timestamp | Lazily on `GET /conversations/{id}`, when missing or stale | Overwritten when a newer message arrives |
 | **Prompt snapshot** | `conversations.system_prompt` | The exact prompt the model saw (audit/debug) | Start of each chat turn; from transcript at end-of-call | Last write wins |
 | **Long-term / cross-conversation** | `leads.intake_json`, `leads.conversation_summary`, `customers` | Structured intake facts, a 2–4 sentence recap, and customer identity | When `create_lead` / `update_lead_intake` run, and at end-of-call | Persists across separate conversations |
@@ -288,13 +297,14 @@ reads them back (slots at [`:319`](../api/app/agents/graph.py#L319)) and injects
 them into the next turn's prompt, so "option 2" resolves to a concrete
 `provider_id` + `start_time`.
 
-**What's actually in `state_json`.** Three keys, written by two unrelated
+**What's actually in `state_json`.** The main keys, written by unrelated
 subsystems — which is the important thing to know before touching this column:
 
 | Key | Written by | Merge discipline |
 |---|---|---|
 | `last_offered_slots` | `get_availability` | Overwritten wholesale each lookup |
 | `last_availability_intent` | `get_availability` | Overwritten wholesale each lookup |
+| `completed_actions` | `run_chat_turn` | Merged — re-reads the row under a lock, appends, reassigns |
 | `sentiment` | `ensure_conversation_sentiment` (§3b) | Merged — reads the dict, sets its own key, reassigns |
 
 ⚠️ **Every writer must reassign the whole dict, never mutate in place.**

@@ -191,8 +191,8 @@ runs the outcome checks. Only two things change between tiers:
 | | Who plays the customer | Who plays the agent's model | Graded by |
 |---|---|---|---|
 | **T2a** scripted golden test | pre-written messages (`ScriptedCustomer`) | **fake model** that replays pre-written decisions (`ScriptedChatModel`) | outcome checks (pytest asserts) |
-| **T2b** component eval | the scenario's `fixed_turns`, verbatim (`FixedTurnsDriver`) | **real model** (gpt-4o) | outcome checks only, with no judge |
-| **T3** end-to-end eval | an LLM persona (`SimulatedCustomer`, gpt-4o-mini) | **real model** (gpt-4o) | outcome checks **+** the LLM judge |
+| **T2b** component eval | the scenario's `fixed_turns`, verbatim (`FixedTurnsDriver`) | **real model** (web chat's) | outcome checks only, with no judge |
+| **T3** end-to-end eval | an LLM persona (`SimulatedCustomer`, gpt-4o-mini) | **real model** (web chat's) | outcome checks **+** the LLM judge |
 
 Everything else is production code in all three: the system prompt, the
 LangGraph agent loop, the real tools, and the database writes.
@@ -385,13 +385,21 @@ exact system prompt the agent saw (services, prices, hours, mode rules), the
 knowledge base, the scenario's goal, and every tool call that ran, tagged
 with the turn it ran in.
 
-**Why a different model family.** The agent runs on OpenAI (gpt-4o) and
-the judge on Anthropic (`settings.anthropic_chat_model`, Claude Sonnet 4.6).
+**Why a different model family.** The phone agent runs on OpenAI, web chat on either, and
+the judge on Anthropic: `JUDGE_MODEL` in `evals/judge.py`, Claude Sonnet 4.6. It's
+pinned there, not read from the agent's settings, so changing the agent's model
+doesn't change the grader.
 Models tend to prefer outputs that look like their own ("self-preference
 bias"), so a cross-family judge is the standard mitigation. Caveat: in the
 OpenAI-vs-Anthropic comparison experiment, the Anthropic arm is judged by
 its own family. We keep the judge fixed so the two arms are comparable,
 and note the bias when reading that arm.
+
+**Who pays.** Grading used to be most of an eval's cost. When the `claude` CLI is signed
+in to a Claude subscription, the judge runs there instead (`evals/subscription_judge.py`):
+same model, prompt and answer format, no API cost. `--judge api` forces the API key; CI has no
+CLI, so it uses the API. If the subscription hits a usage limit, those runs fail with a
+judge error instead of quietly billing the API.
 
 **How far to trust it today.** `tests/golden/test_judge_sanity_live.py`
 checks the floor: on six synthetic transcripts with obvious verdicts, the

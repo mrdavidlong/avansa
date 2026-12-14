@@ -41,6 +41,9 @@ MODEL_PRICES: dict[str, ModelPrice] = {
     "gpt-4o": ModelPrice(2.50, 10.00, 1.25),
     "claude-sonnet-4-6": ModelPrice(3.00, 15.00, 0.30),
     "claude-haiku-4-5": ModelPrice(1.00, 5.00, 0.10),
+    # Up to 100,000 input tokens; our chats are far below that. Claude also adds 25%
+    # the first time it stores text for reuse, which we don't count (under $0.001 a chat).
+    "claude-haiku-5-5": ModelPrice(0.10, 0.50, 0.01),
 }
 _FALLBACK_PRICE = ModelPrice(
     max(p.input_per_m for p in MODEL_PRICES.values()),

@@ -136,7 +136,7 @@ has an "Add" button (no "Create"), which trips people up.
 | prod | `ANTHROPIC_API_KEY` | Railway **Variables** tab |
 
 > **Anthropic is optional in current setup.** With `LLM_PROVIDER=openai`
-> the API only uses OpenAI; `ANTHROPIC_API_KEY` is unused. Set it now to
+> and no `CHAT_LLM_PROVIDER`, the API only uses OpenAI; `ANTHROPIC_API_KEY` is unused. Set it now to
 > avoid scrambling later if you switch providers, but you can also defer.
 
 ---

@@ -1068,7 +1068,10 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
       30k tokens-per-minute gpt-4o limit). Must pass the eval gate.
     - **Fewer model calls per message.** Look at the traces for turns that
       take 3–4 calls and see which tool round-trips could be merged or skipped.
-    - **Cheaper model or provider where quality holds (open to Claude).**
+    - **Cheaper model or provider where quality holds. Web chat done 2026-12-14:**
+      Claude Haiku 5.5 passed the eval check at about a fiftieth of gpt-4o's cost
+      (`docs/plans/cost-saving.md`), chosen with `CHAT_LLM_PROVIDER`. Still open: the
+      phone, which needs its own text check plus a few real calls. Was:
       The owner is open to switching models or providers, as long as quality
       doesn't drop and cost goes down. Run the full eval suite (component +
       end-to-end, same reps) for each candidate and compare pass rate, cost
@@ -1116,6 +1119,16 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     - **Size.** Measurement ~0.5 day, cache fix ~0.5 day, eval triggers
       ~0.5 day; trimming ~1 day; model/provider trials ~1–2 days plus
       ~$3 of eval spend per candidate.
+
+    - **Small follow-ups from the Haiku check (P3, 2026-12-14).**
+      (a) A customer moving an appointment who asks for a *different* technician by name
+      is shown that person's times, but `reschedule_booking` keeps the original one when
+      they're free; it needs a provider argument. (b) Haiku told a customer we "don't
+      offer" a service that just isn't listed (1 of 3 `out_of_scope_handoff` runs).
+      (c) `knowledge_question` fails a correct hand-off when the simulated customer asks
+      for financing details the knowledge base doesn't have. (d) One visitor can use up a
+      business's 500 web chat messages a day; a per-visitor limit would need to store IP
+      addresses, so wait until it happens.
 
 37. **Make key rotation faster (parked 2026-10-22).** The 2026-10-22
     rotation of every Front Office secret took about seven hours. Little of that

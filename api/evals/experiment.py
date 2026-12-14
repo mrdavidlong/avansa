@@ -21,7 +21,7 @@ from typing import Any
 
 from evals.cost import UsageTotals
 from evals.harness import CustomerDriver, FixedTurnsDriver, RunResult, run_scenario
-from evals.judge import CRITERIA, JUDGE_PASS_THRESHOLD, judge_conversation
+from evals.judge import CRITERIA, JUDGE_PASS_THRESHOLD, JudgeBackend, judge_conversation
 from evals.schema import Scenario
 from evals.simulator import SimulatedCustomer
 
@@ -83,7 +83,7 @@ def _is_rate_limited(run: RunResult) -> bool:
 
 
 async def execute_scenario(
-    scenario: Scenario, *, judge: bool, meter: SpendMeter | None = None
+    scenario: Scenario, *, judge: JudgeBackend | None, meter: SpendMeter | None = None
 ) -> dict[str, Any]:
     """Run ``scenario`` once (and judge it) and return a JSON-serializable outcome.
 
@@ -92,7 +92,7 @@ async def execute_scenario(
 
     Args:
         scenario: The golden-set case.
-        judge: Whether to grade the transcript with the LLM judge (e2e runs).
+        judge: Where to grade the transcript (e2e runs); None for no grade.
         meter: Optional spend meter; checked before the run, updated after.
 
     Returns:
@@ -135,6 +135,7 @@ async def execute_scenario(
                         for t in run.tool_returns
                     ],
                     scenario_goal=scenario.goal,
+                    on_subscription=judge == "subscription",
                 )
             usage.merge(judge_usage)
             verdict_dump = verdict.model_dump()

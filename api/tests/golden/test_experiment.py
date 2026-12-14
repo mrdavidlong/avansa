@@ -324,7 +324,7 @@ async def test_rate_limited_runs_are_rerun_not_scored(
     monkeypatch.setattr(experiment, "run_scenario", _fake_run)
     monkeypatch.setattr(experiment, "RATE_LIMIT_COOLDOWN_S", 0)
 
-    outcome = await experiment.execute_scenario(SCENARIOS["calendar_cancel"], judge=False)
+    outcome = await experiment.execute_scenario(SCENARIOS["calendar_cancel"], judge=None)
 
     assert len(calls) == expected_runs
     assert outcome["error"] == expected_error

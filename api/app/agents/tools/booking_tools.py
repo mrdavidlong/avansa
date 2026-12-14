@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 
 
-def _dedupe_slots_by_time(slots, booked_minutes=None, local_tz=None):
+def _dedupe_slots_by_time(slots, booked_minutes=None, local_tz=None, current_provider_id=None):
     """Keep one provider per customer-visible time window, chosen on purpose.
 
     The customer sees times, not technicians, so when several providers are
@@ -55,15 +55,24 @@ def _dedupe_slots_by_time(slots, booked_minutes=None, local_tz=None):
             from `_booked_minutes_by_provider_day`. None or missing entries
             count as 0, leaving provider id as the only tiebreak.
         local_tz: The business timezone, to tell which day a slot is on.
+        current_provider_id: When the customer is moving an appointment, the
+            technician who already has it. They win whenever they're free, because
+            reschedule_booking keeps them; offering someone else meant telling the
+            customer one name and booking another (2026-12-13).
 
     Returns:
         One slot per (start, end), in first-seen order.
     """
     booked_minutes = booked_minutes or {}
 
-    def _rank(slot) -> tuple[int, str]:
+    def _rank(slot) -> tuple[bool, int, str]:
         day = slot.start.astimezone(local_tz).date() if local_tz else slot.start.date()
-        return (booked_minutes.get((str(slot.provider_id), day), 0), str(slot.provider_id))
+        provider_id = str(slot.provider_id)
+        return (
+            provider_id != current_provider_id,
+            booked_minutes.get((provider_id, day), 0),
+            provider_id,
+        )
 
     chosen: dict[tuple, object] = {}
     for slot in slots:
@@ -957,6 +966,8 @@ async def get_availability(
         # itself or nearby times. The `for_reschedule` flag is kept as a hint
         # for clarity but is no longer load-bearing for correctness.
         exclude_booking_ids: tuple[str, ...] = ()
+        # Who has the appointment being moved, if this is the same service.
+        current_provider_id: str | None = None
         if conv_id:
             try:
                 conv = await db.get(Conversation, UUID(conv_id))
@@ -965,7 +976,12 @@ async def get_availability(
             if conv and conv.lead_id:
                 booking_rows = (
                     await db.execute(
-                        select(Booking.id, Booking.start_time).where(
+                        select(
+                            Booking.id,
+                            Booking.start_time,
+                            Booking.service_id,
+                            Booking.provider_id,
+                        ).where(
                             Booking.business_id == biz_uuid,
                             Booking.lead_id == conv.lead_id,
                             Booking.status == "scheduled",
@@ -973,6 +989,11 @@ async def get_availability(
                     )
                 ).all()
                 exclude_booking_ids = tuple(str(row.id) for row in booking_rows)
+                if booking_rows:
+                    # The latest one, which is the one reschedule_booking moves.
+                    moving = max(booking_rows, key=lambda row: row.start_time)
+                    if moving.service_id == service.id and moving.provider_id:
+                        current_provider_id = str(moving.provider_id)
                 # "Later this week" from a customer moving an appointment means
                 # after that appointment's day; the plain range starts today
                 # and re-offered the same day (calendar_reschedule eval).
@@ -1084,7 +1105,9 @@ async def get_availability(
         booked_minutes = await _booked_minutes_by_provider_day(
             db, business_id, date_start, date_end, local_tz
         )
-        slots = _dedupe_slots_by_time(raw_slots, booked_minutes, local_tz)
+        slots = _dedupe_slots_by_time(
+            raw_slots, booked_minutes, local_tz, current_provider_id
+        )
 
         fallback_date_start = None
         fallback_date_end = None
@@ -1147,7 +1170,7 @@ async def get_availability(
                 db, business_id, fallback_date_start, fallback_date_end, local_tz
             )
             fallback_slots = _dedupe_slots_by_time(
-                fallback_raw_slots, fallback_booked_minutes, local_tz
+                fallback_raw_slots, fallback_booked_minutes, local_tz, current_provider_id
             )
 
         if relative_direction == "near" and relative_anchor_time:
@@ -1845,10 +1868,12 @@ async def reschedule_booking(
         )
 
         local_start = start_dt.astimezone(local_tz)
-        with_provider = f" with {chosen_slot.provider_name}" if provider_changed else ""
         return (
             f"Booking rescheduled (ID: {result.booking_id}). "
-            f"New time: {local_start.strftime('%A %B %-d at %-I:%M %p')}{with_provider}."
+            f"New time: {local_start.strftime('%A %B %-d at %-I:%M %p')} "
+            # Always named: the slot may have been offered with someone else, and the
+            # agent then told the customer the wrong technician (2026-12-13).
+            f"with {chosen_slot.provider_name}."
         )
 
     except Exception as exc:

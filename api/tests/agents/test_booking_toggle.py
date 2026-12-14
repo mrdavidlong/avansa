@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.context import (
     current_business_id,
+    current_caller_number,
     current_conversation_id,
     db_session,
 )
@@ -29,6 +30,7 @@ from app.models import (
     Business,
     Conversation,
     Lead,
+    Message,
     ServiceCatalogItem,
     business_booking_enabled,
     business_booking_mode,
@@ -367,3 +369,50 @@ async def test_update_lead_change_request_rejects_bad_request_type(
         current_conversation_id.reset(token_conv)
 
     assert "Invalid request_type" in result
+
+
+@pytest.mark.parametrize(
+    ("phone", "customer_typed", "calling_from", "is_saved"),
+    [
+        pytest.param("(425) 555-0100", "I'm Dana", None, False, id="invented-business-number"),
+        pytest.param("425-555-0100", "It's 425.555.0100", None, True, id="owner-typed-own-number"),
+        pytest.param("425-555-0100", "", "+14255550100", True, id="owner-calling-own-line"),
+        pytest.param("425-555-0142", "I'm Dana", None, True, id="ordinary-number"),
+    ],
+)
+async def test_create_lead_refuses_the_business_number(
+    db: AsyncSession, phone: str, customer_typed: str, calling_from: str | None, is_saved: bool
+) -> None:
+    """The model has no number yet and fills in the business's own: nothing is saved and
+    it's told to ask. Real numbers are saved, even the business's if the customer gave it."""
+    business_id, conversation_id = uuid.uuid4(), uuid.uuid4()
+    await _seed_minimal_business(db, business_id, conversation_id, booking_mode="calendar")
+    business = await db.get(Business, business_id)
+    assert business is not None
+    business.business_phone = "+14255550100"
+    db.add(
+        Message(
+            conversation_id=conversation_id,
+            direction="in",
+            sender_type="customer",
+            body=customer_typed,
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation_id))
+    token_caller = current_caller_number.set(calling_from)
+    try:
+        result = await create_lead.ainvoke(
+            {"customer_name": "Dana", "customer_phone": phone, "service_type": "Furnace Repair"}
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+        current_caller_number.reset(token_caller)
+
+    assert len((await db.execute(select(Lead))).scalars().all()) == int(is_saved)
+    assert ("Ask the customer for their callback number" in result) is not is_saved

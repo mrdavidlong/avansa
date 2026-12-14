@@ -78,7 +78,7 @@ bookings made, escalations handled, eval pass rate, and cost per conversation.
 |---|---|---|
 | API | FastAPI + async SQLAlchemy | Async end to end; tools share one DB session per turn |
 | Agent | LangGraph `create_react_agent` | Standard ReAct loop; easy to swap models and tools |
-| LLM | OpenAI gpt-4o or Anthropic Claude (`LLM_PROVIDER`) | Provider is config; the eval gate compares them on quality, cost and latency |
+| LLM | OpenAI gpt-4o or Anthropic Claude (`LLM_PROVIDER`; `CHAT_LLM_PROVIDER` for web chat alone) | Provider is config; the eval gate compares them on quality, cost and latency |
 | Voice | Vapi | Handles telephony, speech-to-text and text-to-speech; calls our tools by webhook |
 | Data + vectors | Postgres + pgvector | One database for business data and embeddings; no separate vector store |
 | Tracing / evals | LangSmith | Traces tagged by business and conversation; experiments compared side by side |
