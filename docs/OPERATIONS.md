@@ -404,8 +404,8 @@ All commands run from `api/`.
    If a page fails to index (the Supabase pooler drops long connections),
    the script retries it once. If it still fails, the script exits 1 and
    names the page; re-run the same command to finish it.
-5. **Optional demo page:** copy `web/landing/clubhousegolf_demo.html`, set
-   `data-business-id`, and add a card to `web/landing/demo-sites.html` (the
+5. **Optional demo page:** copy `web/landing/acewellness_demo.html`, set
+   the AI phone number and `data-business-id`, and add a card to `web/landing/demo-sites.html` (the
    full list). Add it to the home page's `#demo-sites` section too only if it's
    a new industry; the home page shows one demo per industry.
 

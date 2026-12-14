@@ -1455,16 +1455,12 @@ another dev business, provision it a line again from the admin page.
   nothing calls or texts a dead number and the prompt has no Contact
   section until the real shop number is set. `api/scripts/seed.py` still
   uses the old number for dev Mike's HVAC.
-- **P3 — Cancel the AI lines of demos nobody uses (waiting on the founder).**
-  Each prod line costs $1.15 a month. On 2026-11-07 only Mike's HVAC had
-  calls in the last 30 days. Last calls: Sunrise Dental Sep 15, Clubhouse
-  Golf Oct 5, NuMe Aug 18, PNW Golf Oct 1, ACE Wellness Oct 3, Sam Income
-  Tax Sep 22, Vision Plus Sep 18. Keep Mike's HVAC (the main demo). Cancel a
-  prospect's line once that pitch is dead. NuMe and Vision Plus are sample
-  demos on the home page, so canceling either also means taking the number
-  off its demo page in the same change. A canceled number can't be
-  recovered: a new line comes from the admin page, and the demo page then
-  needs the new number.
+- ~~**P3 — Cancel the AI lines of demos nobody uses.**~~ — **DECIDED 2026-12-13
+  (David):** release only The Clubhouse Golf Studio's line (+1 425-510-7938),
+  which had one call ever, David's own test. Its demo page is chat-only now.
+  The other lines stay at $1.15 a month each. To cancel one later: take the
+  number off its demo page first, then release the line from the admin page. A
+  released number can't be recovered.
 - **P3 — `--replace-free-vapi` should fall back to the old number's area
   code.** Prod NuMe has no `business_phone`, so the run failed with "No area
   code to search" until `--area-code 425` was passed. When replacing a
