@@ -14,7 +14,13 @@ from uuid import UUID
 
 import structlog
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langchain_core.runnables import RunnableConfig
 from langgraph.prebuilt import create_react_agent
 from sqlalchemy import select
@@ -59,6 +65,14 @@ _CLAUDE_EFFORT: dict[str, Literal["low", "medium", "high"]] = {"claude-haiku-5-5
 # Claude discounts repeated text only where it's marked with this; OpenAI does it
 # by itself. The text stays discounted for 5 minutes after each use.
 _CLAUDE_PROMPT_CACHE = {"type": "ephemeral"}
+# conversations.state_json key: what the agent has done in this chat, oldest first,
+# as [{"tool": tool name, "result": what the tool told the agent}].
+_ACTIONS_KEY = "completed_actions"
+# Tools that only look things up, so there's nothing to remember.
+_LOOKUP_TOOLS = frozenset({"search_knowledge", "get_availability"})
+# Keeps the note short: the newest actions matter, and a result's first words say what happened.
+_MAX_ACTIONS = 10
+_MAX_ACTION_RESULT_CHARS = 200
 # Sent when the model finishes a turn with no text, e.g. it refused or ran out of room.
 _EMPTY_REPLY_FALLBACK = (
     "Sorry, something went wrong on my end. Could you say that again in different words?"
@@ -364,26 +378,14 @@ async def _build_conversation_state_prompt(
             .where(
                 Booking.business_id == business_uuid,
                 Booking.lead_id == conversation.lead_id,
-                Booking.status.in_(["scheduled", "cancelled"]),
+                Booking.status == "scheduled",
             )
             .options(selectinload(Booking.service), selectinload(Booking.provider))
-            # An active appointment matters more than a cancelled one.
-            .order_by((Booking.status == "scheduled").desc(), Booking.start_time.desc())
+            .order_by(Booking.start_time.desc())
             .limit(1)
         )
         booking = (await db.execute(stmt)).scalar_one_or_none()
-        if booking is not None and booking.status == "cancelled":
-            local_start = booking.start_time.astimezone(ZoneInfo(tz_name))
-            service_name = booking.service.name if booking.service else "the requested service"
-            # The chat history holds only what was said, not which tools ran. Without
-            # this line Claude saw its own "I've cancelled it", found no proof, and
-            # told the customer nothing had been cancelled (2026-10-02).
-            prompt_lines.append(
-                f"- The {service_name} appointment on "
-                f"{local_start.strftime('%A %B %-d at %-I:%M %p')} is already cancelled. "
-                "Don't cancel it again, and don't tell the customer it wasn't cancelled."
-            )
-        elif booking is not None:
+        if booking is not None:
             local_start = booking.start_time.astimezone(ZoneInfo(tz_name))
             service_name = booking.service.name if booking.service else "the requested service"
             provider_name = booking.provider.name if booking.provider else "the assigned provider"
@@ -412,9 +414,40 @@ async def _build_conversation_state_prompt(
                 f"provider_id={slot.get('provider_id')} | start_time={slot.get('start_time')}"
             )
 
+    # The chat history holds only what was said. Without this, Claude saw its own "I've
+    # asked the team", found no proof, and told the customer it hadn't (2026-12-13).
+    actions = (conversation.state_json or {}).get(_ACTIONS_KEY) or []
+    if actions:
+        prompt_lines.append(
+            "- Actions you already took earlier in this chat, with what each one returned. "
+            "They really ran: don't repeat one without a new reason, and don't tell the "
+            "customer it didn't happen."
+        )
+        prompt_lines.extend(f"  - {a['tool']}: {a['result']}" for a in actions)
+
     if len(prompt_lines) == 1:
         return None
     return "\n".join(prompt_lines)
+
+
+def _actions_taken(new_messages: list[BaseMessage]) -> list[dict[str, str]]:
+    """What the agent did this turn, for the saved-state note on later turns.
+
+    Args:
+        new_messages: The messages this turn added.
+
+    Returns:
+        ``{"tool", "result"}`` per finished tool call, in order. Lookups and calls that
+        crashed are left out; a tool that politely refused is kept, with its reason.
+    """
+    return [
+        {
+            "tool": m.name or "unknown",
+            "result": " ".join(str(m.content).split())[:_MAX_ACTION_RESULT_CHARS],
+        }
+        for m in new_messages
+        if isinstance(m, ToolMessage) and m.status != "error" and m.name not in _LOOKUP_TOOLS
+    ]
 
 
 def _comparable(text: str) -> str:
@@ -665,6 +698,16 @@ async def run_chat_turn(
                 reply = deterministic_reply
 
         reply = _with_dropped_safety_words(reply, new_messages, business)
+
+        actions = _actions_taken(new_messages)
+        if conversation is not None and actions:
+            # Re-read under a lock: an owner alert can save to the same column meanwhile.
+            await db.flush()
+            await db.refresh(conversation, with_for_update=True)
+            state = dict(conversation.state_json or {})
+            state[_ACTIONS_KEY] = [*(state.get(_ACTIONS_KEY) or []), *actions][-_MAX_ACTIONS:]
+            conversation.state_json = state
+            await db.flush()
 
         log.info(
             "agent.chat_turn_complete",

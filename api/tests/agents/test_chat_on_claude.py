@@ -2,8 +2,8 @@
 
 Planned cases: which provider each setting picks; what a Claude request contains (no
 temperature, low effort, room to think); what is marked for the repeated-text discount;
-that Claude accepts a chat where fresh availability was fetched; a cancelled, and a
-cancelled-then-rebooked, appointment in the saved state; replies made of text, thinking
+that Claude accepts a chat where fresh availability was fetched; what the agent did on
+earlier messages, with none, one, several, failed and long results; replies made of text, thinking
 and tool blocks; a reply with no text at all.
 """
 
@@ -13,14 +13,11 @@ from typing import Any
 
 import pytest
 from langchain_anthropic import ChatAnthropic
-from langchain_core.messages import AIMessage, SystemMessage
-from sqlalchemy import select
+from langchain_core.messages import AIMessage, BaseMessage, SystemMessage, ToolMessage
 
 from app.agents import graph
 from app.core.config import Settings, settings
-from app.models import Booking, Conversation
-from evals.harness import FixedTurnsDriver, run_scenario, seed_world
-from evals.isolated_db import isolated_session
+from evals.harness import FixedTurnsDriver, run_scenario
 from evals.schema import load_scenarios
 from tests.golden.scripted_model import ScriptedChatModel, call_tools, say, tool_call
 
@@ -147,51 +144,67 @@ async def test_fresh_availability_goes_before_the_chat(
     graph._build_llm()._get_request_payload(newest_call)  # raises if Claude would refuse it
 
 
+async def test_later_turns_know_what_was_done_earlier() -> None:
+    """Message 1: the agent looks something up and asks the team for help. On message 2
+    it's told the request really went out, so it doesn't deny it; the lookup isn't listed."""
+    scenario = next(s for s in load_scenarios() if s.id == "out_of_knowledge_question")
+    model = ScriptedChatModel(
+        steps=[
+            call_tools(
+                tool_call("search_knowledge", query="warranty"),
+                tool_call(
+                    "handoff_to_human",
+                    reason="Asks about the warranty",
+                    trigger="customer_requested",
+                ),
+            ),
+            say("I've asked the team."),
+            say("You're welcome!"),
+        ]
+    )
+    result = await run_scenario(
+        scenario.model_copy(update={"fixed_turns": ["What's the warranty?", "Thanks!"]}),
+        FixedTurnsDriver(),
+        llm_factory=lambda: model,
+    )
+
+    assert result.error is None
+    first_turn, second_turn = str(model.calls[0][1].content), str(model.calls[-1][1].content)
+    assert "Actions you already took" not in first_turn
+    assert "  - handoff_to_human: " in second_turn
+    assert "  - search_knowledge" not in second_turn
+
+
+def _result(name: str, content: str, status: str = "success") -> ToolMessage:
+    """What tool ``name`` sent back to the agent."""
+    return ToolMessage(content=content, name=name, status=status, tool_call_id="1")
+
+
 @pytest.mark.parametrize(
-    ("rebooked", "expected", "unexpected"),
+    ("messages", "expected"),
     [
-        pytest.param(False, "is already cancelled", "confirmed booking", id="cancelled"),
+        pytest.param([], [], id="nothing-happened"),
+        pytest.param([AIMessage(content="Hi")], [], id="only-talked"),
+        pytest.param([_result("get_availability", "3 slots")], [], id="lookup-is-skipped"),
+        pytest.param([_result("cancel_booking", "boom", "error")], [], id="crash-is-skipped"),
         pytest.param(
-            True, "confirmed booking", "is already cancelled", id="cancelled-then-rebooked"
+            [_result("create_lead", "Lead\n saved"), _result("cancel_booking", "Cancelled")],
+            [
+                {"tool": "create_lead", "result": "Lead saved"},
+                {"tool": "cancel_booking", "result": "Cancelled"},
+            ],
+            id="two-in-order-on-one-line-each",
+        ),
+        pytest.param(
+            [_result("create_lead", "x" * 500)],
+            [{"tool": "create_lead", "result": "x" * 200}],
+            id="long-result-is-cut",
         ),
     ],
 )
-async def test_saved_state_after_a_cancellation(
-    rebooked: bool, expected: str, unexpected: str
-) -> None:
-    """After a cancellation the agent is told it happened, so it doesn't deny it. If the
-    customer then booked again, only the new appointment is mentioned."""
-    scenario = next(s for s in load_scenarios() if s.id == "calendar_cancel")
-    async with isolated_session() as db:
-        world = await seed_world(db, scenario)
-        conversation = await db.get(Conversation, world.conversation_id)
-        assert conversation is not None
-        booking = (await db.execute(select(Booking))).scalar_one()
-        conversation.lead_id = booking.lead_id
-        booking.status = "cancelled"
-        if rebooked:
-            # Earlier than the cancelled one, so the date alone would pick the wrong one.
-            length = booking.end_time - booking.start_time
-            db.add(
-                Booking(
-                    business_id=booking.business_id,
-                    lead_id=booking.lead_id,
-                    customer_id=booking.customer_id,
-                    service_id=booking.service_id,
-                    provider_id=booking.provider_id,
-                    start_time=booking.start_time - length,
-                    end_time=booking.start_time,
-                    status="scheduled",
-                )
-            )
-        await db.flush()
-        state = await graph._build_conversation_state_prompt(
-            business_id=str(world.business_id), conversation_id=str(world.conversation_id), db=db
-        )
-
-    assert state is not None
-    assert expected in state
-    assert unexpected not in state
+def test_actions_taken(messages: list[BaseMessage], expected: list[dict[str, str]]) -> None:
+    """Only finished tool calls that changed something are remembered."""
+    assert graph._actions_taken(messages) == expected
 
 
 @pytest.mark.parametrize(
