@@ -306,28 +306,20 @@ async def create_lead(
     address: str = "",
     preferred_time: str = "",
 ) -> str:
-    """Create a lead record when a customer has expressed interest in a service.
-
-    Call this after collecting the customer's name, phone number, and the service
-    they need. Also links the lead to the current conversation.
+    """Save a customer's request for a service. Links it to this conversation and
+    returns the lead ID.
 
     Args:
-        customer_name: Full name of the customer, as they gave it. If you don't
-            have their name yet, ask for it first; never pass a stand-in like
-            "unknown".
-        customer_phone: Customer's phone number (any format).
-        service_type: The type of service requested (e.g. "AC Repair", "Furnace Tune-Up").
+        customer_name: Full name, as they gave it. If you don't have it yet, ask
+            first; never pass a stand-in like "unknown".
+        customer_phone: Phone number, in any format.
+        service_type: The service requested (e.g. "AC Repair").
         urgency: "emergency" only when the customer confirmed a situation from
             the Emergencies list in your instructions (this alerts the team
             right away as urgent); otherwise "normal".
-        address: Customer's address or zip code for service area confirmation.
-        preferred_time: Customer's preferred day and time window in their own words
-            (e.g. "Tuesday afternoon", "next Friday morning"). Only set this in
-            lead-capture mode where booking is disabled and the business will
-            follow up to confirm scheduling.
-
-    Returns:
-        A confirmation message with the lead ID, or an error description.
+        address: Address or zip code, if given.
+        preferred_time: Preferred day and time in the customer's own words (e.g.
+            "Tuesday afternoon"). Only when you can't book appointments yourself.
     """
     from uuid import UUID
 
@@ -592,31 +584,17 @@ async def update_lead_change_request(
     customer_phone: str = "",
     service_type: str = "",
 ) -> str:
-    """Record a customer's reschedule or cancellation request in lead-capture mode.
-
-    Use this ONLY when the business has booking disabled (lead-capture mode) and
-    the customer wants to change or cancel an appointment. The business will
-    follow up to handle the change in their own system. Do NOT use this when
-    booking is enabled — call reschedule_booking or cancel_booking instead.
-
-    If this conversation is already linked to a lead, the existing lead is
-    updated. If not (e.g. a returning customer in a fresh conversation), a new
-    lead is created with the change/cancellation flag set so it still surfaces
-    in the dashboard.
+    """Record an existing customer's request to reschedule or cancel an
+    appointment. The business follows up and makes the change itself.
 
     Args:
-        request_type: "change" for a reschedule request, "cancellation" for a cancel request.
-        note: Free-text note from the conversation — what the customer said
-            about why or how they want to change/cancel. Used by the business
-            to follow up.
-        preferred_time: New preferred day/time window in the customer's own
-            words (only relevant for change requests).
-        customer_name: Customer's name. Required as a fallback if no lead is
-            linked to this conversation yet.
-        customer_phone: Customer's phone. Required as a fallback if no lead is
-            linked to this conversation yet.
-        service_type: The service the original appointment was for. Required as
-            a fallback if no lead is linked to this conversation yet.
+        request_type: "change" to reschedule, "cancellation" to cancel.
+        note: What the customer said about why or how they want to change it.
+        preferred_time: For a change, the new day/time in the customer's own words.
+        customer_name: Required if create_lead hasn't run in this conversation.
+        customer_phone: Required if create_lead hasn't run in this conversation.
+        service_type: The service the appointment was for. Required if
+            create_lead hasn't run in this conversation.
     """
     from uuid import UUID
 
@@ -779,25 +757,16 @@ async def update_lead_intake(
     intake_details: dict[str, Any] | None = None,
     conversation_summary: str | None = None,
 ) -> str:
-    """Persist additional intake details gathered during the conversation.
-
-    Call this after collecting specifics like equipment age, symptom description,
-    or warranty status. Also provide a conversation_summary at the end of the
-    intake phase to capture what was discussed.
-
-    Only include fields the customer actually provided — do not infer or assume
-    values for questions that weren't answered. It's fine to call with only
-    a conversation_summary if no new structured fields were gathered.
+    """Save details the customer gave (equipment age, symptoms, warranty status)
+    and a summary of the conversation.
 
     Args:
-        lead_id: UUID string returned by create_lead.
-        intake_details: Key-value pairs of details gathered, e.g.
-            {"furnace_age_years": 10, "symptom": "no heat"}.
-            Only include keys for answers the customer actually gave.
-            Omit if you only want to update the summary.
-        conversation_summary: Plain-English summary of the conversation,
-            including the problem description, relevant details, and any
-            follow-up context for the technician.
+        lead_id: The lead ID returned by create_lead.
+        intake_details: Only what the customer actually said, e.g.
+            {"furnace_age_years": 10, "symptom": "no heat"}. Omit to update only
+            the summary.
+        conversation_summary: Plain-English summary for the technician: the
+            problem, relevant details and any follow-up needed.
     """
     from uuid import UUID
 
@@ -934,22 +903,16 @@ async def update_customer_contact(
     name: str = "",
     email: str = "",
 ) -> str:
-    """Update the customer's contact info on file when they tell you it changed.
+    """Change the customer's own contact details on file when they say they changed
+    or were wrong ("my number changed"), so future follow-ups reach them.
 
-    Use this when the caller corrects or updates their OWN contact details — most
-    commonly "my number changed" — so future follow-ups (texts, callbacks) reach
-    them at the right place. Persists to the customer record for this conversation.
-
-    Do NOT use this when the customer simply wants a one-off message (e.g. a
-    booking link) sent to a different number — for that, pass the number straight
-    to send_booking_link instead and leave their contact on file unchanged.
-
-    Only pass the fields the customer actually gave; omit the rest.
+    Do NOT use this to send a one-off message to a different number. Only pass
+    the fields the customer actually gave.
 
     Args:
-        phone: The customer's new phone number, in their own words/format.
-        name: Corrected name, if they updated it.
-        email: Corrected email, if they updated it.
+        phone: The new phone number.
+        name: The corrected name.
+        email: The corrected email.
     """
     from uuid import UUID
 

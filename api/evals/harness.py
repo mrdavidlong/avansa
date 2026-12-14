@@ -54,7 +54,7 @@ from evals.schema import Scenario
 search_knowledge_module = importlib.import_module("app.agents.tools.search_knowledge")
 
 # SDK-level retries for every model call in an eval process. The OpenAI org's
-# gpt-4o limit is 30k tokens/minute and one agent turn can use more than that,
+# gpt-4o limit (450k tokens/minute, shared with production) can still be used up,
 # so the default 2 retries sometimes run out and a run dies of a 429 — an
 # infrastructure failure, not agent behavior. Retries don't change what the
 # model says, only whether the request eventually gets through.

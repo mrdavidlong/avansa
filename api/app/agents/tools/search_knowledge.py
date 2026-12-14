@@ -50,17 +50,12 @@ async def _embed(query: str) -> list[float] | None:
 @tool
 @serialize_session
 async def search_knowledge(query: str) -> str:
-    """Search the business knowledge base for supplemental business-specific information.
-
-    Use this whenever a customer asks about anything specific to this business:
-    projects, case studies, past work, FAQs, pricing details, policies, service
-    area, team, equipment, warranties, or any other topic that may be documented.
-    Use results as supplemental context. Structured service names, service
-    durations, service price ranges, and regular business hours from the system
-    prompt take precedence if there is any conflict.
+    """Search this business's knowledge base: service areas, past projects, FAQs,
+    policies, pricing details, team, equipment, warranties, or anything else
+    specific to the business.
 
     Args:
-        query: The search query describing what information is needed.
+        query: What to look up.
     """
     db = db_session.get()
     business_id = current_business_id.get()

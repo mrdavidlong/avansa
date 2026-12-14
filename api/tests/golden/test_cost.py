@@ -2,7 +2,8 @@
 
 Planned cases: exact and dated model names price by prefix; the longer prefix
 wins (gpt-4o-mini vs gpt-4o); unknown models use the most expensive rate;
-totals merge across runs; zero usage costs nothing.
+totals merge across runs; zero usage costs nothing; input the provider already
+had cached is billed at its lower price.
 """
 
 from __future__ import annotations
@@ -39,8 +40,28 @@ def test_cost_and_merge() -> None:
     second.add("claude-sonnet-4-6", 0, 1_000_000)  # $15.00
     first.merge(second)
 
-    assert first.by_model["gpt-4o"] == [2_000_000, 100_000]
+    assert first.by_model["gpt-4o"] == [2_000_000, 100_000, 0]
     assert first.cost_usd() == pytest.approx(21.0)
+
+
+@pytest.mark.parametrize(
+    ("model_name", "cached_tokens", "expected_usd"),
+    [
+        pytest.param("gpt-4o", 0, 2.50, id="nothing-cached"),
+        pytest.param("gpt-4o", 800_000, 1.50, id="gpt-4o-mostly-cached-at-half-price"),
+        pytest.param("gpt-4o", 1_000_000, 1.25, id="gpt-4o-all-cached"),
+        pytest.param("claude-sonnet-4-6", 1_000_000, 0.30, id="claude-all-cached-at-a-tenth"),
+    ],
+)
+def test_cached_input_is_cheaper(model_name: str, cached_tokens: int, expected_usd: float) -> None:
+    """One million input tokens, part of them cached: each part is billed at its own
+    price, also after merging into another total."""
+    usage = UsageTotals()
+    usage.add(model_name, 1_000_000, 0, cached_tokens)
+    merged = UsageTotals()
+    merged.merge(usage)
+
+    assert merged.cost_usd() == pytest.approx(expected_usd)
 
 
 def test_zero_usage_costs_nothing() -> None:

@@ -102,8 +102,9 @@ result, and repeats until it can reply.
  │ 1. Render system prompt from DB             │  agent_config_service.py
  │    (tone, instructions, services, hours,    │  templates/concierge.j2
  │     booking-mode branch, source priority)   │
- │ 2. Add conversation-state note              │  graph.py _build_conversation_state_prompt
- │    (current lead, bookings, what's known)   │
+ │ 2. Add the time and conversation-state note │  graph.py _build_conversation_state_prompt
+ │    (bookings, offered slots), kept apart so │  (why apart: ARCHITECTURE_DETAILS §4)
+ │    the rest gets the repeated-text discount │
  │ 3. Pick tools for this booking mode         │  tools/__init__.py get_tools(mode)
  │ 4. Set per-turn context (DB session,        │  agents/context.py (ContextVars)
  │    business_id, conversation_id, channel)   │

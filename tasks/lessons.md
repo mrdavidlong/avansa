@@ -1334,3 +1334,45 @@ lead) gets at least one test with a second row that would win if the scoping
 were wrong. Nested subqueries that must reach an outer table use an explicit
 `.correlate(<Model>)`; compile the query and look for a stray
 `FROM a, b` when in doubt.
+
+## L34 — Keep what changes between messages apart from what doesn't, and test the order (2026-12-13)
+The web chat prompt began with the current time from 2026-05-14 to 2026-12-13. AI
+providers discount repeated text only up to the first difference, so the first model
+call for every customer message paid full price for the whole prompt. Two "obvious"
+fixes were wrong: the end of the prompt recovered only about half the discount (tool
+descriptions come after it), and next to the newest message recovered all of it but made
+the agent skip the emergency question far more often (45 of 60 tries, against 20 of 60).
+**Why:** every model call re-sends the whole prompt, so order is a running cost, and the
+same words in another place change what the agent does.
+**How to apply:** when building or reviewing an LLM feature, sort what is sent into fixed
+(instructions, tools) and changing (time, state), and send the changing part in its own
+message. Log input, cached and output tokens from the first version, and check that a
+second message really gets the discount. Run the live evals on a pure reorder too, with
+extra runs of the safety cases.
+
+## L35 — A cheap fix for money being lost now is raised, not just filed (2026-12-13)
+L34's problem was found on 2026-09-30, called a "free win", and written into BACKLOG #36
+as one of several ideas. It stayed there for ten weeks. The test-agent plan mentioned it
+only in its last cost sentence, and the summary David got left it out until David asked
+where the monthly cost came from. The figures quoted were also unmeasured: "9k tokens
+per call" was really about 4,300–5,300.
+**Why:** David can't weigh a tradeoff that sits in a backlog, and a cost estimate that
+skips a known waste makes the waste look like the price.
+**How to apply:**
+1. If a finding costs money or hurts customers today and takes under a day to fix, say so
+   at the top of that session's report with a recommendation. The backlog entry is extra.
+2. Before quoting a running cost, look for what makes it bigger than it needs to be, and
+   lead with that.
+3. Say whether each number is measured or estimated. If one real run can measure it,
+   measure it before quoting it.
+
+## L36 — Read the steps in between, not only the final reply (2026-12-13)
+On a gas smell, the agent wrote the exact safety instruction in the same step that
+alerted the team, and `run_chat_turn` sent only the last message, so the customer never
+saw it. The transcript looked like the agent had ignored the rule, which points at the
+prompt. In fact the agent had written it every time (120 of 120 tries).
+**Why:** an agent's turn can hold several messages. The final reply shows what the
+customer got, not what the agent did.
+**How to apply:** when an eval shows the agent skipping a step, look at every message of
+that turn, tool-call messages included, before touching the prompt. Anything the customer
+must see (safety words, consent text) is guaranteed in code, with a test.
