@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # app.core.config calls load_dotenv(), which would turn on LangSmith tracing
@@ -33,13 +34,17 @@ from collections.abc import AsyncIterator, Iterator
 
 import pytest
 import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 # Importing evals.isolated_db gives Base.metadata's Postgres-only columns
 # SQLite variants (PG UUID/JSONB/Vector → SQLite types), before any model is
 # built — shared with the eval
 # harness so tests and evals build the schema identically.
-from app.models import Base
+from app.api.v1 import chat as chat_module
+from app.core.database import get_db
+from app.main import app
+from app.models import Agent, Base, Business, Message
 from evals.isolated_db import SQLITE_MEMORY_URL
 
 
@@ -198,3 +203,96 @@ def owner_phone_on_alert_list() -> Iterator[None]:
         yield
     finally:
         event.remove(Session, "before_flush", _add_owner_recipient)
+
+
+# --- The public chat endpoint (test_api_chat.py, test_chat_limits.py) ---
+
+BUSINESS_ID = "22222222-2222-2222-2222-222222222222"
+STUB_REPLY = "Stubbed agent reply."
+
+
+@dataclass
+class RecordedTurn:
+    """One call the stubbed agent received from the chat endpoint."""
+
+    user_message: str
+    conversation_id: str
+    # Bodies of the prior Message rows passed in as history, oldest first.
+    prior_bodies: list[str] = field(default_factory=list)
+
+
+@pytest.fixture
+def stub_agent(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> list[RecordedTurn]:
+    """Replace run_chat_turn in the endpoint module with a canned reply.
+
+    Returns the list of turns the stub received so tests can assert what the
+    endpoint handed the agent. Skipped for ``live_llm`` tests, which need the
+    real agent.
+    """
+    recorded: list[RecordedTurn] = []
+    if request.node.get_closest_marker("live_llm") is not None:
+        return recorded
+
+    async def _fake_run_chat_turn(
+        *,
+        business_id: str,
+        conversation_id: str,
+        user_message: str,
+        prior_messages: list[Message],
+        db: AsyncSession,
+    ) -> str:
+        recorded.append(
+            RecordedTurn(
+                user_message=user_message,
+                conversation_id=conversation_id,
+                prior_bodies=[m.body for m in prior_messages],
+            )
+        )
+        return STUB_REPLY
+
+    monkeypatch.setattr(chat_module, "run_chat_turn", _fake_run_chat_turn)
+    return recorded
+
+
+@pytest_asyncio.fixture
+async def seed_business(db: AsyncSession) -> Business:
+    """Mike's HVAC with its chat agent, as BUSINESS_ID."""
+    biz = Business(
+        id=uuid.UUID(BUSINESS_ID),
+        name="Mike's HVAC",
+        timezone="America/Los_Angeles",
+        vertical="hvac",
+        plan="standard",
+    )
+    db.add(biz)
+    db.add(
+        Agent(
+            business_id=uuid.UUID(BUSINESS_ID),
+            type="concierge",
+            opening_message=(
+                "Hello, welcome to Mike's HVAC. What can we do for you today? "
+                "Just let us know"
+            ),
+            tone="friendly_concise",
+            use_knowledge=True,
+            voice_agent_enabled=False,
+        )
+    )
+    await db.flush()
+    return biz
+
+
+@pytest_asyncio.fixture
+async def client(db: AsyncSession) -> AsyncIterator[AsyncClient]:
+    """The API, using this test's database."""
+    async def _override_db() -> AsyncIterator[AsyncSession]:
+        yield db
+
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            yield ac
+    finally:
+        app.dependency_overrides.pop(get_db, None)
