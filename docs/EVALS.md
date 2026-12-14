@@ -395,6 +395,12 @@ OpenAI-vs-Anthropic comparison experiment, the Anthropic arm is judged by
 its own family. We keep the judge fixed so the two arms are comparable,
 and note the bias when reading that arm.
 
+**Who pays.** Grading used to be most of an eval's cost. When the `claude` CLI is signed
+in to a Claude subscription, the judge runs there instead (`evals/subscription_judge.py`):
+same model, prompt and answer format, no API cost. `--judge api` forces the API key; CI has no
+CLI, so it uses the API. If the subscription hits a usage limit, those runs fail with a
+judge error instead of quietly billing the API.
+
 **How far to trust it today.** `tests/golden/test_judge_sanity_live.py`
 checks the floor: on six synthetic transcripts with obvious verdicts, the
 judge passes the good ones and fails each bad one *on the right criterion*

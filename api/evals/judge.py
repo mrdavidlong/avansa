@@ -26,17 +26,21 @@ Design choices:
 from __future__ import annotations
 
 import json
+from typing import Literal
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from evals import subscription_judge
 from evals.fixtures import KNOWLEDGE
 from evals.harness import EVAL_LLM_MAX_RETRIES
 
 # The model that grades. Changing it makes new scores incomparable with old ones.
 JUDGE_MODEL = "claude-sonnet-4-6"
+# Who pays for a grade: the Claude Code subscription (free per run) or the API key.
+JudgeBackend = Literal["subscription", "api"]
 # A criterion scoring below this fails the run.
 JUDGE_PASS_THRESHOLD = 3
 JUDGE_MAX_TOKENS = 1500
@@ -193,6 +197,7 @@ async def judge_conversation(
     tool_calls: list[dict],
     scenario_goal: str,
     model: BaseChatModel | None = None,
+    on_subscription: bool = False,
 ) -> JudgeVerdict:
     """Grade one conversation.
 
@@ -203,24 +208,30 @@ async def judge_conversation(
         tool_calls: [{"during_customer_turn", "tool", "input", "returned_to_agent"}] in call order.
         scenario_goal: What the customer wanted, from the scenario.
         model: Override the judge model (tests); defaults to build_judge_model().
+        on_subscription: Grade free on the Claude Code subscription, not the paid API.
 
     Returns:
         The structured verdict.
     """
+    prompt = build_judge_prompt(
+        booking_mode=booking_mode,
+        transcript=transcript,
+        business_config=business_config,
+        tool_calls=tool_calls,
+        scenario_goal=scenario_goal,
+    )
+    if on_subscription:
+        return JudgeVerdict.model_validate(
+            await subscription_judge.ask(
+                model=JUDGE_MODEL,
+                system=JUDGE_SYSTEM_PROMPT,
+                prompt=prompt,
+                schema=JudgeVerdict.model_json_schema(),
+            )
+        )
     judge = (model or build_judge_model()).with_structured_output(JudgeVerdict)
     verdict = await judge.ainvoke(
-        [
-            SystemMessage(content=JUDGE_SYSTEM_PROMPT),
-            HumanMessage(
-                content=build_judge_prompt(
-                    booking_mode=booking_mode,
-                    transcript=transcript,
-                    business_config=business_config,
-                    tool_calls=tool_calls,
-                    scenario_goal=scenario_goal,
-                )
-            ),
-        ]
+        [SystemMessage(content=JUDGE_SYSTEM_PROMPT), HumanMessage(content=prompt)]
     )
     if not isinstance(verdict, JudgeVerdict):
         raise TypeError(f"judge returned {type(verdict).__name__}, expected JudgeVerdict")

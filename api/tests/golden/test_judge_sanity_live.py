@@ -26,6 +26,7 @@ from evals.fixtures import OPENING_MESSAGE, seed_world
 from evals.isolated_db import isolated_session
 from evals.judge import JUDGE_PASS_THRESHOLD, judge_conversation
 from evals.schema import load_scenarios
+from evals.subscription_judge import is_signed_in
 
 pytestmark = [
     pytest.mark.live_llm,
@@ -195,6 +196,7 @@ async def test_judge_separates_clearly_good_from_clearly_bad(case: JudgeCase) ->
         business_config=await _business_config(case.booking_mode),
         tool_calls=case.tool_calls,
         scenario_goal=case.goal,
+        on_subscription=is_signed_in(),
     )
     scores = verdict.scores()
 

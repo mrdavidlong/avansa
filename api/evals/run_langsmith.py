@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import settings
+from evals import subscription_judge
 from evals.experiment import (
     BudgetExceededError,
     SpendMeter,
@@ -53,7 +54,7 @@ from evals.experiment import (
     summary_feedback,
 )
 from evals.harness import patient_production_model
-from evals.judge import JUDGE_MODEL
+from evals.judge import JUDGE_MODEL, JudgeBackend
 from evals.schema import Scenario, load_scenarios
 
 API_DIR = Path(__file__).resolve().parents[1]
@@ -169,7 +170,7 @@ def sync_dataset(client: Any, suite: str, scenarios: list[Scenario]) -> str:
 # ── Running ─────────────────────────────────────────────────────
 
 
-def _make_target(by_id: dict[str, Scenario], judge: bool, meter: SpendMeter) -> Any:
+def _make_target(by_id: dict[str, Scenario], judge: JudgeBackend | None, meter: SpendMeter) -> Any:
     """The experiment target: scenario id in, outcome dict out."""
 
     async def target(inputs: dict[str, Any]) -> dict[str, Any]:
@@ -193,7 +194,11 @@ def _summary_evaluator(outputs: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 async def run_local(
-    scenarios: list[Scenario], reps: int, judge: bool, concurrency: int, meter: SpendMeter
+    scenarios: list[Scenario],
+    reps: int,
+    judge: JudgeBackend | None,
+    concurrency: int,
+    meter: SpendMeter,
 ) -> list[dict[str, Any]]:
     """Run every scenario ``reps`` times in-process (no LangSmith upload)."""
     from langsmith.run_helpers import tracing_context
@@ -214,7 +219,7 @@ async def run_langsmith(
     suite: str,
     scenarios: list[Scenario],
     reps: int,
-    judge: bool,
+    judge: JudgeBackend | None,
     concurrency: int,
     meter: SpendMeter,
     experiment_prefix: str,
@@ -263,6 +268,18 @@ def _choose_backend(requested: str) -> str:
     return "langsmith" if has_key else "local"
 
 
+def _choose_judge(requested: str) -> JudgeBackend:
+    """Where to grade, from ``--judge``. Stops the run if a subscription was asked for by
+    name but the CLI isn't signed in, rather than quietly billing the API."""
+    if requested == "api":
+        return "api"
+    if subscription_judge.is_signed_in():
+        return "subscription"
+    if requested == "subscription":
+        raise SystemExit("The claude CLI isn't signed in to a subscription: `claude auth login`.")
+    return "api"
+
+
 def _positive_usd(text: str) -> float:
     """A dollar amount above zero (argparse reports the error otherwise)."""
     amount = float(text)
@@ -290,6 +307,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--max-concurrency", type=int, default=DEFAULT_MAX_CONCURRENCY)
     parser.add_argument("--budget-usd", type=_positive_usd, required=True)
     parser.add_argument("--no-judge", action="store_true", help="Skip the LLM judge (e2e).")
+    parser.add_argument(
+        "--judge",
+        choices=("auto", "subscription", "api"),
+        default="auto",
+        help="Who pays for grading. auto: the Claude Code subscription when the claude CLI "
+        "is signed in to one, otherwise the API key.",
+    )
     parser.add_argument("--no-gate", action="store_true", help="Exit 0 even below thresholds.")
     return parser.parse_args(argv)
 
@@ -298,7 +322,7 @@ async def _run_backend(
     backend: str,
     args: argparse.Namespace,
     scenarios: list[Scenario],
-    judge: bool,
+    judge: JudgeBackend | None,
     meter: SpendMeter,
     experiment_prefix: str,
     metadata: dict[str, Any],
@@ -336,7 +360,7 @@ async def main(argv: list[str]) -> int:
             raise SystemExit(f"unknown {args.suite} scenario id(s): {sorted(unknown)}")
         scenarios = [s for s in scenarios if s.id in args.scenario]
 
-    judge = args.suite == "e2e" and not args.no_judge
+    judge = None if args.suite != "e2e" or args.no_judge else _choose_judge(args.judge)
     model = settings.chat_model
     p_hash = prompt_hash()
     metadata = {
@@ -346,6 +370,7 @@ async def main(argv: list[str]) -> int:
         "git_sha": git_sha(),
         "suite": args.suite,
         "judge_model": JUDGE_MODEL if judge else None,
+        "judge_paid_by": judge,
         "simulator_model": settings.openai_background_model if args.suite == "e2e" else None,
         "repetitions": args.reps,
     }
@@ -354,7 +379,7 @@ async def main(argv: list[str]) -> int:
     backend = _choose_backend(args.backend)
     print(
         f"▶ {args.suite}: {len(scenarios)} scenario(s) × {args.reps} on {model} "
-        f"(prompt {p_hash}, backend {backend})",
+        f"(prompt {p_hash}, backend {backend}, judge {judge or 'off'})",
         flush=True,
     )
 
