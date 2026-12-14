@@ -1,4 +1,4 @@
-.PHONY: help install dev run test migrate migrate-prod revision seed lint typecheck clean eval-component eval-e2e
+.PHONY: help install dev run test migrate migrate-prod revision seed lint typecheck clean eval-component eval-e2e eval-costs
 
 help:  ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
@@ -55,11 +55,14 @@ reset-db:  ## DROP & recreate dev DB (DANGEROUS — local only)
 	uv run alembic upgrade head
 	uv run python scripts/seed.py
 
-eval-component:  ## Live component evals (T2b) as a LangSmith experiment; billable (EVAL_ARGS="--reps 3 ...")
+eval-component:  ## Live component evals (T2b) as a LangSmith experiment; billable (EVAL_ARGS="--scenario <id> --budget-usd 1")
 	uv run python -m evals.run_langsmith component $(EVAL_ARGS)
 
 eval-e2e:  ## Live end-to-end evals (T3: simulator + judge) as a LangSmith experiment; billable
 	uv run python -m evals.run_langsmith e2e $(EVAL_ARGS)
+
+eval-costs:  ## What paid AI tests cost in the last 30 days, by day and branch (free)
+	uv run python -m evals.cost_log
 
 lint:  ## Lint with ruff
 	uv run ruff check .

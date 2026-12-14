@@ -103,6 +103,7 @@ api/
 | `make test`        | `pytest -v` — unit + scripted golden tests; never calls a real LLM |
 | `make eval-component` | Live component evals → LangSmith experiment (billable; see docs/EVALS.md) |
 | `make eval-e2e`    | Live end-to-end evals (simulated customer + judge) → LangSmith experiment (billable) |
+| `make eval-costs`  | What paid AI tests cost, by day and branch (free) |
 | `make migrate`     | `alembic upgrade head`                    |
 | `make revision m="msg"` | New autogen migration                |
 | `make downgrade`   | `alembic downgrade -1`                    |

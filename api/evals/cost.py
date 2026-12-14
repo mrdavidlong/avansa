@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 
 from langchain_core.callbacks import get_usage_metadata_callback
 
+from evals import cost_log
+
 TOKENS_PER_MILLION = 1_000_000
 
 
@@ -102,15 +104,20 @@ def track_usage() -> Iterator[UsageTotals]:
 
     Uses LangChain's context-scoped usage callback, so concurrent runs each
     need their own ``with`` block (the harness wraps each run separately).
-    The returned totals are filled in when the block exits.
+    The returned totals are filled in when the block exits, and added to the shared
+    cost log (evals/cost_log.py).
     """
     totals = UsageTotals()
     with get_usage_metadata_callback() as callback:
-        yield totals
-        for model_name, usage in callback.usage_metadata.items():
-            totals.add(
-                model_name,
-                int(usage.get("input_tokens", 0)),
-                int(usage.get("output_tokens", 0)),
-                int((usage.get("input_token_details") or {}).get("cache_read", 0)),
-            )
+        try:
+            yield totals
+        finally:
+            # Also after a crash: those calls were still paid for.
+            for model_name, usage in callback.usage_metadata.items():
+                totals.add(
+                    model_name,
+                    int(usage.get("input_tokens", 0)),
+                    int(usage.get("output_tokens", 0)),
+                    int((usage.get("input_token_details") or {}).get("cache_read", 0)),
+                )
+            cost_log.record(totals.cost_usd(), list(totals.by_model))
