@@ -3414,6 +3414,64 @@ async def test_reschedule_hands_booking_to_the_provider_free_at_the_new_time(
         assert "with Carlos Rivera" in result
 
 
+@pytest.mark.parametrize(
+    ("service_name", "mike_is_free", "expected"),
+    [
+        pytest.param("Furnace Repair", True, "Mike Patterson", id="own-technician-is-free"),
+        pytest.param("Furnace Repair", False, "Carlos Rivera", id="own-technician-is-busy"),
+        pytest.param("Duct Cleaning", True, "Carlos Rivera", id="a-different-service"),
+    ],
+)
+async def test_moving_an_appointment_offers_its_own_technician(
+    db: AsyncSession, service_name: str, mike_is_free: bool, expected: str
+) -> None:
+    """Mike has the customer's furnace repair; Carlos has less work that day, so he'd
+    normally be offered. When moving the repair, Mike is offered if he's free, because
+    the move keeps him. Asking about another service follows the usual least-busy rule."""
+    original_start = _future_local_utc(9, weekday=2)
+    business_id, lead_id, mike_id, _booking_id = await _seed_lead_with_booking(
+        db, original_start, original_start + timedelta(minutes=90)
+    )
+    await _add_second_provider(db, business_id)
+    db.add(ServiceCatalogItem(business_id=business_id, name="Duct Cleaning", duration_min=90))
+    conversation = Conversation(
+        business_id=business_id, lead_id=lead_id, channel="chat", status="open"
+    )
+    db.add(conversation)
+    # Mike's other job on the new day: two hours at its end, or the whole day.
+    new_day = _future_local_utc(8, weekday=1)
+    busy_from = new_day + timedelta(hours=7) if mike_is_free else new_day
+    db.add(
+        Booking(
+            business_id=business_id,
+            provider_id=mike_id,
+            start_time=busy_from,
+            end_time=new_day + timedelta(hours=9),
+            status="scheduled",
+        )
+    )
+    await db.flush()
+
+    token_db = db_session.set(db)
+    token_biz = current_business_id.set(str(business_id))
+    token_conv = current_conversation_id.set(str(conversation.id))
+    try:
+        result = await get_availability.ainvoke(
+            {
+                "service_type": service_name,
+                "date_preference": f"{new_day:%Y-%m-%d} morning",
+            }
+        )
+    finally:
+        db_session.reset(token_db)
+        current_business_id.reset(token_biz)
+        current_conversation_id.reset(token_conv)
+
+    offered = [line for line in result.splitlines() if "provider_id=" in line]
+    assert offered, result
+    assert all(f"with {expected}" in line for line in offered), result
+
+
 async def test_google_calendar_reschedule_retitles_event_on_provider_handover(
     db: AsyncSession,
 ) -> None:
