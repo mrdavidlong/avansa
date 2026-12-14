@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from pathlib import Path
 
 # app.core.config calls load_dotenv(), which would turn on LangSmith tracing
 # from a developer's api/.env — every test run would then upload traces to the
@@ -107,6 +108,15 @@ def _block_real_llm_calls(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
     for model_cls in (ChatOpenAI, ChatAnthropic):
         for method_name in _CHAT_MODEL_NETWORK_METHODS:
             monkeypatch.setattr(model_cls, method_name, _refuse)
+
+
+@pytest.fixture(autouse=True)
+def _keep_fake_costs_out_of_the_shared_log(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Fake models report made-up usage; only real paid tests belong in the cost log."""
+    if request.node.get_closest_marker("live_llm") is None:
+        monkeypatch.setenv("AVANSA_EVAL_COST_LOG", str(tmp_path / "eval-costs.jsonl"))
 
 
 @pytest.fixture(autouse=True)

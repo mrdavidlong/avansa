@@ -1424,7 +1424,7 @@ Full number port-in (a business moving its existing number to us): V1.1.
 | Availability | `GET /availability` — open slots for a service + date range |
 | Calendar | `GET /calendar?start_date=&end_date=` — the dashboard calendar: non-cancelled bookings overlapping business-local days (at most 42), plus the connected Google Calendar's other events, read-only (`google.status` is `not_connected` / `ok` / `error`, so a failed Google read still returns bookings) |
 | Followups | `GET /followups`, `POST /followups/{id}/approve` · `/dismiss` · `/mark-sent` |
-| Chat (web widget) | `GET /chat/config` — public widget config (the greeting/opening message shown before the visitor types); `POST /chat/message` — one chat turn |
+| Chat (web widget) | `GET /chat/config` — public widget config (the greeting/opening message shown before the visitor types); `POST /chat/message` — one chat turn. Anyone can call it, so `app/services/chat_limits.py` caps what the AI answers: 2,000 characters a message, 50 customer messages a chat, 500 a day per business. Past a cap the customer gets a fixed reply with the business's phone number and a 911 line, at no AI cost |
 | Agents (authoring) | `GET /agents`, `PATCH /agents/{id}`, `POST /agents/deploy`, `/provision-phone`; `GET /agents/preview/system-prompt` and `/preview/vapi-assistant` (the `*` = those two — they render the exact chat prompt / voice-assistant config without any external call) |
 | Services / Providers | `GET`/`POST`/`PATCH /services`, `/providers` |
 | Knowledge | `GET`/`POST /knowledge` (list / add one source), `DELETE /knowledge/{id}`; `POST /knowledge/discover` — crawl a site to *preview* the sub-pages it would ingest (no data saved), then `POST /knowledge/crawl-batch` ingests the selected pages |
