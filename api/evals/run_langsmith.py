@@ -2,10 +2,12 @@
 
 Usage (from api/; see docs/EVALS.md)::
 
-    uv run python -m evals.run_langsmith component          # T2b, N=3
-    uv run python -m evals.run_langsmith e2e                # T3,  N=3, judged
-    uv run python -m evals.run_langsmith e2e --provider anthropic --reps 1
-    uv run python -m evals.run_langsmith e2e --backend local --scenario calendar_cancel
+    uv run python -m evals.run_langsmith e2e --scenario calendar_cancel --budget-usd 1
+    uv run python -m evals.run_langsmith component --all --budget-usd 1   # T2b, N=3
+    uv run python -m evals.run_langsmith e2e --all --budget-usd 6         # T3, N=3, judged
+
+It costs real money, so it refuses to start without naming what to run
+(``--scenario`` or ``--all``) and a spending cap (``--budget-usd``).
 
 What it does:
 1. Loads the scenario files (the source of truth) for the suite.
@@ -260,6 +262,15 @@ def _choose_backend(requested: str) -> str:
     return "langsmith" if has_key else "local"
 
 
+def _positive_usd(text: str) -> float:
+    """A dollar amount above zero (argparse reports the error otherwise)."""
+    amount = float(text)
+    # Written this way round so "nan" is refused too: it would never reach the cap.
+    if not 0 < amount < float("inf"):
+        raise argparse.ArgumentTypeError("must be more than 0")
+    return amount
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     """Command-line options (see module docstring)."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -272,9 +283,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=None,
         help="Agent-under-test provider (default: LLM_PROVIDER from settings).",
     )
-    parser.add_argument("--scenario", action="append", default=[], help="Only these ids.")
+    which = parser.add_mutually_exclusive_group(required=True)
+    which.add_argument("--scenario", action="append", default=[], help="Only these ids.")
+    which.add_argument("--all", action="store_true", help="Every scenario in the suite.")
     parser.add_argument("--max-concurrency", type=int, default=DEFAULT_MAX_CONCURRENCY)
-    parser.add_argument("--budget-usd", type=float, default=None)
+    parser.add_argument("--budget-usd", type=_positive_usd, required=True)
     parser.add_argument("--no-judge", action="store_true", help="Skip the LLM judge (e2e).")
     parser.add_argument("--no-gate", action="store_true", help="Exit 0 even below thresholds.")
     return parser.parse_args(argv)

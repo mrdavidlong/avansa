@@ -26,6 +26,7 @@ from app.schemas import (
     ChatPollResponse,
 )
 from app.services.caller_type_jobs import schedule_chat_caller_type
+from app.services.chat_limits import MAX_MESSAGE_CHARS, limit_reply
 from app.services.takeover import POLL_OVERLAP, messages_after, note_visit_and_check_wait
 
 log = structlog.get_logger()
@@ -142,7 +143,8 @@ async def chat_message(
         conversation_id=conversation.id,
         direction="in",
         sender_type="customer",
-        body=payload.message,
+        # Shortened because the whole chat is sent to the AI again on every turn.
+        body=payload.message[:MAX_MESSAGE_CHARS],
     )
     db.add(inbound)
     await db.flush()
@@ -162,13 +164,15 @@ async def chat_message(
         )
 
     # Run the agent runtime — this is where Claude does its work.
-    reply_body = await run_chat_turn(
-        business_id=str(business_uuid),
-        conversation_id=str(conversation.id),
-        user_message=payload.message,
-        prior_messages=list(prior_messages),
-        db=db,
-    )
+    reply_body = await limit_reply(db, business, conversation, payload.message)
+    if reply_body is None:
+        reply_body = await run_chat_turn(
+            business_id=str(business_uuid),
+            conversation_id=str(conversation.id),
+            user_message=payload.message,
+            prior_messages=list(prior_messages),
+            db=db,
+        )
 
     # Persist the outbound AI message.
     outbound = Message(

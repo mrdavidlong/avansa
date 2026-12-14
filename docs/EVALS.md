@@ -157,7 +157,7 @@ like the booking URL. Defined in `api/evals/checks.py`.
 3. List the outcome checks that must hold. Prefer outcomes (rows) over
    "tool X was called" unless the tool call *is* the outcome.
 4. `cd api && uv run pytest tests/golden` validates the file (free).
-5. Try it: `uv run python -m evals.run_langsmith e2e --scenario <id> --reps 1`.
+5. Try it: `uv run python -m evals.run_langsmith e2e --scenario <id> --reps 1 --budget-usd 1`.
 6. Optional but valuable: add a scripted "correct decisions" case for it in
    `tests/golden/test_golden_scenarios.py`, so the deterministic tier covers it too.
 
@@ -419,14 +419,24 @@ All commands run from `api/`.
 |---|---|---|
 | Unit + scripted golden tests (T1 + T2a) | `make test` | free |
 | Live chat smoke test, component evals, judge sanity | `uv run pytest -m live_llm` (`EVAL_REPETITIONS=1` for a quick pass) | ~$0.50 |
-| Component evals as a LangSmith experiment (T2b) | `make eval-component` | ~$0.25 for 4 × 3 runs |
-| End-to-end evals as a LangSmith experiment (T3) | `make eval-e2e` | ~$6 for 10 × 3 runs |
-| One scenario, one run | `uv run python -m evals.run_langsmith e2e --scenario calendar_cancel --reps 1` | ~$0.20 |
-| Compare providers | `make eval-e2e EVAL_ARGS="--provider anthropic --reps 1"` | ~$0.25 per run |
+| Component evals as a LangSmith experiment (T2b) | `make eval-component EVAL_ARGS="--all --budget-usd 1"` | ~$0.25 for 4 × 3 runs |
+| End-to-end evals as a LangSmith experiment (T3) | `make eval-e2e EVAL_ARGS="--all --budget-usd 6"` | ~$6 for 10 × 3 runs |
+| One scenario, one run | `uv run python -m evals.run_langsmith e2e --scenario calendar_cancel --reps 1 --budget-usd 1` | ~$0.20 |
+| Compare providers | `make eval-e2e EVAL_ARGS="--all --provider anthropic --reps 1 --budget-usd 4"` | ~$0.25 per run |
+| What paid tests have cost | `make eval-costs` | free |
+
+**The eval command refuses to start** without naming what to run (`--scenario <id>` or
+`--all`) and a spending cap (`--budget-usd`). Run only the scenarios your change could
+break, and after a failure rerun only what failed.
+
+**Shared cost log.** Every eval adds what it cost to `~/.avansa/eval-costs.jsonl`, outside
+the repo so all worktrees share it; `make eval-costs` adds it up by day and branch. Not
+counted: the `live_llm` tests that don't use the eval harness (the chat smoke test and the
+judge sanity check).
 
 Useful flags (`EVAL_ARGS="…"` with make): `--reps N`, `--scenario <id>`
-(repeatable), `--budget-usd X` (stop launching runs past this estimated
-spend), `--max-concurrency N`, `--backend local` (no LangSmith; same scoring,
+(repeatable) or `--all`, `--budget-usd X` (required; stop launching runs past
+this estimated spend), `--max-concurrency N`, `--backend local` (no LangSmith; same scoring,
 tracing off), `--no-judge`, `--no-gate`.
 
 Each run prints a summary table and writes a markdown report plus raw

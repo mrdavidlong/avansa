@@ -41,6 +41,7 @@ jobs:
       # Concurrency 1: the OpenAI org's gpt-4o token-per-minute limit throttles
       # parallel runs (see docs/EVALS.md, "Latency").
       EVAL_ARGS: >-
+        --all
         --reps ${{ github.event.inputs.repetitions || '3' }}
         --max-concurrency 1
         --backend langsmith
