@@ -504,7 +504,8 @@ Production chat traces (not evals) go to the `LANGCHAIN_PROJECT` project
   experiment (`turn_latency_p50_ms`, `turn_latency_p95_ms`). This is what the
   comparison view compares.
 - **Per turn, in production:** `run_chat_turn` logs `duration_ms` on the
-  `agent.chat_turn_complete` line.
+  `agent.chat_turn_complete` line, with the turn's token counts
+  (`model_calls`, `input_tokens`, `cached_input_tokens`, `output_tokens`).
 - **Breakdown from traces:** `uv run python scripts/latency_report.py
   [--project <name>] [--hours 24] [--business-id <uuid>]` reads LangSmith
   spans and prints p50/p95/max for the whole turn, each model call, each
@@ -516,10 +517,10 @@ Production chat traces (not evals) go to the `LANGCHAIN_PROJECT` project
   latency report as `vapi_tool:<name>` spans.
 
 **Important caveat — the OpenAI rate limit.** The OpenAI organization's
-gpt-4o limit is **30,000 tokens per minute** (response headers, 2026-09-30).
-One agent turn sends about 9,000 tokens per model call and often makes 2–4
-calls. So even a single conversation at a time runs into the limit, and the
-SDK quietly waits and retries. Eval turn latencies are therefore
+gpt-4o limit is **450,000 tokens per minute** (error message, 2026-12-13; it was
+30,000 on 2026-09-30). One model call sends about 3,600–4,900 tokens, so one
+conversation at a time fits, but several at once can use up the limit that
+production shares. When that happens the SDK quietly waits and retries. Eval turn latencies are therefore
 **inflated by throttling**; they are not what an unthrottled production turn
 costs. The same limit applies to the whole organization, production
 included. See "Known gaps".
@@ -639,7 +640,9 @@ Choices made while building this, so none of them are surprises:
   record exists, or by `update_customer_contact` after), either one counts.
 - **The eval business is a fixed copy of Mike's HVAC**, not the dev seed,
   so scores only move when the agent changes, not when demo data does.
-- **Cost figures are estimates** from token counts × list prices.
+- **Cost figures are estimates** from token counts × list prices, with repeated
+  input billed at the provider's lower cached price (since 2026-12-13; older
+  figures in this doc charged full price for it, so they are too high).
 - **The eval database must behave like Postgres where the app depends on
   it.** Reading tonight's transcripts turned up two places where SQLite
   didn't, and both would have silently skewed the scores:

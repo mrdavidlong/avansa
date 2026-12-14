@@ -112,13 +112,13 @@ handy for seeing the effect of a change:
 `_load_config` ([`:76`](../api/app/agents/config/agent_config_service.py#L76))
 loads the business, the freshest `concierge` agent row, and the service catalog
 in one shot; `render_system_prompt` ([`:114`](../api/app/agents/config/agent_config_service.py#L114))
-resolves the tone block, hours text, and today's date, then renders
+resolves the tone block and hours text, then renders
 `concierge.j2`. Voice calls the *same* method with `for_vapi=True` and wraps the
 result. The only differences flow from one flag (`is_voice`/`for_vapi`):
 
 | | Web chat (`for_vapi=False`) | Voice (`for_vapi=True`) |
 |---|---|---|
-| Date | live `today` string injected per turn ([`:141`](../api/app/agents/config/agent_config_service.py#L141)) | `today=None`; a Vapi Liquid `{{ "now" \| date }}` expression resolves per call so it never goes stale |
+| Date | `current_time_line()`, sent in its own message (see §4) | Not in the template; a Vapi Liquid `{{ "now" \| date }}` expression resolves per call so it never goes stale |
 | Length | `max_tokens=1024` ([`graph.py:230`](../api/app/agents/graph.py#L230)) | `maxTokens: 300` ([`:577`](../api/app/agents/config/agent_config_service.py#L577)) for latency |
 | Booking link | pasted into the chat | texted, after a verbatim SMS-consent line |
 | If voice disabled | n/a | prompt replaced with a "paused" message and **zero tools** |
@@ -745,20 +745,50 @@ PostgreSQL
    • tone → one of 3 _TONE_BLOCKS strings    agent_config_service.py:43
    • service catalog → name + price + duration
    • intake_instructions / instructions from the agent row
-   • today's date (tz-aware; None for Vapi — Liquid handles it)
           │
           ▼ Jinja2 render                     templates/concierge.j2
-     base_system_prompt (string)
+     system_prompt (the same for the whole conversation)
+
+     turn_context (changes between messages)
+   • current_time_line(): the business's date and time
+   • _build_conversation_state_prompt():
+     - existing booking (if the lead has one) → prevents re-booking
+     - last_offered_slots from state_json → agent can confirm a picked slot
           │
-          ▼ _build_conversation_state_prompt()  graph.py:267
-   • existing booking (if the lead has one) → prevents re-booking
-   • last_offered_slots from state_json → agent can confirm a picked slot
+          ▼ sent to the model in this order   graph.py run_chat_turn
+     system_prompt → tool descriptions → turn_context → earlier messages → newest message
           │
-          ▼ combined, then stored on the conversation (graph.py:382)
-     conversations.system_prompt = final_system_prompt
-          │
-          ▼ passed as `prompt=` to create_react_agent   graph.py:399
+          ▼ both parts together, stored on the conversation
+     conversations.system_prompt
 ```
+
+**Why the changing part is sent separately.** Every model call re-sends the whole
+prompt. OpenAI bills text it has just seen at half price, but only up to the first
+difference. The time used to be the prompt's first line, so the first model call for
+every customer message paid full price. The end of the *system prompt* isn't good
+enough either, because the tool descriptions come after that. Measured 2026-12-13 on
+the second message of a chat, plus how often the agent skipped the "is it happening
+right now?" question on a gas smell:
+
+| Where the time goes | Input at the lower price | Skipped the question |
+|---|---|---|
+| Start of the system prompt (before) | 0% | 20 of 60 |
+| End of the system prompt | about 53% | 26 of 60 |
+| Own system message, next to the newest message | about 95% | 45 of 60 |
+| **Own system message, before the chat history (now)** | about 95% | 12 of 40 |
+
+(The first two rows used the older, longer tool descriptions.)
+
+So **never put anything that changes between messages in `concierge.j2` or a tool
+description** (`tests/agents/test_chat_prompt_layout.py` checks the prompt), and treat
+the order as part of the prompt: moving the same words changed what the agent did.
+Each message's `agent.chat_turn_complete` log line has `model_calls`, `input_tokens`,
+`cached_input_tokens` and `output_tokens`, so a drop in the discount shows up there.
+
+**Only the last message of a turn reaches the customer.** Text the agent writes in the
+same step as a tool call is dropped, which is right for filler ("let me check") but lost
+emergency safety words. `_with_dropped_safety_words` puts those back, word for word from
+the business's emergency rules.
 
 **Tone blocks** — [`_TONE_BLOCKS`, `agent_config_service.py:43`](../api/app/agents/config/agent_config_service.py#L43):
 `friendly_concise` (competent dispatcher, contractions, short — default) ·
@@ -1159,7 +1189,7 @@ where they run in the background.
 | Tool execution | LangGraph `tools_node` (in `ainvoke`) | HTTP webhook per tool call |
 | Message persistence | After each turn (`chat.py`) | Batch at `end-of-call-report` |
 | Conversation creation | [`chat.py:95`](../api/app/api/v1/chat.py#L95) | [`vapi.py:163`](../api/app/api/v1/vapi.py#L163) |
-| System prompt | Rendered fresh every turn (live date) | Rendered per call/deploy + Liquid date |
+| System prompt | Rendered fresh every turn; the live date is sent separately (§4) | Rendered per call/deploy + Liquid date |
 | Max tokens | 1024 ([`graph.py:230`](../api/app/agents/graph.py#L230)) | 300 ([`:577`](../api/app/agents/config/agent_config_service.py#L577)) for latency |
 | History | DB messages → LangChain objects each turn | Vapi holds it in-memory; transcript persisted at end |
 

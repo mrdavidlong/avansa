@@ -370,8 +370,17 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 - ~~F9 `create_booking` refusals wrote no `tool_logs` row~~ — fixed.
 - F10 the model still passes a provider id as `lead_id` — mitigated by the
   existing conversation-lead fallback; no change.
-- **F1 OpenAI org limit is 30k TPM for gpt-4o** (affects production latency):
-  raise the usage tier; longer term, trim/cache the ~9k-token prompt (#36).
+- ~~F1 OpenAI org limit is 30k TPM for gpt-4o~~ — now 450k (seen 2026-12-13).
+- **"Next week" can offer the day the customer is moving away from** (found
+  2026-12-13). On a Sunday, a customer with a Monday appointment asks for a later
+  day, then says "next week". `get_availability` starts at Monday, so the AI offers
+  the same Monday, and the booking moves to another time that day. It fails
+  `calendar_reschedule` whenever the evals run on a Sunday. Fix in code: when
+  rescheduling to "later", leave out the current appointment's day.
+- **The "paste the link as a plain URL" rule is mostly ignored** (found 2026-12-13).
+  Web chat writes `[link](link)` in 18 of 25 runs before that day's prompt change and
+  25 of 25 after. The widget shows both as the same clickable link, so customers see no
+  difference. Either drop the rule or tidy the link in code.
 - **Retrieval confidence gate:** chunks are too large for a similarity cutoff to
   separate answerable from unanswerable questions (`docs/EVALS.md` §10). Split
   the KB into smaller chunks, re-run `scripts/calibrate_knowledge_threshold.py`,
@@ -1033,12 +1042,15 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     $2–3; the nightly run was $60–90 a month even on nights nothing changed,
     so it was turned off on 2026-09-30 (evals are on demand only for now). Do these in
     order, cheapest first; measure before and after each one.
-    - **Measure first.** Nothing records token usage today. Log
+    - **Measure first. Done 2026-12-13** (`agent.chat_turn_complete` log line and
+      `api/evals/cost.py`). The "~9k tokens per call" here was an estimate; a call
+      really sent about 4,300–5,300. Was: nothing records token usage. Log
       `usage_metadata` (input, cached input, output tokens) per model call,
       tagged with business and conversation, so cost per conversation and
       cache-hit rate are real numbers, not estimates. Same for the eval
       harness (`api/evals/cost.py` estimates from list prices today).
-    - **Make the prompt cacheable (free win).** OpenAI discounts a repeated
+    - **Make the prompt cacheable. Done 2026-12-13**, in its own message rather than
+      at the end of the prompt (`docs/ARCHITECTURE_DETAILS.md` §4). Was: OpenAI discounts a repeated
       prompt prefix of 1024+ tokens automatically, but the chat system prompt
       *starts* with `Today is <weekday, date> at <h:mm AM/PM>`
       (`agent_config_service.py`, `concierge.j2` line 1). The time changes
@@ -1047,7 +1059,9 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
       the confirmed-booking note added in `graph.py`) to the *end* of the
       prompt, keeping the static business prompt as the prefix. Check the hit
       rate with the logged cached-token counts.
-    - **Trim the prompt.** The ~9k tokens include tool guidance that is
+    - **Trim the prompt. Partly done 2026-12-13:** web chat's tool descriptions are
+      about 25–35% shorter. Still open: `concierge.j2` itself, which the phone shares,
+      so it needs a phone conversation eval first. The tokens include tool guidance that is
       duplicated between the prompt and the tool descriptions (see "Tool
       selection instructions are duplicated between chat and voice" above).
       Cutting it lowers cost almost proportionally and also eases F1 (the
