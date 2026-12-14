@@ -11,10 +11,12 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from langchain_core.messages import AIMessage
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import summarize as summarize_mod
 from app.agents.summarize import ensure_lead_summary
+from app.core.config import settings
 from app.models import Business, Conversation, Lead, Message
 
 pytestmark = pytest.mark.asyncio
@@ -160,3 +162,39 @@ async def test_skips_when_summarizer_returns_none(
 
     assert lead.conversation_summary == "Existing summary."
     assert lead.conversation_summary_updated_at == original_stamp
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        pytest.param("Furnace clicks.", "Furnace clicks.", id="plain-text"),
+        pytest.param(
+            [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "Furnace clicks."}],
+            "Furnace clicks.",
+            id="claude-list-with-thinking",
+        ),
+        pytest.param("", None, id="empty-means-no-summary"),
+    ],
+)
+async def test_summary_uses_background_model_and_reads_any_reply(
+    db: AsyncSession, monkeypatch, content, expected
+) -> None:
+    """The recap runs on the cheaper background model, not web chat's, and reads both
+    plain replies and Claude's lists, which used to crash it."""
+    lead, _ = await _seed_lead_with_message(db)
+    models_used: list[str | None] = []
+
+    class FakeModel:
+        """Answers every request with ``content``."""
+
+        async def ainvoke(self, _messages):
+            return AIMessage(content=content)
+
+    def fake_build(model=None):
+        models_used.append(model)
+        return FakeModel()
+
+    monkeypatch.setattr(summarize_mod, "_build_llm", fake_build)
+
+    assert await summarize_mod.summarize_lead_conversation(db, lead.id) == expected
+    assert models_used == [settings.background_model]

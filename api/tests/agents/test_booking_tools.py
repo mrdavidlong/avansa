@@ -2649,7 +2649,7 @@ async def test_reschedule_booking_updates_existing_row(db: AsyncSession) -> None
     """The customer's existing booking is updated in place — no duplicate row."""
     original_start = _future_local_utc(9, weekday=2)  # a future Wednesday 9 AM local
     original_end = original_start + timedelta(minutes=90)
-    business_id, lead_id, _provider_id, booking_id = await _seed_lead_with_booking(
+    business_id, lead_id, provider_id, booking_id = await _seed_lead_with_booking(
         db, original_start, original_end
     )
 
@@ -2666,6 +2666,10 @@ async def test_reschedule_booking_updates_existing_row(db: AsyncSession) -> None
         current_business_id.reset(token_biz)
 
     assert "rescheduled" in result.lower()
+    # The technician is named even when unchanged, so the agent can't name the wrong one.
+    provider = await db.get(Provider, provider_id)
+    assert provider is not None
+    assert f"with {provider.name}" in result
 
     bookings = (await db.execute(select(Booking))).scalars().all()
     assert len(bookings) == 1, "Reschedule must not create a duplicate booking row"
@@ -3403,7 +3407,8 @@ async def test_reschedule_hands_booking_to_the_provider_free_at_the_new_time(
     assert booking.start_time.replace(tzinfo=UTC) == new_start
     if original_provider_free:
         assert booking.provider_id == mike_id
-        assert "with" not in result
+        # The customer was offered Carlos at this time, so the agent must be told it's Mike.
+        assert "with Mike Patterson" in result
     else:
         assert booking.provider_id == carlos_id
         assert "with Carlos Rivera" in result

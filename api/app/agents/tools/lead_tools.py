@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.context import (
     current_business_id,
+    current_caller_number,
     current_conversation_id,
     current_source,
     db_session,
@@ -26,6 +27,7 @@ from app.models import (
     Conversation,
     Customer,
     Lead,
+    Message,
     ServiceCatalogItem,
     business_booking_mode,
 )
@@ -264,6 +266,43 @@ _EMERGENCY_NOTE = (
 )
 
 
+# Returned to the model when it passed the business's own number as the customer's.
+_BUSINESS_PHONE_MESSAGE = (
+    "Nothing was saved: that is this business's own phone number, not the customer's. "
+    "Ask the customer for their callback number, then call this tool again with it."
+)
+
+
+async def _is_invented_business_number(
+    db: AsyncSession, business: Business | None, conversation_id: UUID | None, phone: str
+) -> bool:
+    """Whether ``phone`` is the business's own number and the customer never gave it.
+
+    Asked for a lead before it had a number, Claude filled in the business's, so the team
+    would have called itself back (2026-12-13). A customer may really give that number,
+    such as an owner trying their own chat, so one they typed or are calling from is fine.
+
+    Args:
+        db: The current session.
+        business: The business being contacted.
+        conversation_id: This conversation, or None when a phone call couldn't be matched.
+        phone: The number to save, in E.164 form.
+    """
+    if business is None or normalize_phone(business.business_phone) != phone:
+        return False
+    if normalize_phone(current_caller_number.get()) == phone:
+        return False
+    if conversation_id is None:
+        return True
+    typed = await db.execute(
+        select(Message.body).where(
+            Message.conversation_id == conversation_id, Message.sender_type == "customer"
+        )
+    )
+    national_number = phone[-10:]
+    return not any(national_number in re.sub(r"\D", "", body) for body in typed.scalars())
+
+
 async def _escalate_emergency(
     db: AsyncSession,
     business: Business | None,
@@ -452,6 +491,15 @@ async def create_lead(
                 error="invalid_phone",
             )
             return INVALID_PHONE_MESSAGE
+        if await _is_invented_business_number(db, business, conversation_uuid, resolved_phone):
+            await write_tool_log(
+                db=db,
+                business_id=business_id,
+                tool_name="create_lead",
+                input_data=inputs,
+                error="business_phone_used_as_customer_phone",
+            )
+            return _BUSINESS_PHONE_MESSAGE
         customer = await find_or_create_customer(db, biz_uuid, customer_name, resolved_phone)
         _backfill_customer_address(customer, address)
 

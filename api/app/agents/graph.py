@@ -68,10 +68,11 @@ _CLAUDE_PROMPT_CACHE = {"type": "ephemeral"}
 # conversations.state_json key: what the agent has done in this chat, oldest first,
 # as [{"tool": tool name, "result": what the tool told the agent}].
 _ACTIONS_KEY = "completed_actions"
-# Tools that only look things up, so there's nothing to remember.
-_LOOKUP_TOOLS = frozenset({"search_knowledge", "get_availability"})
+# Not remembered: the slots it found are already in the saved state, always up to date.
+_AVAILABILITY_TOOL = "get_availability"
+_KNOWLEDGE_TOOL = "search_knowledge"
 # Keeps the note short: the newest actions matter, and a result's first words say what happened.
-_MAX_ACTIONS = 10
+_MAX_ACTIONS = 20
 _MAX_ACTION_RESULT_CHARS = 200
 # Sent when the model finishes a turn with no text, e.g. it refused or ran out of room.
 _EMPTY_REPLY_FALLBACK = (
@@ -421,7 +422,7 @@ async def _build_conversation_state_prompt(
         prompt_lines.append(
             "- Actions you already took earlier in this chat, with what each one returned. "
             "They really ran: don't repeat one without a new reason, and don't tell the "
-            "customer it didn't happen."
+            "customer it didn't happen or wasn't checked."
         )
         prompt_lines.extend(f"  - {a['tool']}: {a['result']}" for a in actions)
 
@@ -437,17 +438,27 @@ def _actions_taken(new_messages: list[BaseMessage]) -> list[dict[str, str]]:
         new_messages: The messages this turn added.
 
     Returns:
-        ``{"tool", "result"}`` per finished tool call, in order. Lookups and calls that
-        crashed are left out; a tool that politely refused is kept, with its reason.
+        ``{"tool", "result"}`` per finished tool call, in order. Calls that crashed are
+        left out; a tool that politely refused is kept, with its reason. A knowledge
+        search keeps what was looked up, because its full text is long.
     """
-    return [
-        {
-            "tool": m.name or "unknown",
-            "result": " ".join(str(m.content).split())[:_MAX_ACTION_RESULT_CHARS],
-        }
+    searches = {
+        call["id"]: call["args"].get("query", "")
         for m in new_messages
-        if isinstance(m, ToolMessage) and m.status != "error" and m.name not in _LOOKUP_TOOLS
-    ]
+        if isinstance(m, AIMessage)
+        for call in m.tool_calls
+        if call["name"] == _KNOWLEDGE_TOOL
+    }
+    actions: list[dict[str, str]] = []
+    for m in new_messages:
+        if not isinstance(m, ToolMessage) or m.status == "error" or m.name == _AVAILABILITY_TOOL:
+            continue
+        if m.name == _KNOWLEDGE_TOOL:
+            result = f"looked up '{searches.get(m.tool_call_id, '')}' before you answered"
+        else:
+            result = " ".join(str(m.content).split())
+        actions.append({"tool": m.name or "unknown", "result": result[:_MAX_ACTION_RESULT_CHARS]})
+    return actions
 
 
 def _comparable(text: str) -> str:

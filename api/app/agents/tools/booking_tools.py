@@ -1845,10 +1845,12 @@ async def reschedule_booking(
         )
 
         local_start = start_dt.astimezone(local_tz)
-        with_provider = f" with {chosen_slot.provider_name}" if provider_changed else ""
         return (
             f"Booking rescheduled (ID: {result.booking_id}). "
-            f"New time: {local_start.strftime('%A %B %-d at %-I:%M %p')}{with_provider}."
+            f"New time: {local_start.strftime('%A %B %-d at %-I:%M %p')} "
+            # Always named: the slot may have been offered with someone else, and the
+            # agent then told the customer the wrong technician (2026-12-13).
+            f"with {chosen_slot.provider_name}."
         )
 
     except Exception as exc:

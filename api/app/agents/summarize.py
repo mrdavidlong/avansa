@@ -23,7 +23,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.graph import _build_llm
+from app.agents.graph import _build_llm, _extract_text
+from app.core.config import settings
 from app.models import Conversation, Lead, Message
 
 log = structlog.get_logger()
@@ -103,7 +104,8 @@ async def summarize_lead_conversation(
         return None
 
     try:
-        llm = _build_llm()
+        # Nobody is waiting on this and it's a short recap, so the cheaper model does it.
+        llm = _build_llm(model=settings.background_model)
         response = await llm.ainvoke(
             [
                 SystemMessage(content=_SYSTEM_PROMPT),
@@ -114,8 +116,7 @@ async def summarize_lead_conversation(
         log.warning("summarize_lead_conversation.llm_error", lead_id=str(lead_id), error=str(exc))
         return None
 
-    summary = (response.content or "").strip() if hasattr(response, "content") else ""
-    return summary or None
+    return _extract_text(response.content).strip() or None
 
 
 def _as_utc(dt: datetime | None) -> datetime | None:

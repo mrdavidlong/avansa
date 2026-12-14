@@ -386,7 +386,9 @@ knowledge base, the scenario's goal, and every tool call that ran, tagged
 with the turn it ran in.
 
 **Why a different model family.** The agent runs on OpenAI (gpt-4o) and
-the judge on Anthropic (`settings.anthropic_chat_model`, Claude Sonnet 4.6).
+the judge on Anthropic: `JUDGE_MODEL` in `evals/judge.py`, Claude Sonnet 4.6. It's
+pinned there, not read from the agent's settings, so changing the agent's model
+doesn't change the grader.
 Models tend to prefer outputs that look like their own ("self-preference
 bias"), so a cross-family judge is the standard mitigation. Caveat: in the
 OpenAI-vs-Anthropic comparison experiment, the Anthropic arm is judged by

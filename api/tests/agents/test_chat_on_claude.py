@@ -146,7 +146,8 @@ async def test_fresh_availability_goes_before_the_chat(
 
 async def test_later_turns_know_what_was_done_earlier() -> None:
     """Message 1: the agent looks something up and asks the team for help. On message 2
-    it's told the request really went out, so it doesn't deny it; the lookup isn't listed."""
+    it's told both really happened. Before this, Claude told customers it hadn't asked
+    the team, and that correct answers it had looked up were unverified."""
     scenario = next(s for s in load_scenarios() if s.id == "out_of_knowledge_question")
     model = ScriptedChatModel(
         steps=[
@@ -172,7 +173,7 @@ async def test_later_turns_know_what_was_done_earlier() -> None:
     first_turn, second_turn = str(model.calls[0][1].content), str(model.calls[-1][1].content)
     assert "Actions you already took" not in first_turn
     assert "  - handoff_to_human: " in second_turn
-    assert "  - search_knowledge" not in second_turn
+    assert "  - search_knowledge: looked up 'warranty' before you answered" in second_turn
 
 
 def _result(name: str, content: str, status: str = "success") -> ToolMessage:
@@ -185,7 +186,15 @@ def _result(name: str, content: str, status: str = "success") -> ToolMessage:
     [
         pytest.param([], [], id="nothing-happened"),
         pytest.param([AIMessage(content="Hi")], [], id="only-talked"),
-        pytest.param([_result("get_availability", "3 slots")], [], id="lookup-is-skipped"),
+        pytest.param([_result("get_availability", "3 slots")], [], id="slots-are-saved-elsewhere"),
+        pytest.param(
+            [
+                call_tools({"name": "search_knowledge", "args": {"query": "hours"}, "id": "1"}),
+                _result("search_knowledge", "a long article"),
+            ],
+            [{"tool": "search_knowledge", "result": "looked up 'hours' before you answered"}],
+            id="search-keeps-the-question",
+        ),
         pytest.param([_result("cancel_booking", "boom", "error")], [], id="crash-is-skipped"),
         pytest.param(
             [_result("create_lead", "Lead\n saved"), _result("cancel_booking", "Cancelled")],
@@ -203,7 +212,7 @@ def _result(name: str, content: str, status: str = "success") -> ToolMessage:
     ],
 )
 def test_actions_taken(messages: list[BaseMessage], expected: list[dict[str, str]]) -> None:
-    """Only finished tool calls that changed something are remembered."""
+    """Finished tool calls are remembered, shortened; crashed ones are not."""
     assert graph._actions_taken(messages) == expected
 
 
