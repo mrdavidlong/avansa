@@ -391,15 +391,14 @@ async def test_render_system_prompt_warm_tone(db: AsyncSession, seeded: Business
 
 
 @pytest.mark.asyncio
-async def test_render_system_prompt_includes_current_time(
-    db: AsyncSession, seeded: Business
+@pytest.mark.parametrize("for_vapi", [False, True], ids=["web-chat", "phone"])
+async def test_render_system_prompt_leaves_out_the_current_time(
+    db: AsyncSession, seeded: Business, for_vapi: bool
 ) -> None:
-    # Web chat is rendered fresh per conversation, so it should ground the agent
-    # with the current date AND time (e.g. greetings, "are you open now?").
-    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db)
-    assert "Today is" in prompt
-    # The time portion ("at H:MM AM/PM") distinguishes this from the date-only form.
-    assert re.search(r"Today is .+ at \d{1,2}:\d{2} (?:AM|PM)", prompt)
+    """The rendered prompt has no clock on either channel. Web chat sends the time
+    separately (test_chat_prompt_layout.py) and Vapi adds it to phone calls."""
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=for_vapi)
+    assert "Today is" not in prompt
 
 
 @pytest.mark.asyncio

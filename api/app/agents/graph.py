@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.agents.config import AgentConfigService
+from app.agents.config.agent_config_service import current_time_line
 from app.agents.context import (
     current_business_id,
     current_caller_number,
@@ -30,6 +31,7 @@ from app.agents.context import (
     db_session,
     tool_session_lock,
 )
+from app.agents.emergency import business_emergency_rules
 from app.agents.tools import get_tools
 from app.core.config import settings
 from app.models import (
@@ -358,6 +360,76 @@ async def _build_conversation_state_prompt(
     return "\n".join(prompt_lines)
 
 
+def _comparable(text: str) -> str:
+    """Lowercase ``text`` with plain quotes and single spaces, for matching wording."""
+    return " ".join(text.replace("\u2019", "'").lower().split())
+
+
+def _with_dropped_safety_words(
+    reply: str, new_messages: list[BaseMessage], business: Business | None
+) -> str:
+    """Put back emergency safety words the agent wrote but the customer wouldn't see.
+
+    The agent often writes the safety instruction ("If you smell gas, please leave the
+    building now…") in the same step that alerts the team. Only the last message of a
+    turn is sent, so that text was lost, and the agent, believing it had said it,
+    didn't repeat it. Other text written alongside a tool call stays hidden: it's
+    filler such as "let me check".
+
+    Args:
+        reply: The reply about to be sent.
+        new_messages: The messages this turn added, the final reply included.
+        business: Decides which emergencies and safety words apply; None means only
+            the universal ones.
+
+    Returns:
+        ``reply``, starting with each safety instruction the agent wrote this turn
+        that the reply itself doesn't contain.
+    """
+    written = _comparable(
+        " ".join(_extract_text(m.content) for m in new_messages if isinstance(m, AIMessage))
+    )
+    dropped = [
+        rule.safety
+        for rule in business_emergency_rules(business)
+        if rule.safety
+        and _comparable(rule.safety) in written
+        and _comparable(rule.safety) not in _comparable(reply)
+    ]
+    if dropped:
+        log.info("agent.chat_turn_safety_words_restored", count=len(dropped))
+    return "\n\n".join([*dropped, reply])
+
+
+def _turn_token_usage(new_messages: list[BaseMessage]) -> dict[str, int]:
+    """Add up the tokens the model used on one chat turn, for the cost log line.
+
+    One customer message usually takes several model calls (one per round of tool
+    calls, plus the reply), and each call re-sends the whole prompt. The provider
+    charges less for input it has seen recently, so ``cached_input_tokens`` shows
+    whether the prompt is really being reused (docs/BACKLOG.md #36).
+
+    Args:
+        new_messages: The messages this turn added. Must not include replayed
+            history, which was paid for on earlier turns.
+
+    Returns:
+        ``model_calls``, ``input_tokens`` (cached ones included),
+        ``cached_input_tokens`` and ``output_tokens``. Token counts are 0 when
+        the provider reports no usage.
+    """
+    replies = [m for m in new_messages if isinstance(m, AIMessage)]
+    usages = [m.usage_metadata for m in replies if m.usage_metadata]
+    return {
+        "model_calls": len(replies),
+        "input_tokens": sum(u["input_tokens"] for u in usages),
+        "cached_input_tokens": sum(
+            (u.get("input_token_details") or {}).get("cache_read") or 0 for u in usages
+        ),
+        "output_tokens": sum(u["output_tokens"] for u in usages),
+    }
+
+
 async def run_chat_turn(
     *,
     business_id: str,
@@ -383,7 +455,10 @@ async def run_chat_turn(
     """
     # Wall-clock start, reported as duration_ms on agent.chat_turn_complete.
     turn_started = time.perf_counter()
-    # Render system prompt fresh from DB config on each turn.
+    # Two parts, kept apart to save money. `system_prompt` is the same for the
+    # whole conversation; `turn_context` (the time, saved bookings, offered slots)
+    # changes between messages. The provider discounts repeated text only up to
+    # the first difference, so the changing part must stay out of `system_prompt`.
     try:
         system_prompt = await _config_svc.render_system_prompt(business_id, db)
     except Exception as exc:
@@ -398,10 +473,17 @@ async def run_chat_turn(
         conversation_id=conversation_id,
         db=db,
     )
-    if state_prompt:
-        system_prompt = f"{system_prompt}\n\n{state_prompt}"
     if channel_note:
         system_prompt = f"{system_prompt}\n\n{channel_note}"
+
+    # The business decides the time zone here and which tools to wire in below.
+    try:
+        business = await db.get(Business, UUID(business_id))
+    except ValueError:
+        business = None
+    turn_context = current_time_line(business.timezone if business else None)
+    if state_prompt:
+        turn_context = f"{turn_context}\n\n{state_prompt}"
 
     try:
         conversation_uuid = UUID(conversation_id)
@@ -410,7 +492,8 @@ async def run_chat_turn(
 
     conversation = await db.get(Conversation, conversation_uuid) if conversation_uuid else None
     if conversation is not None:
-        conversation.system_prompt = system_prompt
+        # Saved whole, so the dashboard and the eval judge see all the agent was told.
+        conversation.system_prompt = f"{system_prompt}\n\n{turn_context}"
         await db.flush()
 
     # Set context variables so tools can access the DB session and IDs. The lock
@@ -424,13 +507,7 @@ async def run_chat_turn(
     token_lock = tool_session_lock.set(asyncio.Lock())
 
     try:
-        # Load the business once so we know which tools to wire in (skip
-        # booking tools when the owner has lead-capture-only mode enabled).
-        try:
-            business_uuid = UUID(business_id)
-            business = await db.get(Business, business_uuid)
-        except ValueError:
-            business = None
+        # Skip booking tools when the owner has lead-capture-only mode enabled.
         mode = business_booking_mode(business)
 
         # Build fresh agent for this turn (cheap — just wires the graph).
@@ -441,7 +518,14 @@ async def run_chat_turn(
         )
 
         # Reconstruct conversation history from DB messages, then append user turn.
-        lc_messages = _db_messages_to_langchain(prior_messages)
+        # The changing facts go before the history, not next to the newest message:
+        # there, the agent skipped the "is it happening right now?" question on a gas
+        # smell in 45 of 60 tries, against 12 of 40 here (2026-12-13). The discount
+        # is the same either way.
+        lc_messages: list[BaseMessage] = [
+            SystemMessage(content=turn_context),
+            *_db_messages_to_langchain(prior_messages),
+        ]
         availability_refinement = None
         if mode == "calendar":
             availability_refinement = _availability_refinement_from_message(
@@ -489,6 +573,11 @@ async def run_chat_turn(
         }
         result = await agent.ainvoke({"messages": lc_messages}, config=run_config)
 
+        # Counted here, not at the log line below, because only messages added
+        # after the replayed history were paid for on this turn.
+        new_messages = result["messages"][len(lc_messages) :]
+        token_usage = _turn_token_usage(new_messages)
+
         # The final message is always the last AIMessage in the result.
         final_message = result["messages"][-1]
         reply = _extract_text(final_message.content)
@@ -507,12 +596,15 @@ async def run_chat_turn(
                 )
                 reply = deterministic_reply
 
+        reply = _with_dropped_safety_words(reply, new_messages, business)
+
         log.info(
             "agent.chat_turn_complete",
             business_id=business_id,
             conversation_id=conversation_id,
             reply_len=len(reply),
             duration_ms=round((time.perf_counter() - turn_started) * 1000),
+            **token_usage,
         )
         return reply
 

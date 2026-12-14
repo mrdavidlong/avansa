@@ -10,10 +10,11 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 import jinja2
@@ -199,6 +200,32 @@ _TRANSFER_TO_TEAM_TOOL: dict[str, Any] = {
 }
 
 
+def current_time_line(timezone: str | None) -> str:
+    """The "Today is …" line that tells the web chat agent the current date and time.
+
+    The agent needs it for "are you open now?", "can someone come this afternoon?"
+    and greetings. Booking dates are still worked out by get_availability, not by
+    the model (see concierge.j2). Phone calls get the same line from Vapi instead
+    (render_vapi_assistant).
+
+    Args:
+        timezone: The business's IANA timezone name; None means Pacific time. An
+            unknown name (it isn't checked when saved) is logged and also treated
+            as Pacific, because a wrong setting must not stop the chat.
+
+    Returns:
+        e.g. "Today is Monday, December 14, 2026 at 8:05 AM."
+    """
+    default_zone = "America/Los_Angeles"
+    try:
+        zone = ZoneInfo(timezone or default_zone)
+    except (ZoneInfoNotFoundError, ValueError):
+        log.error("agent_config.unknown_timezone", timezone=timezone)
+        zone = ZoneInfo(default_zone)
+    now_local = datetime.now(zone)
+    return f"Today is {now_local.strftime('%A, %B %-d, %Y at %-I:%M %p')}."
+
+
 class AgentConfigService:
     """Renders agent configuration for both chat and Vapi surfaces."""
 
@@ -272,11 +299,13 @@ class AgentConfigService:
     async def render_system_prompt(
         self, business_id: str, db: AsyncSession, for_vapi: bool = False
     ) -> str:
-        """Render the Jinja2 concierge template into a system prompt string."""
-        from datetime import datetime
+        """Render the Jinja2 concierge template into a system prompt string.
 
-        import pytz
-
+        The result holds only what stays the same for the whole conversation. The
+        current time is left out on purpose: web chat sends it separately
+        (``current_time_line``) and phone calls get it from Vapi, so the provider
+        can reuse the long, unchanging prompt at its lower cached price.
+        """
         business, agent, services = await self._load_config(business_id, db)
 
         tone = agent.tone if agent else "friendly_concise"
@@ -287,16 +316,6 @@ class AgentConfigService:
         hours_text = self._hours_text(business.settings_json)
         agent_instructions = agent.instructions if agent else None
         intake_instructions = agent.intake_instructions if agent else None
-
-        biz_tz = pytz.timezone(business.timezone or "America/Los_Angeles")
-        now_local = datetime.now(biz_tz)
-        # Omit the date for VAPI — it's baked at deploy time and would go stale;
-        # render_vapi_assistant injects a Liquid expression VAPI resolves per call.
-        # Chat renders this fresh per conversation so always gets the correct
-        # date/time. Include the time (matching the VAPI format) for conversational
-        # grounding — greetings, "are you open now?", "this afternoon". Booking dates
-        # are still resolved by get_availability, not the model (see concierge.j2).
-        today = None if for_vapi else now_local.strftime("%A, %B %-d, %Y at %-I:%M %p")
 
         booking_mode = business_booking_mode(business)
         # Only calendar mode books specific people; the other modes hand the
@@ -317,7 +336,6 @@ class AgentConfigService:
             hours_text=hours_text,
             agent_instructions=agent_instructions,
             intake_instructions=intake_instructions,
-            today=today,
             # Single source of truth for scheduling behavior — drives intake
             # step 5, the tool list, and the style rules. One of BOOKING_MODES;
             # see app.models.business_booking_mode.
@@ -951,7 +969,6 @@ class AgentConfigService:
           - Layer 2: if our DB has no id, list Vapi by metadata.business_id and
             adopt any existing assistant before falling back to POST.
         """
-        from datetime import datetime
 
         from sqlalchemy import select
 

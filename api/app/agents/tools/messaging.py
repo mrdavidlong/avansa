@@ -46,11 +46,8 @@ async def handoff_to_human(
     - The situation involves a complaint about past work.
     - The request is out of scope: something not in this business's service list.
     - The customer asks to speak to a person, or asks for a callback / to be
-      contacted later — even if you already booked or handled everything else
-      on this call. A request like "can someone call me back about this" is
-      the phone equivalent of "let me speak to a person" and must call this
-      tool, not just be answered in words ("sure, I'll have someone reach
-      out") with nothing recorded.
+      contacted later, even if everything else is already handled. Call this
+      tool; don't just answer in words ("sure, I'll have someone reach out").
     - You are uncertain and continuing could mislead the customer.
     - The customer confirmed an emergency from the Emergencies list in your
       instructions (after reading its safety instruction, if it has one).
@@ -58,31 +55,17 @@ async def handoff_to_human(
     Do NOT escalate when the customer has only said they are unhappy, upset, or
     that something is wrong, without saying what. Ask what is going on first —
     most turn out to be ordinary service requests you can handle yourself.
-    Escalating early costs the customer a day of waiting for something you
-    could have booked in the same conversation.
 
     Args:
-        reason: A brief description of why escalation is needed — specific
-            enough that a human reading it later knows what to call about
-            ("wants to dispute last month's invoice", not just "upset").
-        trigger: "emergency" if the customer confirmed an emergency from
-            your Emergencies list. "customer_requested" if the customer
-            directly asked to speak to a person or asked for a callback.
-            "agent_judgment" for every other case above (an unresolved
-            complaint, a past-work dispute, an out-of-scope request, or your
-            own uncertainty) — cases where you decided a human was needed, not
-            the customer.
-        customer_name: The customer's name, ONLY if you don't already have it
-            on file for this conversation (e.g. create_lead hasn't already
-            run). Ask once — "Can I get your name and best callback number so
-            the team can reach you?" — before escalating. Never block the
-            escalation if they decline or you don't get an answer; call this
-            tool anyway without these fields. The return value tells you what
-            to say next, which depends on whether a callback number ended up
-            on file — never promise a follow-up on your own if it doesn't.
-        customer_phone: The customer's best callback number, same rule as
-            customer_name — only needed if not already on file, and never a
-            reason to delay or skip the escalation.
+        reason: Why a human is needed, specific enough that someone reading it
+            later knows what to call about ("wants to dispute last month's
+            invoice", not just "upset").
+        trigger: "emergency" for a confirmed emergency. "customer_requested" if
+            the customer asked for a person or a callback. "agent_judgment" for
+            every other case above, where you decided a human was needed.
+        customer_name: Only if not already on file. Ask once before escalating,
+            but never block the escalation over it.
+        customer_phone: Best callback number, same rule as customer_name.
     """
     db = db_session.get()
     business_id = current_business_id.get()
