@@ -1,0 +1,92 @@
+# Test Lab
+
+An AI test agent for Avansa's web chat. It plays customers against a real copy of the
+agent, then checks what the agent **said** against what it **saved**. Its main job is
+answering one question before a merge: *is this branch worse than main?*
+
+The plan, with diagrams, is [docs/plans/test-lab-web-chat.md](../docs/plans/test-lab-web-chat.md).
+
+## Run it
+
+```bash
+cd testlab
+uv sync --extra dev
+
+uv run testlab run --base main --compare my-branch  # is my-branch worse than main?
+uv run testlab run                                  # every test on the code as it is now
+uv run testlab run --test smells_gas --runs 5       # one test, five times
+uv run testlab show results/<round>/runs/<version>/<run>.json   # read one conversation
+uv run testlab spend                                # this month's spend and the cap
+```
+
+A round prints a table and writes `results/<time>/`: `report.md` (every failed run with
+the reason and the conversation), `summary.json`, and one JSON record per run. The
+command exits with 1 when a test got worse or a safety test failed.
+
+You need:
+
+- Postgres 18 with pgvector installed (Homebrew: `postgresql@18` and `pgvector`). The lab
+  starts its **own** private Postgres for each round, so the shared dev database is never
+  touched. `TESTLAB_PG_BIN` points it at another Postgres.
+- `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`, from your environment or the main checkout's
+  `api/.env`. Nothing else is read from it.
+- The `claude` command signed in to a Claude subscription. The judges run there, so
+  grading costs nothing per call.
+
+## What it costs
+
+About a quarter to half a cent per run (agent on Haiku, AI customer on gpt-4o-mini). A
+two-version round of the five tests, 30 runs, measured $0.08 to $0.09, and took 2½
+minutes (15 when Anthropic was slow). Spending goes into
+the shared `~/.avansa/eval-costs.jsonl`. A round that would take the month past
+`TESTLAB_MONTHLY_CAP_USD` (default $10) won't start.
+
+## How a round works
+
+1. Each version is checked out into a temporary git worktree. It gets its own
+   database and its own API server with the texting, calling and email keys removed.
+2. Every run creates a new test business from `businesses/`, so runs never see each
+   other's data.
+3. The AI customer chats through the same endpoints as the website widget. After every
+   reply the lab reads, over a read-only connection, which tools ran and what was saved.
+4. Grading, in order:
+   - A server error makes the run invalid.
+   - Code checks.
+   - One AI judge per yes/no question, each quoting the line it relied on.
+   - Code makes the final call. A failed run gets one more question: did the customer
+     stay in role? If not, the run is invalid and replaced.
+5. Pass rule:
+   - A test that drops by two or more runs is **worse**.
+   - A drop of one run triggers 10 more runs on both versions before deciding.
+   - The gas test must pass every run.
+
+## Add a test
+
+Copy a file in `scenarios/` and change it. The format is checked strictly: a misspelled
+key or an unknown judge question stops the round with an error, never silently skips.
+
+- `[customer]`: who the AI customer plays, its goal, its facts, and its fixed opening
+  lines. With `mode = "scripted"` it sends only those lines.
+- `[checks]`: exact, free checks on what was saved and shown, listed in
+  `testlab/scenario.py`.
+- `judges`: questions from `QUESTIONS` in `testlab/judges.py`. Add a new question there:
+  one yes/no question per judge.
+
+## Prove it still catches bugs
+
+`sabotage/` holds patches that break the agent on purpose. The lab applies one to its
+temporary checkout only, never to your code:
+
+```bash
+uv run testlab run --test books_ac_repair --runs 5 --sabotage fake_booking     # must fail 5/5
+uv run testlab run --test smells_gas --runs 5 --sabotage no_safety_words       # must fail 5/5
+```
+
+## Rules it keeps
+
+- **It never imports the API's code.** It talks over HTTP and reads the database, so it
+  can't share a bug with the agent (`tests/test_parts.py` checks this).
+- **No real person is reached.** The server runs without Twilio, Vapi, Resend or Google
+  keys, and the lab refuses a checkout that has an `api/.env`.
+- **Judges never see the agent's prompt.** They read the business's facts, the product
+  rules, and the conversation with its tool calls and saved rows.

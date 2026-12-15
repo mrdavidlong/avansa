@@ -105,3 +105,6 @@ tmp/
 api/evals/results/
 # Drafts from scripts/conversation_to_scenario.py may hold customer details; review, then move up
 api/evals/scenarios/drafts/
+
+# Test Lab round outputs (transcripts, verdicts, reports)
+testlab/results/

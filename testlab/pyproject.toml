@@ -1,0 +1,51 @@
+[project]
+name = "avansa-testlab"
+version = "0.1.0"
+description = "Test Lab: an AI customer tests Avansa's agents from the outside and grades them"
+requires-python = ">=3.12"
+# Only libraries the API already uses (api/pyproject.toml), so nothing new enters the
+# repo. The lab has its own install on purpose: the tester changes only when we change
+# the tester, never when the agent's libraries are upgraded (docs/plans/test-lab-web-chat.md).
+dependencies = [
+    "asyncpg>=0.30",   # reads the test database, read only
+    "httpx>=0.28",     # talks to the agent's API the way the chat widget does
+    "openai>=1.55",    # the AI customer
+    "pydantic>=2.9",   # scenario, record and result formats
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.7",
+    "mypy>=1.13",  # the same type checker the API uses
+]
+
+[project.scripts]
+testlab = "testlab.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["testlab"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "N", "ASYNC"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+
+[[tool.mypy.overrides]]
+# asyncpg ships no type information; the lab only uses it to read rows.
+module = ["asyncpg", "asyncpg.*"]
+ignore_missing_imports = true

@@ -1,0 +1,71 @@
+"""The ``testlab`` command.
+
+testlab run                                 # every test on the current code
+testlab run --base main --compare my-branch # is my-branch worse than main?
+testlab run --test smells_gas --runs 5      # one test, five times
+testlab run --sabotage fake_booking         # prove the lab catches a known bug
+testlab show results/<round>/runs/<version>/<run>.json
+testlab spend                               # this month's spend against the cap
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from pathlib import Path
+
+from testlab import costs
+from testlab.report import BLOCKING, show, summary, write_report
+from testlab.runner import run_round
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="testlab", description="Test Avansa's web chat agent.")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    run = commands.add_parser("run", help="run the tests on one or two versions")
+    run.add_argument(
+        "--compare", default=".", help='the version to check: branch, tag, commit, or "." (default)'
+    )
+    run.add_argument("--base", help="compare against this version (for example main)")
+    run.add_argument("--test", action="append", dest="tests", help="only this test (repeatable)")
+    run.add_argument("--runs", type=int, help="runs per test (default: each test's own)")
+    run.add_argument("--sabotage", help="break the compared version with this patch from sabotage/")
+
+    show_command = commands.add_parser("show", help="print one saved run")
+    show_command.add_argument("run_file", type=Path)
+
+    commands.add_parser("spend", help="this month's Test Lab spend and the cap")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the command. Exit code 1 means a test got worse or a safety test failed, so the
+    command can gate a merge."""
+    arguments = _parser().parse_args(argv)
+    if arguments.command == "spend":
+        print(f"${costs.spent_this_month():.3f} of ${costs.monthly_cap():.2f} this month")
+        return 0
+    if arguments.command == "show":
+        print(show(arguments.run_file))
+        return 0
+    if arguments.runs is not None and arguments.runs < 1:
+        print("--runs must be at least 1", file=sys.stderr)
+        return 2
+    result = asyncio.run(
+        run_round(
+            compare_label=arguments.compare,
+            base_label=arguments.base,
+            test_ids=arguments.tests,
+            runs=arguments.runs,
+            sabotage=arguments.sabotage,
+        )
+    )
+    write_report(result)
+    print(summary(result))
+    return 1 if any(outcome.status in BLOCKING for outcome in result.outcomes) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

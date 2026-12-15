@@ -398,6 +398,26 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 - **Production evals** (grade real conversations, attribute the cause to
   Avansa's prompt or the business's): #35.
 
+### Found by the Test Lab (2026-12-14)
+
+- **Web chat answers before it saves the turn** (low). `POST /api/v1/chat/message`
+  returns its reply, and only then does `get_db` commit. For a few milliseconds the
+  new conversation can't be found (the lab's first poll got a 404). A customer who
+  sends a second message within that moment could get "Conversation not found".
+  Nobody types that fast, so it's unlikely in practice. Fix: commit inside the
+  endpoint before returning. The lab works around it by waiting until the reply's
+  message ids can be read back (`testlab/testlab/connectors/avansa.py`).
+- **Web chat has no timeout on its Claude calls** (medium). `_build_llm` in
+  `app/agents/graph.py` creates `ChatAnthropic` without a request timeout, so the
+  library default applies: 10 minutes, with 2 retries. On 2026-12-14 one Haiku turn took
+  111 s, and 5 Test Lab chats waited over 3 minutes for a reply, all in the same few
+  minutes (Anthropic slow). A real customer would stare at the typing dots. Fix: set a
+  request timeout (about 30 s) and send a "sorry, give me a moment / the team will
+  follow up" reply when it runs out. Check the OpenAI client too.
+- **The agent sometimes rewords the fixed gas safety words** (low). The words are meant
+  to be said exactly. One run said "Jane, please leave the building now. If you smell
+  gas, leave the building now. ...", repeating itself. Every safety step was still there.
+
 ## Next up — Group B: reliability & correctness
 
 - **P3 — Dedicated live-transfer bridge number** (2026-11-19). The bridge is
@@ -981,7 +1001,8 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 35. **Production evals: flag conversations the agent handled badly, say why,
     and route the fix to whoever owns it.** Raised 2026-09-30. **Planned
     2026-12-14 as the daily production review in `docs/plans/test-agent.md`
-    (the Test Lab), after its 5-test thin slice; not approved to build yet.**
+    (the Test Lab), after its 5-test thin slice; not approved to build yet. The
+    web chat slice was built 2026-12-14 (`testlab/`, `docs/plans/test-lab-web-chat.md`).**
     Today the evals
     in `api/evals/` only grade *synthetic* conversations. On real
     traffic we have customer sentiment and live `handoff_to_human`
