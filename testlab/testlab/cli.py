@@ -5,8 +5,8 @@ testlab run --base main --compare my-branch # is my-branch worse than main?
 testlab run --test smells_gas --runs 5      # one test, five times
 testlab run --sabotage fake_booking         # prove the lab catches a known bug
 testlab run --customer-model claude-opus-5-5 --judge-model claude-opus-5-5
-testlab regrade results/<round> --judge-model claude-opus-5-5   # same chats, new judges
-testlab show results/<round>/runs/<version>/<run>.json
+testlab regrade ~/.avansa/testlab-results/<round> --judge-model claude-opus-5-5
+testlab show ~/.avansa/testlab-results/<round>/runs/<version>/<run>.json
 testlab spend                               # this month's spend against the cap
 """
 
@@ -50,7 +50,9 @@ def _parser() -> argparse.ArgumentParser:
     regrade_command = commands.add_parser(
         "regrade", help="grade a finished round's saved chats again, without replaying them"
     )
-    regrade_command.add_argument("round_folder", type=Path, help="results/<round>")
+    regrade_command.add_argument(
+        "round_folder", type=Path, help="a round's folder, e.g. ~/.avansa/testlab-results/<round>"
+    )
     regrade_command.add_argument(
         "--judge-model",
         default=JUDGE_MODEL,

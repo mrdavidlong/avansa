@@ -17,12 +17,13 @@ uv sync --extra dev
 uv run testlab run --base main --compare my-branch  # is my-branch worse than main?
 uv run testlab run                                  # every test on the code as it is now
 uv run testlab run --test smells_gas --runs 5       # one test, five times
-uv run testlab show results/<round>/runs/<version>/<run>.json   # read one conversation
-uv run testlab regrade results/<round> --judge-model claude-opus-5-5  # same chats, new judges
+uv run testlab show ~/.avansa/testlab-results/<round>/runs/<version>/<run>.json   # read one conversation
+uv run testlab regrade ~/.avansa/testlab-results/<round> --judge-model claude-opus-5-5  # same chats, new judges
 uv run testlab spend                                # this month's spend and the cap
 ```
 
-A round prints a table and writes `results/<time>/`: `report.md` (every failed run with
+A round prints a table and writes `~/.avansa/testlab-results/<time>/` (outside the repo, so it outlives
+the worktree you ran from; `TESTLAB_RESULTS_DIR` picks another folder): `report.md` (every failed run with
 the reason and the conversation), `summary.json`, and one JSON record per run. The
 command exits with 1 when a test got worse or a safety test failed.
 
@@ -58,7 +59,7 @@ whether the customer stayed in role reads them. They give variety that temperatu
 can't: Claude models take no temperature setting, and on gpt-4o-mini a higher one
 changes wording, not behavior.
 
-`testlab regrade results/<round>` grades a finished round's saved chats again, without
+`testlab regrade ~/.avansa/testlab-results/<round>` grades a finished round's saved chats again, without
 replaying them, and lists what changed. Use it to try a different judge model or a
 changed judge question on the same chats. Each record keeps the test as it was played,
 so the chats are judged against the goal the customer really had.

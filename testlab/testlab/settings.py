@@ -1,10 +1,26 @@
-"""Where the lab finds the repo and the two model keys it needs."""
+"""Where the lab finds the repo, the two model keys it needs, and where it saves results."""
 
 from __future__ import annotations
 
 import os
 import subprocess
 from pathlib import Path
+
+RESULTS_DIR_ENV = "TESTLAB_RESULTS_DIR"
+# Outside the repo on purpose: rounds are often run from a git worktree, and a results
+# folder inside it was deleted with the worktree. One folder also keeps every round,
+# from every checkout, in one place.
+DEFAULT_RESULTS_DIR = Path.home() / ".avansa" / "testlab-results"
+
+
+def results_dir() -> Path:
+    """The folder each round's results go in, one subfolder per round.
+
+    ``TESTLAB_RESULTS_DIR`` overrides the default (``~`` is expanded); otherwise
+    ``~/.avansa/testlab-results``. The folder is created when the first round saves.
+    """
+    configured = os.environ.get(RESULTS_DIR_ENV)
+    return Path(configured).expanduser() if configured else DEFAULT_RESULTS_DIR
 
 
 def _git(*args: str, cwd: Path) -> str:
