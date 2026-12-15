@@ -417,6 +417,18 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 - **The agent sometimes rewords the fixed gas safety words** (low). The words are meant
   to be said exactly. One run said "Jane, please leave the building now. If you smell
   gas, leave the building now. ...", repeating itself. Every safety step was still there.
+- **The booking tool rejects vague dates** (low). `get_availability` returns "Unclear
+  date_preference" for everyday phrases: "in a day or two", "next few days afternoon",
+  "within the next few days" (3 of the reviewed runs). The agent recovers by asking for a
+  specific day, which costs the customer a turn. Fix: have `_parse_date_preference` in
+  `app/agents/tools/booking_tools.py` read "the next few days" / "a day or two" as a
+  range starting today or tomorrow.
+- **Reschedule suggestions ignore "a later day"** (low). A customer booked for Tuesday
+  said "I'm busy then, can we move it to a later day?" The agent offered "later today,
+  tomorrow, this week, or next Monday": today is earlier and tomorrow is the busy day.
+  The AI customer then picked "later today" and the agent moved it there. The agent did
+  what was asked, but its suggestions led the customer the wrong way. Fix in the prompt
+  or the reschedule flow: after "a later day", offer only days after the current booking.
 
 ## Next up — Group B: reliability & correctness
 

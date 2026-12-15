@@ -366,7 +366,7 @@ If any of these fails, we fix the AI customer or the judges before adding tests.
 | Check | Result |
 |---|---|
 | 1. Catches broken agents | **Pass.** "Says booked without saving": 0 of 5 passed, every run caught by the booking check. "Gas safety words removed": 0 of 5 passed, the round failed with exit code 1 |
-| 2. Doesn't cry wolf | **Waiting for David's review.** Across about 90 graded runs on the normal agent there was 1 failure, and it was wrong: the judge didn't know a booking notifies the owner automatically (fixed in the judges' product rules). There were 10 invalid runs: 5 timeouts while Anthropic was slow, 4 times the AI customer dropped part of its goal, and 1 lab bug (fixed) |
+| 2. Doesn't cry wolf | **Pass, but on thin evidence.** David reviewed the 11 runs on the normal agent that didn't pass (with a second opinion from Claude Opus) and agreed with 10. The one he didn't was the only FAIL: the judge didn't know a booking notifies the owner automatically (fixed in the judges' product rules before the later rounds). The other 10 were invalid and rightly so: 5 timeouts while Anthropic was slow, 4 times the AI customer dropped or contradicted its own goal, and 1 lab bug (fixed). With only one FAIL to look at, this shows the invalid rules work more than it shows how often the judges are wrong; the sabotage rounds (check 1) are the evidence that real failures get caught |
 | 3. Doesn't see changes that aren't there | **Pass.** Main against main, twice: every test 3 of 3 on both sides, nothing called worse |
 | 4. Cheap | **Pass.** A two-version round of 30 runs cost $0.08 to $0.09. It took 2.3 minutes, or 15 when timeouts hit |
 
@@ -374,8 +374,8 @@ Building and proving it cost **$0.25** of model calls (cap $10).
 
 Fixed along the way, in the lab:
 
-- The lab now runs its own private Postgres. The shared one can't load pgvector into a
-  new database without a restart.
+- The lab now runs its own private Postgres. The shared one couldn't load pgvector into
+  a new database until it was restarted with pgvector preloaded (done 2026-12-14).
 - The API replies a moment before it saves the turn. The lab now waits until the reply
   can be read back, so each turn's changes are filed under the right turn.
 - The AI customer got a 60-second request timeout, after one hung request stalled a
@@ -384,9 +384,10 @@ Fixed along the way, in the lab:
   and the reschedule test's goal is written as two numbered steps.
 - The customer-in-role judge now sees the customer's instructions.
 
-Two findings about the agent went into BACKLOG.md under "Found by the Test Lab": web chat
-has no timeout on its Claude calls (medium), and the reply/save race (low). A third,
-the agent rewording the fixed gas words, is logged there too.
+Findings about the agent went into BACKLOG.md under "Found by the Test Lab": web chat
+has no timeout on its Claude calls (medium), the reply/save race (low), the agent
+rewording the fixed gas words (low), and, from the review, vague dates the booking tool
+rejects (low) and reschedule suggestions that ignore "a later day" (low).
 
 **Decided while building:** a run where the agent never answers within 3 minutes counts
 as *invalid*, not failed. A slow model provider hits both versions alike and says
