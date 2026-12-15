@@ -51,7 +51,7 @@ longer (minutes, not seconds), and the lab needs its own small setup code.
 │        ▼                                 │                                │
 │   AI customer                        Graders                              │
 │   gpt-4o-mini                        1. code checks                       │
-│   plays the persona                  2. judges: Claude Sonnet,            │
+│   plays the persona                  2. judges: Claude Opus,              │
 │        │                                on your subscription              │
 │        │                                 ▲                                │
 │        │        Avansa connector         │                                │
@@ -288,8 +288,8 @@ do it in one chat, and the per-turn reads show the same booking before and after
 | Role | Model | Why |
 |---|---|---|
 | Our agent | Whatever the code says (Claude Haiku 5.5 today) | We test what ships |
-| AI customer | gpt-4o-mini | A different company's model, so it doesn't share the agent's habits; already used by our evals at a fraction of a cent |
-| Judges | Claude Sonnet, on your Claude subscription on the laptop | No API cost; the same setup our evals use since 2026-12-14 |
+| AI customer | gpt-4o-mini by default; any Claude model through Claude Code with `--customer-model` | A different company's model, so it doesn't share the agent's habits; its lines vary more; a fraction of a cent |
+| Judges | Claude Opus 5.5 (Sonnet 5.5 until 2026-12-14), through Claude Code on your Claude subscription; `--judge-model` picks another | No API cost. Opus was the stricter, steadier judge in the comparison below |
 
 The judges see the business's facts and our product rules, **never the agent's prompt**. If
 they read the prompt, a mistake in the prompt would look correct to them.
@@ -297,6 +297,49 @@ they read the prompt, a mistake in the prompt would look correct to them.
 **Judging is the slow part.** A judge on the subscription takes about 30 seconds (measured
 2026-12-14). A two-version round needs about 60 judge answers, so the lab runs 5 at a time
 and a round takes about 10 minutes. The chats themselves run in parallel too.
+
+### Choosing the customer and judge models (2026-12-14)
+
+David asked whether Claude, run through Claude Code like the judges, should play the
+customer and judge too. Both are now options (`--customer-model`, `--judge-model`), and
+`testlab regrade` grades saved chats again without replaying them. We measured:
+
+**AI customer: gpt-4o-mini against Claude Opus 5.5**, 10 runs each of the reschedule test
+(the hardest goal), played at the same time:
+
+| | gpt-4o-mini | Opus through Claude Code |
+|---|---|---|
+| Passed / invalid | 10 of 10, none invalid | 10 of 10, none invalid |
+| Asked for a later **day**, as the goal says | 6 of 10 (4 asked for later the same day) | 10 of 10 |
+| After rewording the goal ("busy that whole day... not later the same day") | 10 of 10 | not rerun |
+| Variety | Worded differently each run | Nearly the same sentence every run ("Oh wait, I just remembered I'm busy...") |
+| Broke character | Never | Once: it typed its own note ("I don't know beyond the facts given; say not sure.") into the chat |
+| Speed and cost | 2 min; about $0.001 a run | 2 min (a reply takes about 2 s); no API cost, uses the subscription's limits |
+
+**Kept gpt-4o-mini.** With a clearly worded goal it followed it as well as Opus, its lines
+vary more (which tests the agent more), and it isn't the agent's model family. The
+earlier drift was mostly the goal's wording, now fixed.
+
+**Judges: Sonnet 5.5 against Opus 5.5**, both regrading the same 111 saved runs (every
+earlier round plus the two above):
+
+- They gave the same verdict on 110 of 111 runs, and the same answer on 105 of 106
+  shared questions.
+- The one difference: the agent offered a "free" in-home estimate, but the business
+  facts never say it is free. Opus failed it; Sonnet passed it. In a second run with the
+  same mistake, both failed it, though Sonnet had passed that run when the round first
+  ran. So Opus caught it 2 of 2 times, Sonnet 1 of 4.
+- Opus took about 1.5 times as long (31 s against 19 s to regrade a 37-run round).
+
+**Switched the judges to Opus.** It was the steadier judge on the one real disagreement,
+and the extra time is seconds. Its cost is a bigger share of the subscription's usage
+limits. If those run out mid-round, the runs come out invalid, not failed.
+
+The regrade also confirmed the review's call on the "team notified" FAIL: both judges now
+pass it, since they know saving notifies the owner. It also turned up a flaw in the first
+version of regrade: it judged old chats against today's test file, so 5 sabotage runs
+looked off-script against a goal their customer never saw. Records now keep the test as
+it was played, and regrade uses that copy.
 
 ## What you see: a command line first, a web page later
 
@@ -447,7 +490,8 @@ Decided, because one option is clearly better or it's easy to change later:
 | How the lab reaches the agent | From the outside, over HTTP | Tests what the visitor gets; works for other agents later |
 | The 5 tests | As listed | Each is a file; swapping one later is minutes |
 | How scripted the customer is | `ai` with a fixed opening; `scripted` for gas and bug replays | One field per scenario file; easy to flip |
-| AI customer model | gpt-4o-mini | Another company's model, a fraction of a cent |
+| AI customer model | gpt-4o-mini; Claude through Claude Code as an option | Another company's model, a fraction of a cent; see "Choosing the customer and judge models" |
+| Judge model | Claude Opus 5.5 through Claude Code | Steadier than Sonnet in the 111-run comparison; no API cost |
 | Command line first, web page later | Command line and report | Everything else builds on it (David, 2026-12-14) |
 | Where it lives | `testlab/` in this repo, own install | Can move to its own repo later without untangling |
 

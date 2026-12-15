@@ -86,6 +86,11 @@ class Record(BaseModel):
     turns: list[Turn] = Field(default_factory=list)
     end_state: EndState = Field(default_factory=EndState)
     started_at: str  # ISO time, local; relative dates in the chat were worked out from this
+    customer_model: str = ""  # the model that played the customer, e.g. "gpt-4o-mini"
+    # The test file as it was played (testlab.scenario.Scenario as JSON), so a later regrade
+    # judges the chat against the goal and checks the customer actually had. Empty in
+    # records saved before 2026-12-14 evening.
+    scenario: dict[str, Any] = Field(default_factory=dict)
     cost: Cost = Field(default_factory=Cost)
     # Why the run says nothing about the agent: a server error, a customer that never
     # answered. None for a usable run. Invalid runs are rerun, never counted as failures.

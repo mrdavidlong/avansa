@@ -8,18 +8,14 @@ The judges see the business's facts, our product rules and the record (what was 
 tools that ran, what was saved). They never see the agent's prompt: if they did, a mistake
 in the prompt would look correct to them.
 
-Each answer is one ``claude -p`` call on the Claude subscription, so it costs nothing per
-call (it counts towards the plan's usage limits). The pattern is api/evals/subscription_judge.py.
+Each answer is one ``claude -p`` call on the Claude subscription (testlab.claude_code), so
+it costs nothing per call; it counts towards the plan's usage limits.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import os
-import shutil
-import subprocess
-import tempfile
 import tomllib
 from datetime import datetime
 from pathlib import Path
@@ -28,15 +24,17 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
+from testlab import claude_code
 from testlab.record import Record, Turn
 from testlab.scenario import Scenario, business_file
 
-JUDGE_MODEL = "claude-sonnet-5-5"  # changing it makes old answers incomparable with new ones
-CLAUDE_CLI = "claude"
-# `claude -p` bills an API key whenever it sees one, so the child never gets one.
-_STRIPPED_ENV_VARS = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"})
-_SUBSCRIPTION_AUTH_METHOD = "claude.ai"  # how `claude auth status` names a subscription
-_AUTH_CHECK_TIMEOUT_S = 30
+# The default judge model (--judge-model picks another). Answers from different models
+# aren't comparable, so the model is saved with every round. Opus since 2026-12-14: on 111
+# saved runs graded by both, Opus and Sonnet agreed on 110; on the other, Opus caught the
+# agent promising a "free" estimate the business never offered, which Sonnet passed (and
+# Sonnet passed the same mistake in another run 1 time out of 2). Opus takes a few
+# seconds longer per round and uses more of the subscription's limits; it costs no money.
+JUDGE_MODEL = "claude-opus-5-5"
 _ANSWER_TIMEOUT_S = 300  # an answer takes about 30 s; far longer means a usage limit
 TOOL_OUTPUT_CHARS = 400  # tool results are cut to this length in what the judge reads
 
@@ -169,7 +167,7 @@ ANSWER_SCHEMA = {
 }
 
 
-class JudgeError(RuntimeError):
+class JudgeError(claude_code.ClaudeCodeError):
     """The subscription couldn't answer: a usage limit, an error, or an unreadable answer."""
 
 
@@ -254,31 +252,6 @@ How to decide: {question.guidance}"""
 # ── Asking on the subscription ─────────────────────────────────────────────────────────
 
 
-def _child_env() -> dict[str, str]:
-    """This process's environment without the Anthropic API keys."""
-    return {name: value for name, value in os.environ.items() if name not in _STRIPPED_ENV_VARS}
-
-
-def is_signed_in() -> bool:
-    """Whether the ``claude`` CLI is installed and signed in to a Claude subscription."""
-    if shutil.which(CLAUDE_CLI) is None:
-        return False
-    try:
-        result = subprocess.run(
-            [CLAUDE_CLI, "auth", "status"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            env=_child_env(),
-            timeout=_AUTH_CHECK_TIMEOUT_S,
-            check=False,
-        )
-        status = json.loads(result.stdout)
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return False
-    return bool(status.get("loggedIn")) and status.get("authMethod") == _SUBSCRIPTION_AUTH_METHOD
-
-
 def parse_answer(stdout: str, stderr: str, returncode: int) -> Answer:
     """The structured answer in one ``claude -p`` child's output.
 
@@ -286,50 +259,43 @@ def parse_answer(stdout: str, stderr: str, returncode: int) -> Answer:
         JudgeError: It failed, hit a usage limit, or gave no answer in the schema.
     """
     try:
-        output = json.loads(stdout)
-    except ValueError as exc:
-        raise JudgeError(f"claude -p exited {returncode} without JSON: {stderr[-300:]}") from exc
+        output = claude_code.parse_output(stdout, stderr, returncode)
+    except claude_code.ClaudeCodeError as exc:
+        raise JudgeError(str(exc)) from exc
+    return _answer_in(output)
+
+
+def _answer_in(output: dict[str, object]) -> Answer:
+    """The schema answer in claude -p's parsed output; JudgeError when there is none."""
     structured = output.get("structured_output")
-    if output.get("is_error") or not isinstance(structured, dict):
-        raise JudgeError(f"claude -p failed: {str(output.get('result', ''))[:300]}")
+    if not isinstance(structured, dict):
+        raise JudgeError(
+            f"claude -p gave no structured answer: {str(output.get('result', ''))[:300]}"
+        )
     return Answer.model_validate(structured)
 
 
-async def ask(question_id: str, record: Record, scenario: Scenario) -> Answer:
+async def ask(
+    question_id: str, record: Record, scenario: Scenario, model: str = JUDGE_MODEL
+) -> Answer:
     """Ask one judge one question about one run of ``scenario``.
 
+    Args:
+        model: The Claude model that answers (``--judge-model``).
+
     Raises:
-        JudgeError: See :func:`parse_answer`; also when it takes too long.
+        JudgeError: The subscription gave no answer in the schema (an error, a usage limit,
+            or no answer within the timeout).
     """
     prompt = await asyncio.to_thread(build_prompt, question_id, record, scenario)
-    # fmt: off
-    arguments = [
-        "-p", "--model", JUDGE_MODEL,
-        "--system-prompt", JUDGE_SYSTEM_PROMPT,
-        "--output-format", "json", "--json-schema", json.dumps(ANSWER_SCHEMA),
-        "--tools", "", "--strict-mcp-config", "--setting-sources", "",
-        "--no-session-persistence",
-    ]
-    # fmt: on
-    with tempfile.TemporaryDirectory(prefix="testlab-judge-") as empty_folder:
-        child = await asyncio.create_subprocess_exec(
-            CLAUDE_CLI,
-            *arguments,
-            cwd=empty_folder,  # an empty folder, so it can't read the repo
-            env=_child_env(),
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+    try:
+        output = await claude_code.ask(
+            prompt,
+            model=model,
+            system_prompt=JUDGE_SYSTEM_PROMPT,
+            timeout_s=_ANSWER_TIMEOUT_S,
+            json_schema=ANSWER_SCHEMA,
         )
-        try:
-            stdout, stderr = await asyncio.wait_for(
-                child.communicate(prompt.encode()), _ANSWER_TIMEOUT_S
-            )
-        except TimeoutError as exc:
-            child.kill()
-            await child.wait()
-            raise JudgeError(
-                f"no answer after {_ANSWER_TIMEOUT_S} s (maybe a usage limit)"
-            ) from exc
-    answer = parse_answer(stdout.decode(), stderr.decode(), child.returncode or 0)
-    return answer.model_copy(update={"question": question_id})
+    except claude_code.ClaudeCodeError as exc:
+        raise JudgeError(str(exc)) from exc
+    return _answer_in(output).model_copy(update={"question": question_id})

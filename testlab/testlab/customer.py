@@ -1,30 +1,58 @@
 """The test customer: fixed opening lines, then (in "ai" mode) an AI playing the persona.
 
-The AI is a different company's model from the agent (gpt-4o-mini, OpenAI), so it doesn't
-share the agent's habits. It runs at a non-zero temperature on purpose: real customers word
-things differently, and the pass *rate* over several runs measures how well the agent copes.
+Two kinds of model can play it (``--customer-model``):
+
+- **An OpenAI model** (the default, gpt-4o-mini), through the OpenAI API. It is a different
+  company's model from the agent, so it doesn't share the agent's habits, and it runs at a
+  non-zero temperature: real customers word things differently, and the pass *rate* over
+  several runs measures how well the agent copes. It costs a fraction of a cent a run.
+- **A Claude model** (any id starting with "claude-"), through Claude Code on the Claude
+  subscription (testlab.claude_code). It costs no API money and follows multi-step goals
+  better, but it shares a model family with the agent and has no temperature setting.
+
 The prompt is adapted from api/evals/simulator.py, which taught us when it stops too late.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
+from testlab import claude_code
 from testlab.costs import price
 from testlab.scenario import Scenario
 from testlab.settings import secret
 
-CUSTOMER_MODEL = "gpt-4o-mini"
+CUSTOMER_MODEL = "gpt-4o-mini"  # the default; --customer-model picks another
+CLAUDE_MODEL_PREFIX = "claude-"  # a model id starting with this runs through Claude Code
 CUSTOMER_TEMPERATURE = 0.7
 CUSTOMER_MAX_TOKENS = 200
 CUSTOMER_MAX_RETRIES = 3  # the OpenAI account's rate limit is shared with production
 # The library waits 10 minutes by default; one hung request once stalled a round for 26.
 CUSTOMER_TIMEOUT_S = 60
 STOP_TOKEN = "<<DONE>>"
+# A Claude customer's reply usually takes 2 s; far longer means a usage limit or a hang.
+CLAUDE_CUSTOMER_TIMEOUT_S = 120
+# A Claude customer reads the chat as one text, so it is told to answer with its line only.
+CLAUDE_REPLY_RULE = (
+    "- Reply with only your next chat message: no label like 'YOU:', no quotes, no notes."
+)
+# Labels a Claude customer sometimes puts before its line anyway; they are removed.
+_SPEAKER_LABEL = re.compile(r"^\s*(YOU|CUSTOMER)\s*:\s*", re.IGNORECASE)
+
+# Asks a Claude model through Claude Code; injected so tests don't need the subscription.
+AskClaude = Callable[..., Awaitable[dict[str, Any]]]
+
+
+def uses_claude_code(model: str) -> bool:
+    """Whether ``model`` plays the customer through Claude Code rather than the OpenAI API."""
+    return model.startswith(CLAUDE_MODEL_PREFIX)
+
 
 # A short line that only thanks or says goodbye, with no question and no digits, ends the
 # chat once the agent has answered it. The model often ignores the stop rule and keeps
@@ -84,14 +112,30 @@ class Exchange:
     agent: list[str]
 
 
+def chat_as_text(greeting: str, history: list[Exchange]) -> str:
+    """The chat so far as one text, for a Claude customer, ending with what to do next."""
+    lines = [
+        "The chat so far (ASSISTANT is the business's chat assistant, YOU is you, the customer):",
+        "",
+        f"ASSISTANT: {greeting}",
+    ]
+    for exchange in history:
+        lines.append(f"YOU: {exchange.customer}")
+        lines.extend(f"ASSISTANT: {message}" for message in exchange.agent)
+    lines += ["", "Write your next message as the customer."]
+    return "\n".join(lines)
+
+
 @dataclass
 class Customer:
     """Plays one scenario's customer for one run."""
 
     scenario: Scenario
     business_name: str
+    model: str = CUSTOMER_MODEL  # who plays the customer; see the module docstring
     client: AsyncOpenAI | None = None  # injected in tests; built from the key otherwise
-    usd: float = 0.0  # what this customer's model calls cost so far
+    ask_claude: AskClaude = claude_code.ask  # injected in tests
+    usd: float = 0.0  # what this customer's API calls cost so far (Claude Code calls are free)
     _sent: int = field(default=0, init=False)  # how many lines it has sent
 
     def _client(self) -> AsyncOpenAI:
@@ -129,7 +173,34 @@ class Customer:
         return line
 
     async def _ask_model(self, greeting: str, history: list[Exchange]) -> str | None:
-        """Ask the AI for its next line. Roles are swapped: the agent is its "user"."""
+        """Ask the AI for its next line; None when it sent the stop token or nothing.
+
+        Raises:
+            openai.OpenAIError: The OpenAI API failed (the run becomes invalid).
+            testlab.claude_code.ClaudeCodeError: Claude Code failed (likewise).
+        """
+        if uses_claude_code(self.model):
+            text = await self._ask_claude_code(greeting, history)
+        else:
+            text = await self._ask_openai(greeting, history)
+        if not text or STOP_TOKEN in text:
+            return None
+        return text
+
+    async def _ask_claude_code(self, greeting: str, history: list[Exchange]) -> str:
+        """The next line from a Claude model, which reads the whole chat as one text."""
+        output = await self.ask_claude(
+            chat_as_text(greeting, history),
+            model=self.model,
+            system_prompt=system_prompt(self.scenario, self.business_name)
+            + "\n"
+            + CLAUDE_REPLY_RULE,
+            timeout_s=CLAUDE_CUSTOMER_TIMEOUT_S,
+        )
+        return _SPEAKER_LABEL.sub("", str(output.get("result", ""))).strip()
+
+    async def _ask_openai(self, greeting: str, history: list[Exchange]) -> str:
+        """The next line from an OpenAI model. Roles are swapped: the agent is its "user"."""
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": system_prompt(self.scenario, self.business_name)},
             {"role": "user", "content": greeting},
@@ -138,7 +209,7 @@ class Customer:
             messages.append({"role": "assistant", "content": exchange.customer})
             messages.append({"role": "user", "content": "\n\n".join(exchange.agent)})
         response = await self._client().chat.completions.create(
-            model=CUSTOMER_MODEL,
+            model=self.model,
             messages=messages,
             temperature=CUSTOMER_TEMPERATURE,
             max_tokens=CUSTOMER_MAX_TOKENS,
@@ -146,12 +217,9 @@ class Customer:
         if response.usage is not None:
             cached = getattr(response.usage.prompt_tokens_details, "cached_tokens", 0) or 0
             self.usd += price(
-                CUSTOMER_MODEL,
+                self.model,
                 response.usage.prompt_tokens,
                 cached,
                 response.usage.completion_tokens,
             )
-        text = (response.choices[0].message.content or "").strip()
-        if not text or STOP_TOKEN in text:
-            return None
-        return text
+        return (response.choices[0].message.content or "").strip()

@@ -16,6 +16,7 @@ uv run testlab run --base main --compare my-branch  # is my-branch worse than ma
 uv run testlab run                                  # every test on the code as it is now
 uv run testlab run --test smells_gas --runs 5       # one test, five times
 uv run testlab show results/<round>/runs/<version>/<run>.json   # read one conversation
+uv run testlab regrade results/<round> --judge-model claude-opus-5-5  # same chats, new judges
 uv run testlab spend                                # this month's spend and the cap
 ```
 
@@ -32,6 +33,24 @@ You need:
   `api/.env`. Nothing else is read from it.
 - The `claude` command signed in to a Claude subscription. The judges run there, so
   grading costs nothing per call.
+
+## Who plays the customer and who judges
+
+| Role | Default | Option | Runs on |
+|---|---|---|---|
+| AI customer | gpt-4o-mini | `--customer-model` | An OpenAI model uses the OpenAI API. Any `claude-...` id uses Claude Code (`claude -p`) on the subscription, at no API cost |
+| Judges | claude-opus-5-5 | `--judge-model` | Always Claude Code on the subscription |
+
+Calls through Claude Code count towards the subscription's usage limits. When the limit
+runs out, those calls fail and the runs come out invalid, not failed. Each round's
+`summary.json` records both models, since answers from different models aren't directly
+comparable. Why these defaults (measured 2026-12-14): see "Choosing the customer and
+judge models" in the plan.
+
+`testlab regrade results/<round>` grades a finished round's saved chats again, without
+replaying them, and lists what changed. Use it to try a different judge model or a
+changed judge question on the same chats. Each record keeps the test as it was played,
+so the chats are judged against the goal the customer really had.
 
 ## What it costs
 
