@@ -979,7 +979,10 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
     with two changes: the sender is `business.avansa.ai` in a separate Resend
     team, and the recipient list moves to Phase 2.
 35. **Production evals: flag conversations the agent handled badly, say why,
-    and route the fix to whoever owns it.** Raised 2026-09-30. Today the evals
+    and route the fix to whoever owns it.** Raised 2026-09-30. **Planned
+    2026-12-14 as the daily production review in `docs/plans/test-agent.md`
+    (the Test Lab), after its 5-test thin slice; not approved to build yet.**
+    Today the evals
     in `api/evals/` only grade *synthetic* conversations. On real
     traffic we have customer sentiment and live `handoff_to_human`
     escalations, but nothing grades the *agent's* handling of a real
