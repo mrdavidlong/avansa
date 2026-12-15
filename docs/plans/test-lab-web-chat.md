@@ -50,7 +50,7 @@ longer (minutes, not seconds), and the lab needs its own small setup code.
 │        ┌──────────────┘  └───────────────┐                                │
 │        ▼                                 │                                │
 │   AI customer                        Graders                              │
-│   gpt-4o-mini                        1. code checks                       │
+│   Claude Sonnet                      1. code checks                       │
 │   plays the persona                  2. judges: Claude Opus,              │
 │        │                                on your subscription              │
 │        │                                 ▲                                │
@@ -204,7 +204,8 @@ Comparing two versions only means something if both face the same tests.
   (same test, other wording)
 ```
 
-A scenario file (TOML, like our business onboarding files):
+A scenario file (TOML, like our business onboarding files). This was the draft format;
+the format as built is in [docs/features/test-lab.md](../features/test-lab.md):
 
 ```toml
 id = "books_ac_repair"

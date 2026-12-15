@@ -4,7 +4,9 @@ An AI test agent for Avansa's web chat. It plays customers against a real copy o
 agent, then checks what the agent **said** against what it **saved**. Its main job is
 answering one question before a merge: *is this branch worse than main?*
 
-The plan, with diagrams, is [docs/plans/test-lab-web-chat.md](../docs/plans/test-lab-web-chat.md).
+How it works, with diagrams: [docs/features/test-lab.md](../docs/features/test-lab.md).
+Why it was built this way, and the measurements behind each choice:
+[docs/plans/test-lab-web-chat.md](../docs/plans/test-lab-web-chat.md).
 
 ## Run it
 

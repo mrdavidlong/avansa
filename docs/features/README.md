@@ -26,6 +26,7 @@ disagree, the code wins. Fix the doc in the same PR.
 | Contacts: list, spam filtering, lead outcomes, CSV import and export, merge, customer email, email campaigns | [contacts.md](contacts.md) | Live. Customer email and campaigns are off until Resend is set up |
 | Live transfer: put an emergency caller through to the team, live | [live-transfer.md](live-transfer.md) | Built, off everywhere until a real-call re-test |
 | Texts to customers: "your appointment moved" texts when the business moves a booking | [customer-texts.md](customer-texts.md) | Live |
+| Test Lab: an AI customer tests the web chat agent and compares two versions before a merge | [test-lab.md](test-lab.md) | Built; runs on a laptop, web chat only |
 
 Features shipped before this folder existed (booking modes, escalation,
 sentiment, the knowledge base, team invites) are documented in
