@@ -12,14 +12,13 @@ import pytest
 from testlab import claude_code, regrade
 from testlab.cli import _parser
 from testlab.customer import (
-    CUSTOMER_MODEL,
     STOP_TOKEN,
     Customer,
     Exchange,
     chat_as_text,
     uses_claude_code,
 )
-from testlab.judges import JUDGE_MODEL, Answer
+from testlab.judges import Answer
 from testlab.record import Record
 from testlab.scenario import Scenario, load_scenarios
 from tests.conftest import booking, make_record
@@ -153,7 +152,7 @@ def test_parse_output_refuses_failures(stdout: str) -> None:
 @pytest.mark.parametrize(
     ("argv", "customer", "judge"),
     [
-        pytest.param(["run"], CUSTOMER_MODEL, JUDGE_MODEL, id="defaults"),
+        pytest.param(["run"], "claude-sonnet-5-5", "claude-opus-5-5", id="defaults"),
         pytest.param(
             ["run", "--customer-model", "claude-opus-5-5", "--judge-model", "claude-opus-5-5"],
             "claude-opus-5-5",
@@ -163,8 +162,8 @@ def test_parse_output_refuses_failures(stdout: str) -> None:
     ],
 )
 def test_run_model_options(argv: list[str], customer: str, judge: str) -> None:
-    """`testlab run` takes the customer and judge models, defaulting to gpt-4o-mini and
-    Sonnet."""
+    """`testlab run` takes the customer and judge models, defaulting to Sonnet (through
+    Claude Code) and Opus."""
     arguments = _parser().parse_args(argv)
     assert (arguments.customer_model, arguments.judge_model) == (customer, judge)
 

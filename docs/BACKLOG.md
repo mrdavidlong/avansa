@@ -426,7 +426,8 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
 - **The agent promises a "free" estimate the business never offered** (medium). Asked
   for a mini-split install price, the agent rightly gave no number, but offered "a free
   estimate visit". The business facts only say installs need an in-home estimate, not
-  that it is free. Seen in 2 of 14 price chats on 2026-12-14; in one the agent took it back
+  that it is free. Seen in 2 of 14 price chats on 2026-12-14 and again 1 of 2 on
+  2026-12-15; in one the agent took it back
   a turn later ("I haven't confirmed that"). A promise about money is the kind of
   invented fact the owner gets held to. Fix in the prompt's no-invented-facts rule:
   "free" is a price too. The Test Lab's `no_invented_price` judge (on Opus) now catches it.

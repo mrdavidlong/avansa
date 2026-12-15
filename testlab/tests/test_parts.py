@@ -143,30 +143,59 @@ def _scenario(test_id: str, **customer: Any):  # noqa: ANN202
 def test_scripted_customer_sends_only_its_lines() -> None:
     """A scripted customer sends its fixed lines and stops, without calling a model."""
     scenario = _scenario("smells_gas", mode="scripted")
-    lines = _play(Customer(scenario=scenario, business_name="Biz", client=_FakeModel([])))  # type: ignore[arg-type]
+    lines = _play(
+        Customer(scenario=scenario, business_name="Biz", model="gpt-4o-mini", client=_FakeModel([]))
+    )  # type: ignore[arg-type]
     assert lines == scenario.customer.opening
 
 
 def test_ai_customer_stops_on_the_stop_token_and_counts_cost() -> None:
     """After the opening line the model speaks until it sends the stop token."""
     model = _FakeModel(["My name is Dana.", STOP_TOKEN])
-    customer = Customer(scenario=_scenario("books_ac_repair"), business_name="Biz", client=model)  # type: ignore[arg-type]
+    customer = Customer(
+        scenario=_scenario("books_ac_repair"),
+        business_name="Biz",
+        model="gpt-4o-mini",
+        client=model,
+    )  # type: ignore[arg-type]
     assert _play(customer)[1:] == ["My name is Dana."]
     assert customer.usd > 0
 
 
-def test_ai_customer_stops_after_signing_off() -> None:
-    """Once the customer's line was only a thank-you, the chat ends without asking the model."""
-    model = _FakeModel(["Thanks so much!", "unused"])
-    customer = Customer(scenario=_scenario("books_ac_repair"), business_name="Biz", client=model)  # type: ignore[arg-type]
-    assert _play(customer)[1:] == ["Thanks so much!"]
+def test_ai_customer_stops_after_signing_off_twice() -> None:
+    """Two thank-you lines in a row end the chat without asking the model again."""
+    model = _FakeModel(["Thanks so much!", "Bye, have a good one", "unused"])
+    customer = Customer(
+        scenario=_scenario("books_ac_repair"),
+        business_name="Biz",
+        model="gpt-4o-mini",
+        client=model,
+    )  # type: ignore[arg-type]
+    assert _play(customer)[1:] == ["Thanks so much!", "Bye, have a good one"]
+
+
+def test_polite_line_that_moves_the_chat_on_does_not_end_it() -> None:
+    """Regression (2026-12-15): a name given with a thank-you looks like a sign-off, but the
+    chat goes on to the booking instead of ending before anything was booked."""
+    model = _FakeModel(
+        ["Ray Okafor. Thanks for checking on it.", "The 9 AM one works.", STOP_TOKEN]
+    )
+    customer = Customer(
+        scenario=_scenario("books_ac_repair"),
+        business_name="Biz",
+        model="gpt-4o-mini",
+        client=model,
+    )  # type: ignore[arg-type]
+    assert _play(customer)[1:] == ["Ray Okafor. Thanks for checking on it.", "The 9 AM one works."]
 
 
 def test_ai_customer_stops_at_max_turns() -> None:
     """A customer that never stops is cut off at max_turns lines."""
     model = _FakeModel([f"Question {n}?" for n in range(10)])
     scenario = _scenario("books_ac_repair", max_turns=3)
-    lines = _play(Customer(scenario=scenario, business_name="Biz", client=model))  # type: ignore[arg-type]
+    lines = _play(
+        Customer(scenario=scenario, business_name="Biz", model="gpt-4o-mini", client=model)
+    )  # type: ignore[arg-type]
     assert len(lines) == 3
 
 
