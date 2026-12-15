@@ -57,6 +57,33 @@ jobs:
       # is fixed to use a frozen/injected "now" instead of the real clock.
       - run: uv run pytest -v -k 'not test_next_available_day_keeps_both_options_on_that_day'
 
+  testlab:
+    # The Test Lab's own unit tests (docs/plans/test-lab-web-chat.md). Free: no
+    # model, server or database is used. Real rounds cost money and run by hand.
+    name: Test Lab unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: testlab
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v3
+
+      - run: uv sync --extra dev --frozen
+
+      - run: uv run ruff check .
+
+      - run: uv run ruff format --check .
+
+      - run: uv run mypy testlab
+
+      - run: uv run pytest -v
+
   web:
     name: Web typecheck
     runs-on: ubuntu-latest

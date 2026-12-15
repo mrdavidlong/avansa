@@ -27,6 +27,10 @@ of this plan is the direction, and each later step needs David's go-ahead.
 
 ## First: the thin slice
 
+**Built 2026-12-14 for web chat**, as planned in [test-lab-web-chat.md](test-lab-web-chat.md)
+(code in `testlab/`). That plan replaced some details below (a command line before the web
+page, a private Postgres per round).
+
 **The question it answers:** can an AI customer find a real problem in our agent, every time,
 without crying wolf? If not, more tests won't help, so we find out with 5.
 

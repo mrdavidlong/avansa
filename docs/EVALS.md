@@ -53,6 +53,15 @@ a prompt change) can be compared side by side, with regressions in red.
 | **T2b — Component evals** | Does the real model make the right *single decision* at this step? (see §3, "What 'component' means here") | Yes | Mostly | `api/evals/scenarios/` tagged `component`; `make eval-component` | On demand (`evals.yml`) | ~$0.02 per run |
 | **T3 — End-to-end evals** | Does the agent reach the customer's goal, and how well? | Yes, plus a simulated customer and a judge | No — reported as a pass rate over N runs | `api/evals/scenarios/` tagged `e2e`; `make eval-e2e` | On demand, before any prompt change | ~$0.20 per run |
 
+**The Test Lab** (`testlab/`, built 2026-12-14) is a T3-style check run from the
+*outside*: it starts a real copy of the API at any commit, chats through the widget's
+own endpoints as an AI customer, and reads what was saved after every reply. Its job is
+the pre-merge question "is this branch worse than main?" (`testlab run --base main
+--compare my-branch`). It never imports `app`. It costs about half a cent a run, and its
+judges run free on the Claude subscription. See `testlab/README.md` and
+`docs/plans/test-lab-web-chat.md`. The `api/evals/` end-to-end evals stay as they are
+until the lab has proven itself; then they move into it.
+
 Two safety nets keep this split honest:
 - `api/tests/conftest.py` **fails any unit test that reaches a real model**
   ("real LLM call in a unit test — mark it `live_llm` or stub it"). Before
