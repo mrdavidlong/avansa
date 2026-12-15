@@ -240,6 +240,29 @@ async def test_saved_claim_only_after_a_saving_tool_and_no_invented_scope(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("booking_mode", ["none", "preferred_time", "booking_link", "calendar"])
+@pytest.mark.parametrize("for_vapi", [True, False])
+async def test_prompt_treats_free_as_a_price(
+    db: AsyncSession, seeded: Business, booking_mode: str, for_vapi: bool
+) -> None:
+    """In every booking mode, on chat and phone: the prompt says "free" and
+    other cost words are prices, so the agent offers "an in-home estimate",
+    not "a free estimate" the business never offered (the Test Lab caught it
+    in 3 of 16 price chats, 2026-12-14 and 15)."""
+    seeded.settings_json = {
+        **seeded.settings_json,
+        "booking_mode": booking_mode,
+        "booking_link_url": "https://cal.com/example",
+    }
+    await db.flush()
+
+    prompt = await _svc.render_system_prompt(str(BUSINESS_ID), db, for_vapi=for_vapi)
+
+    assert "Words about cost are prices too." in prompt
+    assert 'Offer "an in-home estimate", not "a free estimate"' in prompt
+
+
+@pytest.mark.asyncio
 async def test_none_mode_saves_the_lead_in_the_same_turn(
     db: AsyncSession, seeded: Business
 ) -> None:
