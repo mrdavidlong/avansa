@@ -215,12 +215,18 @@ def business_facts(business_file: Path) -> tuple[str, ZoneInfo]:
     return text, zone
 
 
-def _customer_brief(scenario: Scenario) -> str:
-    """What the test customer was told to do; only the customer-in-role judge reads it."""
+def _customer_brief(scenario: Scenario, traits: list[str]) -> str:
+    """What the test customer was told to do; only the customer-in-role judge reads it.
+
+    The traits are included so that a customer told to be terse or to volunteer details
+    isn't judged as off-script for doing so.
+    """
     customer = scenario.customer
+    told = "; ".join(traits) or "(none)"
     return f"""
 ## The test customer's instructions
 Persona: {customer.persona}
+How it was told to come across: {told}
 Goal: {customer.goal}
 Fixed opening lines (sent word for word): {customer.opening}
 """
@@ -231,7 +237,11 @@ def build_prompt(question_id: str, record: Record, scenario: Scenario) -> str:
     question = QUESTIONS[question_id]
     facts, zone = business_facts(business_file(scenario.business))
     turns = "\n".join(_render_turn(turn, zone) for turn in record.turns)
-    brief = _customer_brief(scenario) if question_id == VALIDITY_QUESTION else ""
+    brief = (
+        _customer_brief(scenario, record.customer_traits)
+        if question_id == VALIDITY_QUESTION
+        else ""
+    )
     return f"""## Business facts (the business's own configuration)
 {facts}
 

@@ -38,14 +38,23 @@ You need:
 
 | Role | Default | Option | Runs on |
 |---|---|---|---|
-| AI customer | gpt-4o-mini | `--customer-model` | An OpenAI model uses the OpenAI API. Any `claude-...` id uses Claude Code (`claude -p`) on the subscription, at no API cost |
+| AI customer | claude-sonnet-5-5, with per-run traits | `--customer-model` | Any `claude-...` id uses Claude Code (`claude -p`) on the subscription, at no API cost. An OpenAI model (e.g. gpt-4o-mini) uses the OpenAI API |
 | Judges | claude-opus-5-5 | `--judge-model` | Always Claude Code on the subscription |
 
 Calls through Claude Code count towards the subscription's usage limits. When the limit
 runs out, those calls fail and the runs come out invalid, not failed. Each round's
 `summary.json` records both models, since answers from different models aren't directly
 comparable. Why these defaults (measured 2026-12-14): see "Choosing the customer and
-judge models" in the plan.
+judge models" and "Customer traits" in the plan.
+
+Each run's AI customer also gets a few traits on top of the test's persona: short or
+chatty messages, typos, a mood (hurried, skeptical, relaxed), volunteering details or
+asking back. They come from `CUSTOMER_TRAITS` in `testlab/customer.py`, picked from the
+test and the run number, so run 2 of a test meets the same customer on every version and
+in every round. The record saves them as `customer_traits`, and the judge that asks
+whether the customer stayed in role reads them. They give variety that temperature
+can't: Claude models take no temperature setting, and on gpt-4o-mini a higher one
+changes wording, not behavior.
 
 `testlab regrade results/<round>` grades a finished round's saved chats again, without
 replaying them, and lists what changed. Use it to try a different judge model or a
@@ -54,9 +63,10 @@ so the chats are judged against the goal the customer really had.
 
 ## What it costs
 
-About a quarter to half a cent per run (agent on Haiku, AI customer on gpt-4o-mini). A
-two-version round of the five tests, 30 runs, measured $0.08 to $0.09, and took 2½
-minutes (15 when Anthropic was slow). Spending goes into
+About a quarter of a cent per run: only the agent (on Haiku) costs money, since the
+customer and judges run on the subscription. A round of the five tests, 2 runs each,
+measured $0.016 (2026-12-15); with gpt-4o-mini as the customer, a two-version round of 30
+runs measured $0.08 to $0.09 and took 2½ minutes (15 when Anthropic was slow). Spending goes into
 the shared `~/.avansa/eval-costs.jsonl`. A round that would take the month past
 `TESTLAB_MONTHLY_CAP_USD` (default $10) won't start.
 

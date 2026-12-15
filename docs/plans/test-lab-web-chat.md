@@ -288,7 +288,7 @@ do it in one chat, and the per-turn reads show the same booking before and after
 | Role | Model | Why |
 |---|---|---|
 | Our agent | Whatever the code says (Claude Haiku 5.5 today) | We test what ships |
-| AI customer | gpt-4o-mini by default; any Claude model through Claude Code with `--customer-model` | A different company's model, so it doesn't share the agent's habits; its lines vary more; a fraction of a cent |
+| AI customer | Claude Sonnet 5.5 through Claude Code (gpt-4o-mini until 2026-12-15), with per-run traits; `--customer-model` picks another, OpenAI or Claude | Followed the goal every time and played its traits plainly; no API cost. See "Customer traits" below |
 | Judges | Claude Opus 5.5 (Sonnet 5.5 until 2026-12-14), through Claude Code on your Claude subscription; `--judge-model` picks another | No API cost. Opus was the stricter, steadier judge in the comparison below |
 
 The judges see the business's facts and our product rules, **never the agent's prompt**. If
@@ -340,6 +340,51 @@ pass it, since they know saving notifies the owner. It also turned up a flaw in 
 version of regrade: it judged old chats against today's test file, so 5 sabotage runs
 looked off-script against a goal their customer never saw. Records now keep the test as
 it was played, and regrade uses that copy.
+
+### Customer traits and the Sonnet customer (2026-12-15)
+
+David asked about Haiku or Sonnet as the customer, at a higher temperature. Temperature
+isn't available: Claude Code has no setting for it, Sonnet 5.5 and Haiku 5.5 reject any
+non-default value on the API, and Opus 5.5 rejects the setting. On gpt-4o-mini, more
+temperature changes wording, not behavior, and makes the customer drift off its goal.
+
+So variety now comes from **traits**: each run's customer gets one pick from each of four
+groups (message length, typos, mood, volunteering details or asking back), some picks
+being "nothing special". They are picked from the test id and run number, so run 2 of a
+test meets the same customer on every version and in every round. The record saves them,
+and the customer-in-role judge reads them. The list is `CUSTOMER_TRAITS` in
+`testlab/testlab/customer.py`.
+
+We ran the reschedule test 10 times with each customer, traits on, Opus judging:
+
+| | gpt-4o-mini | Sonnet 5.5 | Haiku 5.5 |
+|---|---|---|---|
+| Passed | 10 of 10 | 10 of 10 | 9 of 10 (the lab's fault, below) |
+| Invalid | 1 (picked a slot today after asking to move to another day) | 0 | 0 |
+| Asked to move to a later day | 10 of 11 | 10 of 10 | 9 of 9 that got that far |
+| Traits showed | Weakly: only "very short messages" changed much; it repeated the goal's sentence ("I just remembered I'm busy that whole day") nearly word for word in every run | Plainly: lowercase and terse, chatty asides, skeptical checks ("just make sure it replaces today's") | Yes, but over the top: long, wandering chats |
+| Broke character | Never | Once: "Thanks for checking! Wait, scratch the thanks part." | 3 runs: spoke as the assistant ("Is there anything else I can help you with?"), leaked its notes ("Step 1 is done"), called itself by its own name as if it were the agent |
+| Cost per run (customer) | about $0.002 | none (subscription) | none (subscription) |
+
+**Switched the default customer to Sonnet.** It followed the goal every time, it was the
+only one whose traits really changed the chats, and it costs no API money. Sonnet's
+chatty runs reused the same invented details (a dog, a garage) across runs, so its
+variety is wider than gpt-4o-mini's but not endless. A check round of all 5 tests, 2 runs
+each, passed 9 of 10. The one fail was the known "free estimate" agent mistake (BACKLOG),
+caught again.
+
+**Fixed a lab bug Haiku found.** The lab ended a chat after any short line with "thanks"
+and no question or digits, to stop customers trading thank-yous. Haiku's "Ray Okafor.
+Thanks for checking on it." matched, so the chat ended before anything was booked and the
+agent was failed for it. A chat now ends only after two such lines in a row.
+
+**Found, not fixed: the test business offers midnight slots** (low). `hvac_calendar` is
+open 00:00 to 23:59 on purpose, so a test's result doesn't depend on the clock (non-emergency
+alerts are held while a business is closed). The agent offered a 12:00 AM slot in 33
+messages across these rounds. That is correct for the business as set up, but no real
+customer wants it, and customers spent lines on it ("12:00 AM has to be a typo"). Fix
+idea: real working hours for booking while keeping alerts unaffected, for example a
+separate always-open alert setting in the test business, if the product has one.
 
 ## What you see: a command line first, a web page later
 
@@ -490,7 +535,7 @@ Decided, because one option is clearly better or it's easy to change later:
 | How the lab reaches the agent | From the outside, over HTTP | Tests what the visitor gets; works for other agents later |
 | The 5 tests | As listed | Each is a file; swapping one later is minutes |
 | How scripted the customer is | `ai` with a fixed opening; `scripted` for gas and bug replays | One field per scenario file; easy to flip |
-| AI customer model | gpt-4o-mini; Claude through Claude Code as an option | Another company's model, a fraction of a cent; see "Choosing the customer and judge models" |
+| AI customer model | Claude Sonnet 5.5 through Claude Code, with per-run traits | Best of three in the 2026-12-15 comparison; no API cost; see "Customer traits" |
 | Judge model | Claude Opus 5.5 through Claude Code | Steadier than Sonnet in the 111-run comparison; no API cost |
 | Command line first, web page later | Command line and report | Everything else builds on it (David, 2026-12-14) |
 | Where it lives | `testlab/` in this repo, own install | Can move to its own repo later without untangling |

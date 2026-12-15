@@ -20,7 +20,7 @@ import openai
 
 from testlab import claude_code, costs, judges
 from testlab.connectors import avansa
-from testlab.customer import CUSTOMER_MODEL, Customer, Exchange, uses_claude_code
+from testlab.customer import CUSTOMER_MODEL, Customer, Exchange, pick_traits, uses_claude_code
 from testlab.judges import Answer
 from testlab.record import Record, Turn
 from testlab.scenario import LAB_ROOT, Scenario, business_file, load_scenarios
@@ -123,6 +123,8 @@ async def play(
     record invalid, with the reason; it never raises.
     """
     file = business_file(scenario.business)
+    # A scripted customer sends only fixed lines, so traits would change nothing.
+    traits = pick_traits(f"{scenario.id}-{run_number}") if scenario.customer.mode == "ai" else []
     record = Record(
         run_id=f"{scenario.id}-{version.slug}-{run_number}",
         scenario_id=scenario.id,
@@ -132,9 +134,12 @@ async def play(
         business_id="",
         started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
         customer_model=customer_model,
+        customer_traits=traits,
         scenario=scenario.model_dump(mode="json"),
     )
-    customer = Customer(scenario=scenario, business_name=_business_name(file), model=customer_model)
+    customer = Customer(
+        scenario=scenario, business_name=_business_name(file), model=customer_model, traits=traits
+    )
     try:
         record.business_id = await avansa.create_business(server, file)
         record.cost.setup_usd = avansa.setup_cost_usd(file)

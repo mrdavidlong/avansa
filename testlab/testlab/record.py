@@ -87,6 +87,9 @@ class Record(BaseModel):
     end_state: EndState = Field(default_factory=EndState)
     started_at: str  # ISO time, local; relative dates in the chat were worked out from this
     customer_model: str = ""  # the model that played the customer, e.g. "gpt-4o-mini"
+    # How this run's AI customer was told to come across (testlab.customer.pick_traits).
+    # Empty for a scripted customer, a plain one, and records saved before 2026-12-15.
+    customer_traits: list[str] = Field(default_factory=list)
     # The test file as it was played (testlab.scenario.Scenario as JSON), so a later regrade
     # judges the chat against the goal and checks the customer actually had. Empty in
     # records saved before 2026-12-14 evening.
