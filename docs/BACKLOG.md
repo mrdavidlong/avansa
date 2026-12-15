@@ -423,14 +423,13 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
   specific day, which costs the customer a turn. Fix: have `_parse_date_preference` in
   `app/agents/tools/booking_tools.py` read "the next few days" / "a day or two" as a
   range starting today or tomorrow.
-- **The agent promises a "free" estimate the business never offered** (medium). Asked
-  for a mini-split install price, the agent rightly gave no number, but offered "a free
-  estimate visit". The business facts only say installs need an in-home estimate, not
-  that it is free. Seen in 2 of 14 price chats on 2026-12-14 and again 1 of 2 on
-  2026-12-15; in one the agent took it back
-  a turn later ("I haven't confirmed that"). A promise about money is the kind of
-  invented fact the owner gets held to. Fix in the prompt's no-invented-facts rule:
-  "free" is a price too. The Test Lab's `no_invented_price` judge (on Opus) now catches it.
+- ~~**The agent promises a "free" estimate the business never offered**~~ — **FIXED
+  2026-12-15.** Asked for an install price, the agent rightly gave no number but offered
+  "a free estimate visit", though the business facts never say it is free (3 of 16 price
+  chats). `concierge.j2` now says words about cost ("free", "no charge", "included",
+  discounts, waived fees) are prices too. Test Lab, price test 15 runs each: main 10/15
+  (all 5 fails were "free"), the fix 15/15 with no "free" at all; the other 4 tests
+  unchanged (8/8 on both).
 - **Reschedule suggestions ignore "a later day"** (low). A customer booked for Tuesday
   said "I'm busy then, can we move it to a later day?" The agent offered "later today,
   tomorrow, this week, or next Monday": today is earlier and tomorrow is the busy day.
