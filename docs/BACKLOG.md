@@ -407,6 +407,16 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
   Nobody types that fast, so it's unlikely in practice. Fix: commit inside the
   endpoint before returning. The lab works around it by waiting until the reply's
   message ids can be read back (`testlab/testlab/connectors/avansa.py`).
+- **Web chat has no timeout on its Claude calls** (medium). `_build_llm` in
+  `app/agents/graph.py` creates `ChatAnthropic` without a request timeout, so the
+  library default applies: 10 minutes, with 2 retries. On 2026-12-14 one Haiku turn took
+  111 s, and 5 Test Lab chats waited over 3 minutes for a reply, all in the same few
+  minutes (Anthropic slow). A real customer would stare at the typing dots. Fix: set a
+  request timeout (about 30 s) and send a "sorry, give me a moment / the team will
+  follow up" reply when it runs out. Check the OpenAI client too.
+- **The agent sometimes rewords the fixed gas safety words** (low). The words are meant
+  to be said exactly. One run said "Jane, please leave the building now. If you smell
+  gas, leave the building now. ...", repeating itself. Every safety step was still there.
 
 ## Next up — Group B: reliability & correctness
 

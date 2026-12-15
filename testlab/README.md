@@ -35,8 +35,9 @@ You need:
 
 ## What it costs
 
-About half a cent per run (agent on Haiku, AI customer on gpt-4o-mini). A two-version
-round of the five tests, 30 runs, is about 10 cents and 15 minutes. Spending goes into
+About a quarter to half a cent per run (agent on Haiku, AI customer on gpt-4o-mini). A
+two-version round of the five tests, 30 runs, measured $0.08 to $0.09, and took 2½
+minutes (15 when Anthropic was slow). Spending goes into
 the shared `~/.avansa/eval-costs.jsonl`. A round that would take the month past
 `TESTLAB_MONTHLY_CAP_USD` (default $10) won't start.
 

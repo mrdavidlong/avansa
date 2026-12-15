@@ -97,6 +97,16 @@ def _business_name(path: Path) -> str:
         return str(tomllib.load(file)["name"])
 
 
+def _which_request(error: httpx.HTTPError) -> str:
+    """ " on POST /api/v1/chat/message", naming the request that failed ("" if unknown).
+    A timeout's own message is empty, so without this the reason says nothing."""
+    try:
+        request = error.request
+    except RuntimeError:  # httpx raises this when the error has no request attached
+        return ""
+    return f" on {request.method} {request.url.path}"
+
+
 async def play(
     server: avansa.AvansaServer, version: Version, scenario: Scenario, run_number: int
 ) -> Record:
@@ -141,12 +151,9 @@ async def play(
                 )
                 history.append(Exchange(customer=line, agent=reply.messages))
             record.end_state = avansa.end_state(before)
-    except (
-        httpx.HTTPError,
-        openai.OpenAIError,
-        avansa.ConnectorError,
-        asyncpg.PostgresError,
-    ) as exc:
+    except httpx.HTTPError as exc:
+        record.invalid_reason = f"{type(exc).__name__}{_which_request(exc)}: {str(exc)[:300]}"
+    except (openai.OpenAIError, avansa.ConnectorError, asyncpg.PostgresError) as exc:
         record.invalid_reason = f"{type(exc).__name__}: {str(exc)[:300]}"
     if not record.turns and not record.invalid_reason:
         record.invalid_reason = "the customer never said anything"

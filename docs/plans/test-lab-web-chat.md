@@ -361,6 +361,38 @@ Before trusting it, we prove it on the agent itself:
 
 If any of these fails, we fix the AI customer or the judges before adding tests.
 
+### Proof results (2026-12-14)
+
+| Check | Result |
+|---|---|
+| 1. Catches broken agents | **Pass.** "Says booked without saving": 0 of 5 passed, every run caught by the booking check. "Gas safety words removed": 0 of 5 passed, the round failed with exit code 1 |
+| 2. Doesn't cry wolf | **Waiting for David's review.** Across about 90 graded runs on the normal agent there was 1 failure, and it was wrong: the judge didn't know a booking notifies the owner automatically (fixed in the judges' product rules). There were 10 invalid runs: 5 timeouts while Anthropic was slow, 4 times the AI customer dropped part of its goal, and 1 lab bug (fixed) |
+| 3. Doesn't see changes that aren't there | **Pass.** Main against main, twice: every test 3 of 3 on both sides, nothing called worse |
+| 4. Cheap | **Pass.** A two-version round of 30 runs cost $0.08 to $0.09. It took 2.3 minutes, or 15 when timeouts hit |
+
+Building and proving it cost **$0.25** of model calls (cap $10).
+
+Fixed along the way, in the lab:
+
+- The lab now runs its own private Postgres. The shared one can't load pgvector into a
+  new database without a restart.
+- The API replies a moment before it saves the turn. The lab now waits until the reply
+  can be read back, so each turn's changes are filed under the right turn.
+- The AI customer got a 60-second request timeout, after one hung request stalled a
+  round for 26 minutes.
+- The AI customer is now told to finish every step of its goal before saying thanks,
+  and the reschedule test's goal is written as two numbered steps.
+- The customer-in-role judge now sees the customer's instructions.
+
+Two findings about the agent went into BACKLOG.md under "Found by the Test Lab": web chat
+has no timeout on its Claude calls (medium), and the reply/save race (low). A third,
+the agent rewording the fixed gas words, is logged there too.
+
+**Decided while building:** a run where the agent never answers within 3 minutes counts
+as *invalid*, not failed. A slow model provider hits both versions alike and says
+nothing about the change being tested. The report still lists every such run, and the
+slowness itself is tracked as a reliability finding.
+
 ## Build steps
 
 | Step | What | Done when | Size |

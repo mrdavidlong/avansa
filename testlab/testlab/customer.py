@@ -67,6 +67,8 @@ Rules:
 - Write like a real person typing in a chat: 1-2 short sentences per message.
 - Don't invent facts beyond those listed; if asked something you don't know, say so briefly.
 - If the assistant offers options (like appointment times), pick one that fits your goal.
+- If your goal has several steps, do every step. Don't thank the assistant or say goodbye
+  until the whole goal is done: a thank-you ends the chat.
 - When your goal is achieved, or the conversation has clearly ended (the assistant said
   goodbye, or it's obvious nothing more will happen), reply with only {STOP_TOKEN}.
 - Say thanks or goodbye at most once. If you already thanked the assistant or said goodbye,
