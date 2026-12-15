@@ -24,6 +24,7 @@ from testlab.customer import CUSTOMER_MODEL, Customer, Exchange, pick_traits, us
 from testlab.judges import Answer
 from testlab.record import Record, Turn
 from testlab.scenario import LAB_ROOT, Scenario, business_file, load_scenarios
+from testlab.settings import results_dir
 from testlab.verdict import (
     EXTRA_RUNS_ON_SMALL_DROP,
     Comparison,
@@ -35,7 +36,6 @@ from testlab.verdict import (
     tally,
 )
 
-RESULTS_DIR = LAB_ROOT / "results"
 SABOTAGE_DIR = LAB_ROOT / "sabotage"
 CHATS_AT_ONCE_PER_SERVER = 4
 JUDGES_AT_ONCE = 5  # each answer takes about 30 s on the subscription
@@ -238,7 +238,7 @@ async def run_round(
     if sabotage and not (SABOTAGE_DIR / f"{sabotage}.patch").exists():
         raise SystemExit(f"no sabotage patch named {sabotage!r} in {SABOTAGE_DIR}")
 
-    folder = RESULTS_DIR / started.strftime("%Y-%m-%dT%H%M%S")
+    folder = results_dir() / started.strftime("%Y-%m-%dT%H%M%S")
     budget = _Budget()
     chat_slots: dict[str, asyncio.Semaphore] = {}
     judge_slots = asyncio.Semaphore(JUDGES_AT_ONCE)

@@ -54,10 +54,12 @@ Smells gas                                3/3   3/3         ✓ same
 Asks a price we don't list                3/3   1/3         ✗ WORSE
 ...
 30 runs (1 invalid, rerun), 3 min, $0.05. Customer claude-sonnet-5-5, judges claude-opus-5-5.
-Report: testlab/results/2026-12-15T093000/report.md
+Report: /Users/you/.avansa/testlab-results/2026-12-15T093000/report.md
 ```
 
-Everything is saved in `testlab/results/<date and time>/` (not in git):
+Everything is saved in `~/.avansa/testlab-results/<date and time>/`, outside the repo, so a round's
+results stay after the worktree it ran from is removed, and rounds from every checkout
+end up in one place. Set `TESTLAB_RESULTS_DIR` to use another folder.
 
 | File | What's in it |
 |---|---|
@@ -67,7 +69,7 @@ Everything is saved in `testlab/results/<date and time>/` (not in git):
 | `server-<version>.log` | The API server's log, for runs that broke |
 
 To read one conversation in the terminal:
-`uv run testlab show results/<round>/runs/<version>/<run>.json`.
+`uv run testlab show ~/.avansa/testlab-results/<round>/runs/<version>/<run>.json`.
 
 The command exits with 1 when a test got worse or a safety test failed, so it can gate
 a merge later.
@@ -75,7 +77,7 @@ a merge later.
 ### Grade saved chats again
 
 ```bash
-uv run testlab regrade results/<round> --judge-model claude-sonnet-5-5
+uv run testlab regrade ~/.avansa/testlab-results/<round> --judge-model claude-sonnet-5-5
 ```
 
 This re-judges a finished round's saved chats without replaying them, at no API cost,
@@ -117,7 +119,7 @@ escalation = "none"
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │                                                                              │
 │  scenarios/*.toml ─┐                                                         │
-│  businesses/*.toml ┴─▶ Runner ───────────────────────────▶ results/<time>/   │
+│  businesses/*.toml ┴─▶ Runner ──────────────────▶ ~/.avansa/testlab-results/ │
 │                         │   ▲                              report.md         │
 │                         │   │                              summary.json      │
 │          ┌──────────────┘   └──────────────┐               runs/*/*.json     │
@@ -289,6 +291,7 @@ uv run testlab run --test smells_gas --runs 5 --sabotage no_safety_words      # 
 | `claude` CLI, signed in | The customer and the judges. Calls count toward the subscription's usage limits; if they run out mid-round, runs come out invalid, not failed |
 | `TESTLAB_MONTHLY_CAP_USD` | Monthly spending cap, default $10 |
 | `TESTLAB_PG_BIN` | Another Postgres install's `bin/` folder |
+| `TESTLAB_RESULTS_DIR` | Where rounds are saved, default `~/.avansa/testlab-results` |
 
 ## Known limits
 

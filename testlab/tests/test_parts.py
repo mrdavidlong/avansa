@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from testlab import costs
+from testlab import costs, settings
 from testlab.connectors.avansa import Snapshot, changes_between
 from testlab.customer import STOP_TOKEN, Customer, Exchange, is_sign_off
 from testlab.judges import JudgeError, parse_answer
@@ -342,3 +342,32 @@ def test_lab_never_imports_the_api() -> None:
 def test_api_never_imports_the_lab() -> None:
     """Nothing in the API depends on the lab."""
     assert "testlab" not in _imported_packages(REPO_ROOT / "api" / "app")
+
+
+# ── Where results are saved ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        pytest.param(None, Path.home() / ".avansa" / "testlab-results", id="default-outside-repo"),
+        pytest.param("/tmp/lab-out", Path("/tmp/lab-out"), id="override"),
+        pytest.param("~/lab-out", Path.home() / "lab-out", id="override-with-tilde"),
+        pytest.param("", Path.home() / ".avansa" / "testlab-results", id="empty-means-default"),
+    ],
+)
+def test_results_dir(
+    configured: str | None, expected: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rounds save to ~/.avansa/testlab-results unless TESTLAB_RESULTS_DIR says otherwise,
+    so results outlive the worktree a round ran from."""
+    if configured is None:
+        monkeypatch.delenv(settings.RESULTS_DIR_ENV, raising=False)
+    else:
+        monkeypatch.setenv(settings.RESULTS_DIR_ENV, configured)
+    assert settings.results_dir() == expected
+
+
+def test_default_results_dir_is_outside_the_repo() -> None:
+    """The default folder is not inside the checkout, so removing a worktree keeps it."""
+    assert not settings.DEFAULT_RESULTS_DIR.is_relative_to(settings.repo_root())
