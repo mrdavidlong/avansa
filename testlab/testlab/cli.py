@@ -4,6 +4,8 @@ testlab run                                 # every test on the current code
 testlab run --base main --compare my-branch # is my-branch worse than main?
 testlab run --test smells_gas --runs 5      # one test, five times
 testlab run --sabotage fake_booking         # prove the lab catches a known bug
+testlab run --customer-model claude-opus-5-5 --judge-model claude-opus-5-5
+testlab regrade results/<round> --judge-model claude-opus-5-5   # same chats, new judges
 testlab show results/<round>/runs/<version>/<run>.json
 testlab spend                               # this month's spend against the cap
 """
@@ -15,7 +17,9 @@ import asyncio
 import sys
 from pathlib import Path
 
-from testlab import costs
+from testlab import costs, regrade
+from testlab.customer import CUSTOMER_MODEL
+from testlab.judges import JUDGE_MODEL
 from testlab.report import BLOCKING, show, summary, write_report
 from testlab.runner import run_round
 
@@ -32,6 +36,26 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--test", action="append", dest="tests", help="only this test (repeatable)")
     run.add_argument("--runs", type=int, help="runs per test (default: each test's own)")
     run.add_argument("--sabotage", help="break the compared version with this patch from sabotage/")
+    run.add_argument(
+        "--customer-model",
+        default=CUSTOMER_MODEL,
+        help=f"plays the customer (default {CUSTOMER_MODEL}); a claude-... id runs in Claude Code",
+    )
+    run.add_argument(
+        "--judge-model",
+        default=JUDGE_MODEL,
+        help=f"the Claude model that judges, in Claude Code (default {JUDGE_MODEL})",
+    )
+
+    regrade_command = commands.add_parser(
+        "regrade", help="grade a finished round's saved chats again, without replaying them"
+    )
+    regrade_command.add_argument("round_folder", type=Path, help="results/<round>")
+    regrade_command.add_argument(
+        "--judge-model",
+        default=JUDGE_MODEL,
+        help=f"the Claude model that judges (default {JUDGE_MODEL})",
+    )
 
     show_command = commands.add_parser("show", help="print one saved run")
     show_command.add_argument("run_file", type=Path)
@@ -50,6 +74,14 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.command == "show":
         print(show(arguments.run_file))
         return 0
+    if arguments.command == "regrade":
+        results, seconds = asyncio.run(
+            regrade.regrade(arguments.round_folder, arguments.judge_model)
+        )
+        path = regrade.save(arguments.round_folder, arguments.judge_model, results, seconds)
+        print(regrade.table(results, arguments.judge_model, seconds))
+        print(f"Saved: {path}")
+        return 0
     if arguments.runs is not None and arguments.runs < 1:
         print("--runs must be at least 1", file=sys.stderr)
         return 2
@@ -60,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
             test_ids=arguments.tests,
             runs=arguments.runs,
             sabotage=arguments.sabotage,
+            customer_model=arguments.customer_model,
+            judge_model=arguments.judge_model,
         )
     )
     write_report(result)

@@ -18,9 +18,9 @@ import asyncpg
 import httpx
 import openai
 
-from testlab import costs, judges
+from testlab import claude_code, costs, judges
 from testlab.connectors import avansa
-from testlab.customer import Customer, Exchange
+from testlab.customer import CUSTOMER_MODEL, Customer, Exchange, uses_claude_code
 from testlab.judges import Answer
 from testlab.record import Record, Turn
 from testlab.scenario import LAB_ROOT, Scenario, business_file, load_scenarios
@@ -89,6 +89,8 @@ class Round:
     folder: Path  # where the records, summary and report were written
     cost_usd: float
     minutes: float
+    customer_model: str = CUSTOMER_MODEL  # who played the customer
+    judge_model: str = judges.JUDGE_MODEL  # who answered the judge questions
     timings: dict[str, dict[str, float]] = field(default_factory=dict)  # version → step → s
 
 
@@ -108,12 +110,17 @@ def _which_request(error: httpx.HTTPError) -> str:
 
 
 async def play(
-    server: avansa.AvansaServer, version: Version, scenario: Scenario, run_number: int
+    server: avansa.AvansaServer,
+    version: Version,
+    scenario: Scenario,
+    run_number: int,
+    customer_model: str = CUSTOMER_MODEL,
 ) -> Record:
     """Play one test once: new business, chat until the customer is done, read everything.
 
-    Anything that goes wrong outside the agent's control (the API erroring, the customer
-    model failing) makes the record invalid, with the reason; it never raises.
+    ``customer_model`` plays the customer (see testlab.customer). Anything that goes wrong
+    outside the agent's control (the API erroring, the customer model failing) makes the
+    record invalid, with the reason; it never raises.
     """
     file = business_file(scenario.business)
     record = Record(
@@ -124,8 +131,10 @@ async def play(
         commit=server.commit,
         business_id="",
         started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+        customer_model=customer_model,
+        scenario=scenario.model_dump(mode="json"),
     )
-    customer = Customer(scenario=scenario, business_name=_business_name(file))
+    customer = Customer(scenario=scenario, business_name=_business_name(file), model=customer_model)
     try:
         record.business_id = await avansa.create_business(server, file)
         record.cost.setup_usd = avansa.setup_cost_usd(file)
@@ -153,7 +162,12 @@ async def play(
             record.end_state = avansa.end_state(before)
     except httpx.HTTPError as exc:
         record.invalid_reason = f"{type(exc).__name__}{_which_request(exc)}: {str(exc)[:300]}"
-    except (openai.OpenAIError, avansa.ConnectorError, asyncpg.PostgresError) as exc:
+    except (
+        openai.OpenAIError,
+        claude_code.ClaudeCodeError,
+        avansa.ConnectorError,
+        asyncpg.PostgresError,
+    ) as exc:
         record.invalid_reason = f"{type(exc).__name__}: {str(exc)[:300]}"
     if not record.turns and not record.invalid_reason:
         record.invalid_reason = "the customer never said anything"
@@ -184,6 +198,8 @@ async def run_round(
     test_ids: list[str] | None,
     runs: int | None,
     sabotage: str | None,
+    customer_model: str = CUSTOMER_MODEL,
+    judge_model: str = judges.JUDGE_MODEL,
 ) -> Round:
     """Run every chosen test on one or two versions, grade them, and compare.
 
@@ -193,6 +209,9 @@ async def run_round(
         test_ids: Only these tests (None = all).
         runs: Runs per test, overriding each test file's own number.
         sabotage: A patch in sabotage/ applied to the compared version only.
+        customer_model: Plays the customer: an OpenAI model, or a Claude model through
+            Claude Code (testlab.customer).
+        judge_model: The Claude model that answers the judge questions.
 
     Raises:
         SystemExit: The judges' subscription isn't signed in, or the round would pass the cap.
@@ -208,7 +227,7 @@ async def run_round(
         versions[0].second_copy = versions[0].name == base.name
         versions.insert(0, base)
     planned_runs = sum(scenario.runs for scenario in scenarios) * len(versions)
-    if not judges.is_signed_in():
+    if not claude_code.is_signed_in():
         raise SystemExit("The judges need the claude CLI signed in to a Claude subscription.")
     costs.check_budget(planned_runs)
     if sabotage and not (SABOTAGE_DIR / f"{sabotage}.patch").exists():
@@ -224,7 +243,7 @@ async def run_round(
 
     async def limited_ask(question: str, record: Record, scenario: Scenario) -> Answer:
         async with judge_slots:
-            return await judges.ask(question, record, scenario)
+            return await judges.ask(question, record, scenario, judge_model)
 
     async def one_run(server: avansa.AvansaServer, version: Version, scenario: Scenario) -> None:
         key = (version.name, scenario.id)
@@ -244,7 +263,7 @@ async def run_round(
         async with chat_slots[version.name]:
             try:
                 record = await asyncio.wait_for(
-                    play(server, version, scenario, number), RUN_TIMEOUT_S
+                    play(server, version, scenario, number, customer_model), RUN_TIMEOUT_S
                 )
             except TimeoutError:
                 verdicts.setdefault(key, []).append(
@@ -324,7 +343,11 @@ async def run_round(
         for server in servers.values():
             await avansa.stop(server)
         await avansa.stop_postgres(postgres)
-        costs.record_spend(budget.round_usd, [avansa.AGENT_MODEL, "gpt-4o-mini"])
+        # A Claude customer runs on the subscription, so it adds nothing to the spend.
+        paid_models = [avansa.AGENT_MODEL]
+        if not uses_claude_code(customer_model):
+            paid_models.append(customer_model)
+        costs.record_spend(budget.round_usd, paid_models)
 
     result = Round(
         versions=versions,
@@ -335,6 +358,8 @@ async def run_round(
         folder=folder,
         cost_usd=budget.round_usd,
         minutes=(datetime.now().astimezone() - started).total_seconds() / 60,
+        customer_model=customer_model,
+        judge_model=judge_model,
         timings={name: server.timings for name, server in servers.items()},
     )
     _save_summary(result)
@@ -371,6 +396,8 @@ def _save_summary(result: Round) -> None:
         "commits": result.commits,
         "cost_usd": round(result.cost_usd, 6),
         "minutes": round(result.minutes, 1),
+        "customer_model": result.customer_model,
+        "judge_model": result.judge_model,
         "timings": result.timings,
         "tests": [
             {

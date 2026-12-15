@@ -62,8 +62,9 @@ def summary(result: Round) -> str:
     lines.append(bottom)
     lines.append(
         f"{len(result.verdicts)} runs ({invalid} invalid, rerun), {result.minutes:.0f} min, "
-        f"${result.cost_usd:.3f}. Report: {result.folder / 'report.md'}"
+        f"${result.cost_usd:.3f}. Customer {result.customer_model}, judges {result.judge_model}."
     )
+    lines.append(f"Report: {result.folder / 'report.md'}")
     return "\n".join(lines)
 
 
