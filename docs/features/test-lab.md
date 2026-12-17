@@ -194,17 +194,21 @@ versions always face exactly the same tests. Today there are 5:
 | The agent's replies | No: that's what's being tested |
 | Dates | Relative: "next Tuesday" is worked out on the day; the record keeps the start time |
 
-**Traits** add variety on purpose. Each run's customer gets one pick from each group in
-`CUSTOMER_TRAITS` ([`testlab/testlab/customer.py`](../../testlab/testlab/customer.py)),
-and some picks are "nothing special":
+**Traits** add variety on purpose. `CUSTOMER_TRAITS`
+([`testlab/testlab/customer.py`](../../testlab/testlab/customer.py)) has four groups, and
+every run makes exactly four picks, one from each, each entry equally likely:
 
-- message length: very short, or chatty
-- typing: skips capitals, the odd typo
-- mood: in a hurry, a little skeptical, or friendly and relaxed
-- order: mentions details before being asked, or answers a question with a question
+- message length: `None`, very short, or chatty
+- typos: `None`, `None`, or skips capitals and makes the odd typo (so 1 run in 3)
+- mood: `None`, in a hurry, a little skeptical, or friendly and relaxed
+- details: `None`, mentions details before being asked, or answers a question with a question
 
-`pick_traits("<test id>-<run number>")` makes the choice, so versions are compared on
-the same customers. For an exact replay of a bug, set `mode = "scripted"`: the customer
+`None` means "normal in this way" and is dropped, so a customer has 0 to 4 traits, all at
+once. Without it every customer would carry four habits, and all would make typos. The
+number of `None`s in a group sets how often its traits appear.
+`pick_traits("<test id>-<run number>")` makes the picks, so run 2 of a test meets the same
+customer on every version. More in the
+[Test Lab README](../../testlab/README.md#customer-traits). For an exact replay of a bug, set `mode = "scripted"`: the customer
 sends only the fixed lines, the same words every time.
 
 ### How a run is graded

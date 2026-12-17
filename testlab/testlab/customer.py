@@ -60,9 +60,22 @@ _SPEAKER_LABEL = re.compile(r"^\s*(YOU|CUSTOMER)\s*:\s*", re.IGNORECASE)
 AskClaude = Callable[..., Awaitable[dict[str, Any]]]
 
 
-# Ways a customer can differ, one group per line; each run takes one choice from every group.
-# None means "nothing special" for that group, so many customers stay plain, as most real
-# ones are. Traits change how the customer writes, never its goal or facts.
+# How the AI customer writes, in four groups: message length, typos, mood, and volunteering
+# details or asking back. Every run makes exactly four picks, one from each group, each entry
+# in a group equally likely. A pick of None means "normal in this way" and is dropped, so a
+# customer ends up with 0 to 4 traits (see pick_traits for a real example).
+#
+# Why None is here: without it every customer would always carry four habits at once. The
+# typo group, with no None, would leave only "typos", so every customer would make typos.
+# Most real customers write normally, so None keeps many of them plain.
+#
+# The count of None sets the odds: the typo group has two None and one trait, so typos come up
+# in 1 run in 3 (10,000 runs measured 33.3%). Add a None to make a trait rarer, remove one to
+# make it more common. Where None sits in a group doesn't change the odds, but reordering a
+# group does change which run gets which trait, so rounds before and after a reorder met
+# different customers.
+#
+# Traits change how the customer writes, never its goal or facts.
 CUSTOMER_TRAITS: tuple[tuple[str | None, ...], ...] = (
     (
         None,
@@ -85,7 +98,10 @@ CUSTOMER_TRAITS: tuple[tuple[str | None, ...], ...] = (
 
 
 def pick_traits(seed: str) -> list[str]:
-    """One choice from each group in CUSTOMER_TRAITS, the same every time for ``seed``.
+    """Pick this run's traits: one entry from each of the four CUSTOMER_TRAITS groups.
+
+    Always makes four picks, then drops the None ones, so the list has 0 to 4 traits. The
+    same seed always gives the same list, on any machine.
 
     Args:
         seed: Any text; the lab uses "<test id>-<run number>" so a run meets the same
@@ -94,11 +110,14 @@ def pick_traits(seed: str) -> list[str]:
     Returns:
         The chosen traits in group order, leaving out the plain (None) choices; can be empty.
 
-    Example (real output): ``pick_traits("books_ac_repair-2")`` returns
-    ``["You type very short messages: a few words, often no punctuation.",
-    "You're a little skeptical: you want to be sure things are right before agreeing.",
-    "You sometimes answer a question with a quick question of your own first."]``.
-    Here the typo group landed on None, so there are three traits, not four.
+    Example (real output) for ``pick_traits("books_ac_repair-2")``, group by group:
+
+    - message length: "You type very short messages: a few words, often no punctuation."
+    - typos: None, so dropped
+    - mood: "You're a little skeptical: you want to be sure things are right before agreeing."
+    - details: "You sometimes answer a question with a quick question of your own first."
+
+    It returns those three strings as a list, and that run's customer has all three at once.
     """
     chooser = random.Random(seed)  # a string seed gives the same picks on every machine
     return [trait for group in CUSTOMER_TRAITS if (trait := chooser.choice(group)) is not None]
