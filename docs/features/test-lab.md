@@ -316,3 +316,6 @@ regrade, and the rule that the lab never imports the API.
 - PR #146: verdict review and first agent findings
 - PR #147: customer and judge model options, `regrade`, Opus judges
 - PR #148: per-run customer traits, Sonnet as the customer, the sign-off fix
+- PR #150: agent fix for a finding ("free estimate" offered when no price was listed),
+  confirmed with the lab: main 10/15, the fix 15/15
+- PR #151: results saved to `~/.avansa/testlab-results`, outside the repo
