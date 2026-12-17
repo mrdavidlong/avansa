@@ -296,9 +296,9 @@ uv run testlab run --test smells_gas --runs 5 --sabotage no_safety_words      # 
 ## Known limits
 
 - Web chat only: phone, outbound texts and the daily production review aren't covered.
-- One test business (`hvac_calendar`), open around the clock so results don't depend on
-  the time of day. Side effect: the agent offers 12:00 AM slots, which real customers
-  would never want ([plan](../plans/test-lab-web-chat.md), "Customer traits").
+- One test business (`hvac_calendar`), open 8 AM to 6 PM every day, weekends included,
+  so the day a round runs doesn't change which slots exist. No test yet asks for a time
+  after closing ([plan](../plans/test-lab-web-chat.md), "Next test to add").
 - Five tests. Agent findings so far are in [BACKLOG.md](../BACKLOG.md), "Found by the
   Test Lab".
 
