@@ -102,8 +102,13 @@ skeptical and answers with a question: a terse, skeptical customer with no typos
   2 of a test meets the same customer on every version and in every round. Reordering a
   group keeps the odds but changes which run gets which trait, so don't compare rounds
   from before and after a reorder.
-- The record saves the traits as `customer_traits`, and the judge that asks whether the
-  customer stayed in role reads them.
+- **Traits aren't mistaken for the customer going off script:** when a run fails, one
+  more AI judge checks whether the AI customer caused it, by wandering from its goal or
+  making up facts. If so, the run is thrown out and played again instead of counting
+  against the agent. That judge is shown the run's traits, so a customer told to type
+  very short messages or answer questions with questions isn't wrongly blamed for doing
+  just that.
+- Each run's record saves its traits as `customer_traits`.
 
 Why traits and not temperature: Claude models take no temperature setting, and on
 gpt-4o-mini a higher one changes wording, not behavior.
