@@ -20,10 +20,10 @@ Why it was built this way, and the measurements behind each choice:
 - **Version**: the code being tested, such as `main` or your branch.
 - **Round**: one `testlab run` command: every chosen test, run the chosen number of
   times on each version, plus the report at the end.
-- **Traits**: a few writing habits added to the AI customer for one run, on top of the
+- **Traits**: 0 to 4 writing habits added to the AI customer for one run, on top of the
   test's persona, such as short messages, typos or a hurried mood. Run 2 of a test always
-  gets the same traits, so both versions meet the same customer. Details under
-  [Who plays the customer and who judges](#who-plays-the-customer-and-who-judges).
+  gets the same traits, so both versions meet the same customer. How they're picked:
+  [Customer traits](#customer-traits).
 
 ## Run it
 
@@ -61,7 +61,7 @@ You need:
 
 | Role | Default | Option | Runs on |
 |---|---|---|---|
-| AI customer | claude-sonnet-5-5, with new traits each run (see below) | `--customer-model` | Any Claude model name (`claude-...`) runs through Claude Code on your Claude subscription, with no API cost: the lab runs `claude -p`, which sends one prompt, prints the answer and exits. An OpenAI model name (e.g. gpt-4o-mini) uses the OpenAI API |
+| AI customer | claude-sonnet-5-5, with new traits each run ([Customer traits](#customer-traits)) | `--customer-model` | Any Claude model name (`claude-...`) runs through Claude Code on your Claude subscription, with no API cost: the lab runs `claude -p`, which sends one prompt, prints the answer and exits. An OpenAI model name (e.g. gpt-4o-mini) uses the OpenAI API |
 | Judges | claude-opus-5-5 | `--judge-model` | Always Claude Code on the subscription |
 
 Calls through Claude Code count towards the subscription's usage limits. When the limit
@@ -70,19 +70,43 @@ runs out, those calls fail and the runs come out invalid, not failed. Each round
 comparable. Why these defaults (measured 2026-12-14): see "Choosing the customer and
 judge models" and "Customer traits" in the plan.
 
-Each run's AI customer also gets a few traits on top of the test's persona: short or
-chatty messages, typos, a mood (hurried, skeptical, relaxed), volunteering details or
-asking back. They come from `CUSTOMER_TRAITS` in `testlab/customer.py`, picked from the
-test and the run number, so run 2 of a test meets the same customer on every version and
-in every round. The record saves them as `customer_traits`, and the judge that asks
-whether the customer stayed in role reads them. They give variety that temperature
-can't: Claude models take no temperature setting, and on gpt-4o-mini a higher one
-changes wording, not behavior.
-
 `testlab regrade ~/.avansa/testlab-results/<round>` grades a finished round's saved chats again, without
 replaying them, and lists what changed. Use it to try a different judge model or a
 changed judge question on the same chats. Each record keeps the test as it was played,
 so the chats are judged against the goal the customer really had.
+
+### Customer traits
+
+Traits make each run's customer write a little differently, so the agent isn't tested
+against one tidy customer. `CUSTOMER_TRAITS` in `testlab/customer.py` holds four groups:
+
+| Group | Entries (each equally likely) | Chance of a trait |
+|---|---|---|
+| Message length | `None`, very short messages, chatty | 2 in 3 |
+| Typos | `None`, `None`, skips capitals and makes the odd typo | 1 in 3 |
+| Mood | `None`, in a hurry, a little skeptical, friendly and relaxed | 3 in 4 |
+| Details | `None`, mentions details before asked, answers a question with a question | 2 in 3 |
+
+Every run makes exactly four picks, one from each group. `None` means "normal in this
+way" and is dropped, so the customer ends up with 0 to 4 traits and has all of them at
+once. Run 2 of `books_ac_repair`, for example, picked very short messages, `None`,
+skeptical and answers with a question: a terse, skeptical customer with no typos.
+
+- **Why `None`:** without it every customer would carry four habits at once, and every
+  customer would make typos (the only other entry in that group). Most real customers
+  write normally.
+- **The odds:** the number of `None`s in a group sets how often its traits appear. Add a
+  `None` to make them rarer, remove one to make them more common. Where `None` sits
+  doesn't matter.
+- **Same customer every time:** the picks are seeded with the test and run number, so run
+  2 of a test meets the same customer on every version and in every round. Reordering a
+  group keeps the odds but changes which run gets which trait, so don't compare rounds
+  from before and after a reorder.
+- The record saves the traits as `customer_traits`, and the judge that asks whether the
+  customer stayed in role reads them.
+
+Why traits and not temperature: Claude models take no temperature setting, and on
+gpt-4o-mini a higher one changes wording, not behavior.
 
 ## What it costs
 
