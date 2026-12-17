@@ -93,6 +93,12 @@ def pick_traits(seed: str) -> list[str]:
 
     Returns:
         The chosen traits in group order, leaving out the plain (None) choices; can be empty.
+
+    Example (real output): ``pick_traits("books_ac_repair-2")`` returns
+    ``["You type very short messages: a few words, often no punctuation.",
+    "You're a little skeptical: you want to be sure things are right before agreeing.",
+    "You sometimes answer a question with a quick question of your own first."]``.
+    Here the typo group landed on None, so there are three traits, not four.
     """
     chooser = random.Random(seed)  # a string seed gives the same picks on every machine
     return [trait for group in CUSTOMER_TRAITS if (trait := chooser.choice(group)) is not None]
