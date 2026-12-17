@@ -1,7 +1,10 @@
 # Plan: Test Lab, an AI test agent for our phone and chat agents
 
-**Status: proposed 2026-12-13, nothing built.** Decisions below are
-recommendations with reasons; David can override any of them.
+**Status: proposed 2026-12-13. The web chat thin slice was built 2026-12-14
+([test-lab-web-chat.md](test-lab-web-chat.md), guide:
+[docs/features/test-lab.md](../features/test-lab.md)); everything past it is still a
+proposal.** Decisions below are recommendations with reasons; David can override any
+of them.
 
 ## In one minute
 

@@ -403,7 +403,7 @@ $ testlab run --base main --compare my-branch
  ✓ Moves an appointment          2/3    3/3
  ✓ Asks if it's a robot          3/3    3/3
 
- Report: testlab/results/2026-12-15T0930/report.md
+ Report: ~/.avansa/testlab-results/2026-12-15T0930/report.md
 ```
 
 Other commands:
