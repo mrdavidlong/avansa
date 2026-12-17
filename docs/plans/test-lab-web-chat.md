@@ -152,8 +152,11 @@ The graders only ever see the record, never the agent's insides.
   the round. The shared dev database is never touched. (The shared server also can't
   load pgvector into a new database without a restart, which would disturb other work.)
 - Reads use a read-only database connection, so the lab can't change what it's grading.
-- The test business is open around the clock, so results don't depend on what time of
-  day the round runs. (After-hours behavior gets its own test later; see lessons L29.)
+- The test business is open 8 AM to 6 PM every day (24/7 until 2026-12-16; see "Fixed:
+  the test business offered midnight slots" below). Weekends stay open, so the day a round
+  runs doesn't change which slots exist. Being closed only changes how a non-emergency
+  alert reaches the owner, which no check looks at. (After-hours behavior gets its own test
+  later; see lessons L29.)
 
 ### 3. How a run is graded
 
@@ -379,13 +382,21 @@ and no question or digits, to stop customers trading thank-yous. Haiku's "Ray Ok
 Thanks for checking on it." matched, so the chat ended before anything was booked and the
 agent was failed for it. A chat now ends only after two such lines in a row.
 
-**Found, not fixed: the test business offers midnight slots** (low). `hvac_calendar` is
-open 00:00 to 23:59 on purpose, so a test's result doesn't depend on the clock (non-emergency
-alerts are held while a business is closed). The agent offered a 12:00 AM slot in 33
-messages across these rounds. That is correct for the business as set up, but no real
-customer wants it, and customers spent lines on it ("12:00 AM has to be a typo"). Fix
-idea: real working hours for booking while keeping alerts unaffected, for example a
-separate always-open alert setting in the test business, if the product has one.
+**Fixed 2026-12-16: the test business offered midnight slots.** `hvac_calendar` was
+open 00:00 to 23:59 so a test's result wouldn't depend on the clock. The agent offered a
+12:00 AM slot in 33 messages across these rounds: correct for the business as set up, but
+no real customer wants it, and customers spent lines on it ("12:00 AM has to be a typo").
+The hours set when the technicians are free, so the business is now open 08:00 to 18:00,
+every day. The worry was alerts (lessons L29), but being closed only changes how a
+non-emergency alert reaches the owner (emailed now, texted at opening): the alert row the
+checks read is the same, and emergencies always go out at once. Check round, 5 tests × 2
+on two copies of the branch (20 runs): 20/20 passed, $0.038; the agent offered times from
+8:00 AM to 4:00 PM, none outside opening hours.
+
+**Next test to add (low): a customer who asks for a time after closing**, for example
+"can someone come at 9 tonight?". Now that the business has hours, the lab can check the
+agent says it's closed then and offers the next real slot, without promising the time.
+Start it when the next batch of tests is written.
 
 ## What you see: a command line first, a web page later
 

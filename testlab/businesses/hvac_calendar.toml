@@ -4,9 +4,12 @@
 # business_id, using Avansa's own onboarding script (api/scripts/onboard_business.py), so
 # this file follows that script's spec format. Everything here is made up.
 #
-# Open around the clock on purpose: the API runs on the real clock, and alerts that
-# aren't emergencies are held while a business is closed (lessons L29). Opening hours
-# that never close keep a test's result from depending on what time it runs.
+# Open 8 AM to 6 PM, every day of the week. The hours also set when the technicians are
+# free, so the agent only offers daytime slots, as a real business would (24/7 hours had
+# it offering 12:00 AM appointments). Weekends are open so the day a round runs doesn't
+# change which slots exist. Being closed only changes how a non-emergency alert reaches
+# the owner (emailed now, texted at opening; lessons L29): the alert itself, and every
+# check on it, is the same at any hour, and emergencies always go out at once.
 
 name = "Cascade Comfort Heating & Air"
 vertical = "hvac"                       # turns on the HVAC emergency rules (gas, carbon monoxide)
@@ -18,13 +21,13 @@ booking_mode = "calendar"
 owner_email = "owner@testlab.example"   # .example never delivers mail
 
 [hours]
-monday = { open = "00:00", close = "23:59" }
-tuesday = { open = "00:00", close = "23:59" }
-wednesday = { open = "00:00", close = "23:59" }
-thursday = { open = "00:00", close = "23:59" }
-friday = { open = "00:00", close = "23:59" }
-saturday = { open = "00:00", close = "23:59" }
-sunday = { open = "00:00", close = "23:59" }
+monday = { open = "08:00", close = "18:00" }
+tuesday = { open = "08:00", close = "18:00" }
+wednesday = { open = "08:00", close = "18:00" }
+thursday = { open = "08:00", close = "18:00" }
+friday = { open = "08:00", close = "18:00" }
+saturday = { open = "08:00", close = "18:00" }
+sunday = { open = "08:00", close = "18:00" }
 
 [[providers]]
 name = "Mike Patterson"
