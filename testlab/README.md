@@ -47,7 +47,10 @@ command exits with 1 when a test got worse or a safety test failed.
 You need:
 
 - Postgres 18 with pgvector installed (Homebrew: `postgresql@18` and `pgvector`). The lab
-  starts its **own** private Postgres for each round, so the shared dev database is never
+  itself stores nothing there: it runs a real copy of the Avansa API, which needs Postgres,
+  and its first migration turns on pgvector (for knowledge-base search), so migrations fail
+  without it. The lab also reads that database to check what the agent saved. It starts
+  its **own** private Postgres for each round, so the shared dev database is never
   touched. `TESTLAB_PG_BIN` points it at another Postgres.
 - `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`, from your environment or the main checkout's
   `api/.env`. Nothing else is read from it.
