@@ -8,6 +8,23 @@ How it works, with diagrams: [docs/features/test-lab.md](../docs/features/test-l
 Why it was built this way, and the measurements behind each choice:
 [docs/plans/test-lab-web-chat.md](../docs/plans/test-lab-web-chat.md).
 
+## Words used here
+
+- **Test**: one customer situation, written as a file in `scenarios/` (for example
+  `smells_gas`: a customer reports a gas smell). It says who the customer is, what they
+  want, and what counts as handling it right.
+- **Run**: one full chat between the AI customer and the agent for one test, then its
+  grading. Each run starts with a new test business, so no run sees another's data.
+  `--runs 5` plays each test five times, because the agent doesn't answer the same way
+  every time and one chat proves little.
+- **Version**: the code being tested, such as `main` or your branch.
+- **Round**: one `testlab run` command: every chosen test, run the chosen number of
+  times on each version, plus the report at the end.
+- **Traits**: a few writing habits added to the AI customer for one run, on top of the
+  test's persona, such as short messages, typos or a hurried mood. Run 2 of a test always
+  gets the same traits, so both versions meet the same customer. Details under
+  [Who plays the customer and who judges](#who-plays-the-customer-and-who-judges).
+
 ## Run it
 
 ```bash
@@ -41,7 +58,7 @@ You need:
 
 | Role | Default | Option | Runs on |
 |---|---|---|---|
-| AI customer | claude-sonnet-5-5, with per-run traits | `--customer-model` | Any `claude-...` id uses Claude Code (`claude -p`) on the subscription, at no API cost. An OpenAI model (e.g. gpt-4o-mini) uses the OpenAI API |
+| AI customer | claude-sonnet-5-5, with new traits each run (see below) | `--customer-model` | Any Claude model name (`claude-...`) runs through Claude Code on your Claude subscription, with no API cost: the lab runs `claude -p`, which sends one prompt, prints the answer and exits. An OpenAI model name (e.g. gpt-4o-mini) uses the OpenAI API |
 | Judges | claude-opus-5-5 | `--judge-model` | Always Claude Code on the subscription |
 
 Calls through Claude Code count towards the subscription's usage limits. When the limit
