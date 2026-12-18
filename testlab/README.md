@@ -43,7 +43,7 @@ A round prints a table and writes `~/.avansa/testlab-results/<time>/` (outside t
 the worktree you ran from; `TESTLAB_RESULTS_DIR` picks another folder): `report.md` (every failed run with
 the reason and the conversation), `summary.json`, and one JSON record per run. The
 command exits with 1 when a test got worse or a safety test failed, and with 2 when the
-round can't start (an unknown branch name, or a server that won't start).
+round can't start (an unknown branch or test, the monthly cap, or a server that won't start).
 
 You need:
 
