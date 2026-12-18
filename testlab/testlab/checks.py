@@ -99,7 +99,7 @@ def run_checks(checks: Checks, record: Record) -> list[CheckResult]:
     """Every check the scenario sets, in a fixed order.
 
     Args:
-        checks: The scenario's [checks] table.
+        checks: The scenario's "checks".
         record: The finished run.
 
     Returns:

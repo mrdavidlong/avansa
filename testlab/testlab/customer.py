@@ -170,7 +170,9 @@ def system_prompt(scenario: Scenario, business_name: str, traits: list[str] | No
             + "\n".join(f"- {trait}" for trait in traits)
         )
     facts = [f"- Your name: {customer.facts.name}", f"- Your phone number: {customer.facts.phone}"]
-    facts += [f"- {key.replace('_', ' ')}: {value}" for key, value in customer.facts.extra.items()]
+    facts += [
+        f"- {key.replace('_', ' ')}: {value}" for key, value in customer.facts.other_facts.items()
+    ]
     fact_block = "\n".join(facts)
     return f"""You are role-playing a CUSTOMER chatting with a business's website chat assistant.
 The assistant works for {business_name}.

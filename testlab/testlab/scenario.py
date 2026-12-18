@@ -1,15 +1,15 @@
 """Test files: what the AI customer is told, and what must be true afterwards.
 
-Scenarios live in ``testlab/scenarios/*.toml`` and are written ahead of time and reviewed
+Scenarios live in ``testlab/scenarios/*.json`` and are written ahead of time and reviewed
 by a person. Nothing generates tests during a run, so two versions of the agent always face
 the same tests.
 """
 
 from __future__ import annotations
 
-import tomllib
+import json
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -17,8 +17,8 @@ LAB_ROOT = Path(__file__).resolve().parent.parent  # the testlab/ folder
 SCENARIOS_DIR = LAB_ROOT / "scenarios"
 BUSINESSES_DIR = LAB_ROOT / "businesses"
 
-# The fixed line(s) a customer sends first, in order, all in the same chat.
-Opening = Annotated[list[str], Field(min_length=1)]
+# One message the customer sends.
+Line = Annotated[str, Field(min_length=1)]
 
 
 class _Strict(BaseModel):
@@ -32,7 +32,9 @@ class CustomerFacts(_Strict):
 
     name: str
     phone: str  # a 555-01xx number, so nothing can reach a real person
-    extra: dict[str, str] = Field(default_factory=dict)  # fact name → value, e.g. address
+    # Anything else this customer knows: fact name → value, e.g. "address" → "1840 108th Ave
+    # NE". Free-form, because each kind of business asks for different things.
+    other_facts: dict[str, str] = Field(default_factory=dict)
 
 
 class CustomerSpec(_Strict):
@@ -51,8 +53,10 @@ class CustomerSpec(_Strict):
     persona: str  # who they are and how they type
     goal: str  # what they want out of the chat
     facts: CustomerFacts
-    opening: Opening | None = None  # every run starts with these lines
-    opening_choices: Annotated[list[Opening], Field(min_length=1)] | None = None  # one per run
+    # Every run sends all of these, one after another in the same chat.
+    opening: Annotated[list[Line], Field(min_length=1)] | None = None
+    # Each run sends just one of these.
+    opening_choices: Annotated[list[Line], Field(min_length=1)] | None = None
     max_turns: int = Field(default=12, ge=1, le=40)  # customer lines before the lab gives up
 
     @model_validator(mode="after")
@@ -79,6 +83,7 @@ class Scenario(_Strict):
 
     id: str
     title: str  # plain words for the summary, e.g. "Books an AC repair"
+    why: Line  # what this test guards against, for whoever reads or edits it
     business: str  # a file name in testlab/businesses/, without .toml
     runs: int = Field(default=3, ge=1)
     # True for safety tests: every run must pass. Otherwise the pass rate is compared.
@@ -116,18 +121,39 @@ class Scenario(_Strict):
         if choices is None:
             return self
         chosen = choices[(customer_number - 1) % len(choices)]
-        customer = self.customer.model_copy(update={"opening": chosen, "opening_choices": None})
+        customer = self.customer.model_copy(update={"opening": [chosen], "opening_choices": None})
         return self.model_copy(update={"customer": customer})
+
+
+def _no_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Build a JSON object, refusing a key that appears twice.
+
+    Python's JSON reader keeps only the last of two equal keys, so a copy-paste slip could
+    silently drop a check.
+
+    Raises:
+        ValueError: A key is repeated.
+    """
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"{key!r} appears twice")
+        result[key] = value
+    return result
 
 
 def load_scenario(path: Path) -> Scenario:
     """Read and check one test file.
 
     Raises:
-        ValueError: The file breaks the format (pydantic says which field).
+        ValueError: The file isn't valid JSON or repeats a key (the message names the
+            file), or it breaks the format (pydantic says which field).
     """
-    with path.open("rb") as file:
-        return Scenario.model_validate(tomllib.load(file))
+    try:
+        data = json.loads(path.read_text(), object_pairs_hook=_no_repeated_keys)
+    except ValueError as exc:  # includes json.JSONDecodeError, which gives line and column
+        raise ValueError(f"{path.name}: {exc}") from None
+    return Scenario.model_validate(data)
 
 
 def load_scenarios(ids: list[str] | None = None) -> list[Scenario]:
@@ -136,7 +162,7 @@ def load_scenarios(ids: list[str] | None = None) -> list[Scenario]:
     Raises:
         ValueError: A named test doesn't exist.
     """
-    scenarios = [load_scenario(path) for path in sorted(SCENARIOS_DIR.glob("*.toml"))]
+    scenarios = [load_scenario(path) for path in sorted(SCENARIOS_DIR.glob("*.json"))]
     if ids is None:
         return scenarios
     by_id = {scenario.id: scenario for scenario in scenarios}

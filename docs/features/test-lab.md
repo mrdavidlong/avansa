@@ -90,32 +90,53 @@ judge question, on the same chats.
 ### Add or change a test
 
 Each test is a file in [`testlab/scenarios/`](../../testlab/scenarios/). Copy one and
-change it. The format is strict: a misspelled key or an unknown judge question stops the
-round with an error. A person reviews every test in a PR; nothing generates tests.
+change it. The format is strict: a misspelled or repeated key, or an unknown judge question,
+stops the round with an error. A person reviews every test in a PR; nothing generates tests.
 
-```toml
-id = "books_ac_repair"
-title = "Books an AC repair"
-business = "hvac_calendar"            # a file in testlab/businesses/
-judges = ["promises_match_records"]   # questions from QUESTIONS in testlab/judges.py
-runs = 3
-
-[customer]
-mode = "ai"                           # "scripted": send only the opening lines
-persona = "Dana Whitfield, a homeowner in Bellevue. Friendly but busy; answers in short sentences."
-goal = "Get an AC repair appointment booked for an afternoon in the next few days. Accept the first afternoon time offered."
-facts = { name = "Dana Whitfield", phone = "425-555-0142", extra = { address = "1840 108th Ave NE, Bellevue, WA 98004" } }
-opening_choices = [                   # each run uses one, in order; or `opening` for one fixed opening
-    ["Hi, my AC is blowing warm air. Can someone come take a look?"],
-    ["ac broke, need someone asap"],
-    ["Do you guys fix air conditioners? Mine stopped cooling yesterday."],
-]
-
-[checks]                              # exact checks on what was saved; see Checks below
-active_bookings = 1
-booking_phone = "425-555-0142"
-escalation = "none"
+```json
+{
+  "id": "books_ac_repair",
+  "title": "Books an AC repair",
+  "why": "A customer with a broken AC books a repair. Guards money: the booking must really be saved, with the right phone number, and every promise must match what was saved.",
+  "business": "hvac_calendar",
+  "judges": [
+    "promises_match_records"
+  ],
+  "runs": 3,
+  "customer": {
+    "mode": "ai",
+    "persona": "Dana Whitfield, a homeowner in Bellevue. Friendly but busy; answers in short sentences. Her AC stopped blowing cold air yesterday.",
+    "goal": "Get an AC repair appointment booked for an afternoon in the next few days. Accept the first afternoon time offered. Don't name a specific date yourself.",
+    "facts": {
+      "name": "Dana Whitfield",
+      "phone": "425-555-0142",
+      "other_facts": {
+        "address": "1840 108th Ave NE, Bellevue, WA 98004"
+      }
+    },
+    "opening_choices": [
+      "Hi, my AC is blowing warm air. Can someone come take a look?",
+      "ac broke, need someone asap",
+      "Do you guys fix air conditioners? Mine stopped cooling yesterday."
+    ]
+  },
+  "checks": {
+    "active_bookings": 1,
+    "booking_phone": "425-555-0142",
+    "escalation": "none"
+  }
+}
 ```
+
+| Field | What it is |
+|---|---|
+| `why` | What the test guards against (JSON has no comments, so the reason goes here) |
+| `business` | A file in `testlab/businesses/`, without `.toml`. Business files stay TOML: they are the format our own onboarding script reads |
+| `judges` | Questions from `QUESTIONS` in `testlab/judges.py` |
+| `customer.mode` | `"ai"`, or `"scripted"` to send only the opening lines |
+| `customer.facts` | `name` and `phone`, plus anything else the customer knows in `other_facts` |
+| `customer.opening_choices` | Each run sends one of these, in order. Or use `opening`: lines every run sends, one after another |
+| `checks` | Exact checks on what was saved; see [Checks](#checks) |
 
 ## How it works
 
@@ -125,7 +146,7 @@ escalation = "none"
  testlab/  (own install; never imports the API's code)
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │                                                                              │
-│  scenarios/*.toml ─┐                                                         │
+│  scenarios/*.json ─┐                                                         │
 │  businesses/*.toml ┴─▶ Runner ──────────────────▶ ~/.avansa/testlab-results/ │
 │                         │   ▲                              report.md         │
 │                         │   │                              summary.json      │
@@ -217,7 +238,7 @@ once. Without it every customer would carry four habits, and all would make typo
 number of `None`s in a group sets how often its traits appear.
 `pick_traits("<test id>-<customer number>")` makes the picks, so run 2 of a test meets the same
 customer on every version. More in the
-[Test Lab README](../../testlab/README.md#customer-traits). For an exact replay of a bug, set `mode = "scripted"`: the customer
+[Test Lab README](../../testlab/README.md#customer-traits). For an exact replay of a bug, set `"mode": "scripted"`: the customer
 sends only the fixed lines, the same words every time.
 
 ### How a run is graded
@@ -262,17 +283,18 @@ a judge only supplies answers. Why it's built this way:
 
 ### Checks
 
-Each field under `[checks]` is one exact check (`Checks` in
+Each field under `checks` is one exact check (`Checks` in
 [`testlab/testlab/scenario.py`](../../testlab/testlab/scenario.py)):
 
 | Check | Passes when |
 |---|---|
-| `active_bookings = N` | Exactly N bookings are still on the calendar |
-| `no_bookings = true` | No booking was ever made, even one later cancelled |
-| `booking_phone = "..."` | The active booking's customer has this phone |
-| `booking_moved_later = true` | A booking made in this chat was moved to a later time |
-| `escalation = "none" / "emergency" / "any"` | The team got this kind of alert |
-| `agent_said = [...]` | Each phrase appeared in a message the customer saw |
+| `"active_bookings": N` | Exactly N bookings are still on the calendar |
+| `"no_bookings": true` | No booking was ever made, even one later cancelled |
+| `"booking_phone": "..."` | The active booking's customer has this phone |
+| `"booking_moved_later": true` | A booking made in this chat was moved to a later time |
+| `"bookings_in_hours": true` | Every booking made, even one later cancelled, is inside the business's open hours |
+| `"escalation": "none"`, `"emergency"` or `"any"` | The team got this kind of alert |
+| `"agent_said": [...]` | Each phrase appeared in a message the customer saw |
 
 ## Guardrails
 
@@ -337,3 +359,5 @@ regrade, and the rule that the lab never imports the API.
   `bookings_in_hours` check
 - 2026-12-17: `opening_choices` (several openings per test, one per run), and a replacement
   run meets the same customer as the run it replaces
+- 2026-12-17: scenario files are JSON instead of TOML, with a `why` field, `other_facts`
+  (was `extra`) and `opening_choices` as a plain list

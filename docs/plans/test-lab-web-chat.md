@@ -207,8 +207,10 @@ Comparing two versions only means something if both face the same tests.
   (same test, other wording)
 ```
 
-A scenario file (TOML, like our business onboarding files). This was the draft format;
-the format as built is in [docs/features/test-lab.md](../features/test-lab.md):
+A scenario file. This was the draft format, in TOML. Since 2026-12-17 the files are JSON
+(David's choice): a future scenario editor can load and save JSON without losing anything,
+while saving TOML would lose the comments, and Python has no built-in TOML writer. The
+format as built is in [docs/features/test-lab.md](../features/test-lab.md):
 
 ```toml
 id = "books_ac_repair"

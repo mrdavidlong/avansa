@@ -235,6 +235,28 @@ def test_regrade_judges_against_the_test_as_played(tmp_path: Path) -> None:
     assert "didn't keep their test" not in regrade.table(results, "claude-opus-5-5", seconds)
 
 
+def test_regrade_reads_tests_saved_in_the_old_format(tmp_path: Path) -> None:
+    """A chat saved before 2026-12-17, whose test has "extra" facts and no "why", can still
+    be regraded, and the judge sees the customer's address."""
+    record = make_record(bookings=[booking("2026-12-15T22:30:00+00:00")])
+    saved = _books_ac_repair().model_dump(mode="json")
+    del saved["why"]
+    del saved["customer"]["opening_choices"]
+    facts = saved["customer"]["facts"]
+    facts["extra"] = facts.pop("other_facts")
+    record.scenario = saved
+    record.save(tmp_path / "runs" / "main")
+    addresses: list[str] = []
+
+    async def says_yes(question: str, record: Record, scenario: Scenario) -> Answer:
+        addresses.append(scenario.customer.facts.other_facts["address"])
+        return Answer(question=question, answer="yes", quote="q", reason="r")
+
+    results, _ = asyncio.run(regrade.regrade(tmp_path, "claude-opus-5-5", says_yes))
+    assert addresses == ["1840 108th Ave NE, Bellevue, WA 98004"]
+    assert results[0].after.outcome == "PASS"
+
+
 def test_every_test_file_survives_being_saved_in_a_record() -> None:
     """Each test, saved as JSON the way a record keeps it, reads back unchanged."""
     for scenario in load_scenarios():

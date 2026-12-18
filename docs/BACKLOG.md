@@ -436,6 +436,15 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
   The AI customer then picked "later today" and the agent moved it there. The agent did
   what was asked, but its suggestions led the customer the wrong way. Fix in the prompt
   or the reschedule flow: after "a later day", offer only days after the current booking.
+- **The agent quotes the $129 visit fee as the price of the repair** (medium). The test
+  business's facts say $129 is a diagnostic fee and that parts and labor are quoted on
+  site. In 3 of 9 booking chats on 2026-12-17 the agent said only "Furnace Repair is $129
+  and takes about 90 minutes", so the customer could expect the whole repair for $129. In
+  other chats it explains the fee correctly. Likely cause: the service list carries a bare
+  price of 129 and the explanation is only in the fact sheet. No test catches this: the
+  price judge question runs only on the install-price test. Fix: let a service's price say
+  what it covers, and add a judge question to the booking test. Prompt changes need a Test
+  Lab comparison and a Vapi redeploy.
 
 ## Next up — Group B: reliability & correctness
 
