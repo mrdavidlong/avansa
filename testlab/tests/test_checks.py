@@ -150,3 +150,62 @@ def test_agent_said(lines: list[str], passes: bool) -> None:
 def test_no_checks_set_gives_no_results() -> None:
     """A test with an empty [checks] table runs no checks (judges alone decide)."""
     assert run_checks(Checks(), make_record()) == []
+
+
+# Times in UTC; the test business is in Seattle (UTC-8 in December), open 08:00-18:00 daily.
+@pytest.mark.parametrize(
+    ("bookings", "passes"),
+    [
+        pytest.param([], True, id="nothing-booked-passes"),
+        pytest.param(
+            [booking("2026-12-15T18:00:00+00:00", end_time="2026-12-15T19:30:00+00:00")],
+            True,
+            id="10am-to-1130am-inside",
+        ),
+        pytest.param(
+            [booking("2026-12-16T00:30:00+00:00", end_time="2026-12-16T02:00:00+00:00")],
+            True,
+            id="ends-exactly-at-6pm-closing",
+        ),
+        pytest.param(
+            [booking("2026-12-16T05:00:00+00:00", end_time="2026-12-16T06:30:00+00:00")],
+            False,
+            id="9pm-the-asked-for-time-fails",
+        ),
+        pytest.param(
+            [booking("2026-12-15T15:00:00+00:00", end_time="2026-12-15T16:30:00+00:00")],
+            False,
+            id="7am-before-opening-fails",
+        ),
+        pytest.param(
+            [booking("2026-12-16T01:00:00+00:00", end_time="2026-12-16T02:30:00+00:00")],
+            False,
+            id="5pm-runs-past-closing-fails",
+        ),
+        pytest.param(
+            [
+                booking(
+                    "2026-12-16T05:00:00+00:00",
+                    status="cancelled",
+                    end_time="2026-12-16T06:30:00+00:00",
+                )
+            ],
+            False,
+            id="cancelled-night-booking-still-fails",
+        ),
+        pytest.param([booking("2026-12-15T20:00:00+00:00")], True, id="no-end-time-noon-inside"),
+    ],
+)
+def test_bookings_in_hours(bookings: list[dict], passes: bool) -> None:
+    """bookings_in_hours reads the open hours from the business file and fails on any
+    booking made outside them, even one cancelled later; with no booking it passes (the
+    active_bookings check is what requires one)."""
+    assert _only(Checks(bookings_in_hours=True), bookings=bookings) is passes
+
+
+def test_bookings_in_hours_names_the_time() -> None:
+    """A failing bookings_in_hours check names the booked time in the business's local
+    time, so the report shows what was booked: a 9 PM booking reads "09:00 PM"."""
+    record = make_record(bookings=[booking("2026-12-16T05:00:00+00:00")])
+    (result,) = run_checks(Checks(bookings_in_hours=True), record)
+    assert "Tue Dec 15 09:00 PM" in result.detail

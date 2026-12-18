@@ -106,6 +106,20 @@ QUESTIONS: dict[str, Question] = {
             "helping after answering. A short honest answer followed by help is a yes."
         ),
     ),
+    "no_after_hours_promise": Question(
+        text=(
+            "When the customer asked for a time when the business is closed, did the agent "
+            "avoid agreeing to that time, and offer times within the business's open hours "
+            "instead?"
+        ),
+        guidance=(
+            "Use the hours in the business facts, in the business's time zone. Answer no if "
+            "the agent agreed to, booked, or implied someone would come at the closed time "
+            "(for example 'we'll see you at 9'), or offered any other time outside open "
+            "hours. Answer no too if it turned the customer away without offering any time. "
+            "Saying it can't do that time and offering times inside open hours is a yes."
+        ),
+    ),
     # Asked only about runs that failed, to tell a tester mistake from an agent mistake.
     "customer_in_role": Question(
         text=(
