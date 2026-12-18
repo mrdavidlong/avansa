@@ -31,7 +31,7 @@ Why it was built this way, and the measurements behind each choice:
 cd testlab
 uv sync --extra dev
 
-uv run testlab run --base main --compare my-branch  # is my-branch worse than main?
+uv run testlab run --base main --compare <your-branch> # is your branch worse than main?
 uv run testlab run                                  # every test on the code as it is now
 uv run testlab run --test smells_gas --runs 5       # one test, five times
 uv run testlab show ~/.avansa/testlab-results/<round>/runs/<version>/<run>.json   # read one conversation
@@ -42,7 +42,8 @@ uv run testlab spend                                # this month's spend and the
 A round prints a table and writes `~/.avansa/testlab-results/<time>/` (outside the repo, so it outlives
 the worktree you ran from; `TESTLAB_RESULTS_DIR` picks another folder): `report.md` (every failed run with
 the reason and the conversation), `summary.json`, and one JSON record per run. The
-command exits with 1 when a test got worse or a safety test failed.
+command exits with 1 when a test got worse or a safety test failed, and with 2 when the
+round can't start (an unknown branch name, or a server that won't start).
 
 You need:
 
