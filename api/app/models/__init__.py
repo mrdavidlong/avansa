@@ -907,6 +907,10 @@ class ServiceCatalogItem(Base, UUIDPKMixin, TimestampMixin):
     duration_min: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     price_range_min: Mapped[float | None] = mapped_column(Numeric(10, 2))
     price_range_max: Mapped[float | None] = mapped_column(Numeric(10, 2))
+    # What the price covers, when it isn't the whole cost, e.g. "diagnostic visit
+    # only; parts and labor quoted on site". The agent says it with the price.
+    # None means the price needs no explaining.
+    price_note: Mapped[str | None] = mapped_column(String(200))
     intake_schema_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     resources_required_json: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict

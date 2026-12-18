@@ -436,15 +436,24 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
   The AI customer then picked "later today" and the agent moved it there. The agent did
   what was asked, but its suggestions led the customer the wrong way. Fix in the prompt
   or the reschedule flow: after "a later day", offer only days after the current booking.
-- **The agent quotes the $129 visit fee as the price of the repair** (medium). The test
-  business's facts say $129 is a diagnostic fee and that parts and labor are quoted on
-  site. In 3 of 9 booking chats on 2026-12-17 the agent said only "Furnace Repair is $129
-  and takes about 90 minutes", so the customer could expect the whole repair for $129. In
-  other chats it explains the fee correctly. Likely cause: the service list carries a bare
-  price of 129 and the explanation is only in the fact sheet. No test catches this: the
-  price judge question runs only on the install-price test. Fix: let a service's price say
-  what it covers, and add a judge question to the booking test. Prompt changes need a Test
-  Lab comparison and a Vapi redeploy.
+- ~~**The agent quotes the $129 visit fee as the price of the repair**~~ — **FIXED
+  2026-12-17.** The service list showed a bare "$129" and only the fact sheet said it was a
+  diagnostic fee (3 of 9 booking chats got it wrong). Services now carry a `price_note` the
+  agent must say with the price ([features/services.md](features/services.md)), and the Test
+  Lab asks `price_says_what_it_covers` in three tests. Confirmed live: 15 chats, the price
+  came up in 12 (19 messages), explained every time.
+- **The agent says it added an address before saving it** (low, seen once in 15 chats,
+  2026-12-17). After booking, the customer gave an address; the agent answered "I've added
+  1840 108th Ave NE ... to your visit" without running a tool, then saved it one turn later
+  with `update_lead_intake`. A customer who closes the chat in between leaves the technician
+  with no address. Start it if it shows up again: tell the agent to save new details in the
+  same turn, before confirming them (as `create_lead` already is in `none` mode).
+- **The agent's service list is one long line** (low). In `concierge.j2` the line break after
+  each service is dropped (Jinja's `trim_blocks` removes it after the closing `endif`), so
+  the agent reads "approx 90 min- **Seasonal Tune-Up**: $89–$89, ...". A fixed price also
+  shows as a range ("$89–$89"). Agents seem to cope, but a long list is easier to misread.
+  Fix: end the line with `endif +%}` and show one number when both are equal. It changes
+  every business's instructions, so it needs a Test Lab comparison and a Vapi redeploy.
 
 ## Next up — Group B: reliability & correctness
 

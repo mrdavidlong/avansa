@@ -55,6 +55,8 @@ const BOOKING_MODE_OPTIONS: { value: BookingMode; title: string; desc: string }[
     desc: "The AI offers real appointment slots and books them — on the built-in scheduler, optionally synced to Google Calendar.",
   },
 ];
+// Longest price note the API accepts (PriceNote in api/app/schemas).
+const PRICE_NOTE_MAX_LENGTH = 200;
 const DEFAULT_OPEN_TIME = "09:00";
 const DEFAULT_CLOSE_TIME = "17:00";
 const DEFAULT_TIMEZONE = "America/Los_Angeles";
@@ -295,12 +297,14 @@ function ServicesTab({
   const [editDuration, setEditDuration] = useState(60);
   const [editMin, setEditMin] = useState("");
   const [editMax, setEditMax] = useState("");
+  const [editNote, setEditNote] = useState("");
   const [editSkills, setEditSkills] = useState<string[]>([]);
   const [showAdd, setShowAdd] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDuration, setNewDuration] = useState(60);
   const [newMin, setNewMin] = useState("");
   const [newMax, setNewMax] = useState("");
+  const [newNote, setNewNote] = useState("");
   const [newSkills, setNewSkills] = useState<string[]>([]);
 
   function startEdit(svc: ServiceCatalogItem) {
@@ -309,6 +313,7 @@ function ServicesTab({
     setEditDuration(svc.duration_min);
     setEditMin(svc.price_range_min?.toString() ?? "");
     setEditMax(svc.price_range_max?.toString() ?? "");
+    setEditNote(svc.price_note ?? "");
     setEditSkills(svc.required_skills_json ?? []);
   }
 
@@ -328,6 +333,7 @@ function ServicesTab({
         duration_min: editDuration,
         price_range_min: editMin ? parseFloat(editMin) : null,
         price_range_max: editMax ? parseFloat(editMax) : null,
+        price_note: editNote.trim() || null,
         required_skills_json: editSkills,
       });
       setServices((prev) => {
@@ -366,6 +372,7 @@ function ServicesTab({
         duration_min: newDuration,
         price_range_min: newMin ? parseFloat(newMin) : null,
         price_range_max: newMax ? parseFloat(newMax) : null,
+        price_note: newNote.trim() || null,
         required_skills_json: newSkills,
       });
       setServices((prev) => {
@@ -377,6 +384,7 @@ function ServicesTab({
       setNewDuration(60);
       setNewMin("");
       setNewMax("");
+      setNewNote("");
       setNewSkills([]);
       setShowAdd(false);
       await afterMutation();
@@ -406,7 +414,9 @@ function ServicesTab({
           Each service&apos;s duration sets how long the appointment blocks on the
           calendar when booking mode is &ldquo;Book on a calendar.&rdquo; &ldquo;Who can
           do it&rdquo; limits which staff the AI books: only people with every selected
-          skill. Leave it empty and anyone can.
+          skill. Leave it empty and anyone can. If a price isn&apos;t the whole cost, say
+          what it covers (for example &ldquo;diagnostic visit only; parts and labor quoted
+          on site&rdquo;) and the AI will tell customers whenever it gives that price.
         </p>
       </CardHeader>
       <CardContent className="p-0">
@@ -459,6 +469,15 @@ function ServicesTab({
                         className="w-20 rounded border border-slate-300 px-2 py-1 text-sm"
                       />
                     </div>
+                    <textarea
+                      rows={2}
+                      value={editNote}
+                      onChange={(e) => setEditNote(e.target.value)}
+                      maxLength={PRICE_NOTE_MAX_LENGTH}
+                      placeholder="What it covers (optional)"
+                      aria-label="What the price covers"
+                      className="mt-1.5 w-full min-w-[14rem] rounded border border-slate-300 px-2 py-1 text-sm"
+                    />
                   </td>
                   <td className="px-5 py-2">
                     <SkillPicker
@@ -493,6 +512,9 @@ function ServicesTab({
                     {svc.price_range_min != null && svc.price_range_max != null
                       ? `$${svc.price_range_min}–$${svc.price_range_max}`
                       : "—"}
+                    {svc.price_note && (
+                      <div className="mt-0.5 text-xs text-slate-500">{svc.price_note}</div>
+                    )}
                   </td>
                   <td className="px-5 py-3 text-slate-600">
                     {(svc.required_skills_json ?? []).length === 0 ? (
@@ -568,6 +590,15 @@ function ServicesTab({
                       className="w-20 rounded border border-slate-300 px-2 py-1 text-sm"
                     />
                   </div>
+                  <textarea
+                    rows={2}
+                    value={newNote}
+                    onChange={(e) => setNewNote(e.target.value)}
+                    maxLength={PRICE_NOTE_MAX_LENGTH}
+                    placeholder="What it covers (optional)"
+                    aria-label="What the price covers"
+                    className="mt-1.5 w-full min-w-[14rem] rounded border border-slate-300 px-2 py-1 text-sm"
+                  />
                 </td>
                 <td className="px-5 py-2">
                   <SkillPicker options={skillOptions} selected={newSkills} onChange={setNewSkills} />

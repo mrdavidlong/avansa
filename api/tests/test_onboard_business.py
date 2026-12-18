@@ -111,6 +111,14 @@ def test_default_calendar_mode_still_needs_a_provider() -> None:
             "price_max is below price_min",
         ),
         ({"services": [{"name": "Bay", "duration_min": 60, "price_max": 50}]}, "needs a price_min"),
+        (
+            {"services": [{"name": "Bay", "duration_min": 60, "price_note": ""}]},
+            "at least 1 character",
+        ),
+        (
+            {"services": [{"name": "Bay", "duration_min": 60, "price_note": "one\ntwo"}]},
+            "should match pattern",
+        ),
         ({"services": [{"name": "Bay", "duration_min": 0}]}, "greater than 0"),
         (
             {
@@ -137,6 +145,8 @@ def test_default_calendar_mode_still_needs_a_provider() -> None:
         "empty-catalog",
         "inverted-price-range",
         "price-max-without-min",
+        "blank-price-note",
+        "two-line-price-note",
         "zero-duration",
         "duplicate-service",
         "display-formatted-phone",
@@ -474,6 +484,31 @@ async def test_seed_sets_spec_required_skills_and_keeps_owner_choices(
     await db.commit()
     await db.refresh(exam)
     assert exam.required_skills_json == ["glaucoma"]
+
+
+async def test_seed_sets_spec_price_note_and_keeps_the_owners(db: AsyncSession) -> None:
+    """A spec service's price_note is saved. A service whose spec has none keeps the note
+    the owner later wrote in Settings when the spec is re-run."""
+    spec = BusinessSpec.model_validate(
+        _minimal_spec(
+            services=[
+                {"name": "Repair", "duration_min": 90, "price_min": 129, "price_note": "visit fee"},
+                {"name": "Tune-Up", "duration_min": 60},
+            ]
+        )
+    )
+    await seed_business_records(db, spec)
+    await db.commit()
+    repair = await db.get(ServiceCatalogItem, spec.service_id(spec.services[0]))
+    tune_up = await db.get(ServiceCatalogItem, spec.service_id(spec.services[1]))
+    assert (repair.price_note, tune_up.price_note) == ("visit fee", None)
+
+    tune_up.price_note = "filters extra"  # the owner's words in Settings
+    await db.commit()
+    await seed_business_records(db, spec)
+    await db.commit()
+    await db.refresh(tune_up)
+    assert tune_up.price_note == "filters extra"
 
 
 async def test_seed_replaces_changed_fact_sheet(db: AsyncSession) -> None:

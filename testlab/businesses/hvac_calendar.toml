@@ -42,6 +42,7 @@ name = "AC Repair"
 duration_min = 90
 price_min = 129.00
 price_max = 129.00
+price_note = "diagnostic visit only; parts and labor are quoted on site"
 intake_questions = ["issue_description", "system_age"]
 
 [[services]]
@@ -49,6 +50,7 @@ name = "Furnace Repair"
 duration_min = 90
 price_min = 129.00
 price_max = 129.00
+price_note = "diagnostic visit only; parts and labor are quoted on site"
 intake_questions = ["issue_description", "system_age"]
 
 [[services]]

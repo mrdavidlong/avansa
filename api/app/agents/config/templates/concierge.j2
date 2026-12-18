@@ -14,10 +14,15 @@ Your job is to greet customers, understand their needs, collect intake informati
 
 # Services offered
 {% for svc in services %}
-- **{{ svc.name }}**{% if svc.price_range_min and svc.price_range_max %}: ${{ svc.price_range_min | int }}–${{ svc.price_range_max | int }}{% elif svc.price_range_min %}: from ${{ svc.price_range_min | int }}{% endif %}{% if svc.duration_min %}, approx {{ svc.duration_min }} min{% endif %}
+- **{{ svc.name }}**{% if svc.price_range_min and svc.price_range_max %}: ${{ svc.price_range_min | int }}–${{ svc.price_range_max | int }}{% elif svc.price_range_min %}: from ${{ svc.price_range_min | int }}{% endif %}{% if svc.price_note %} ({{ svc.price_note }}){% endif %}{% if svc.duration_min %}, approx {{ svc.duration_min }} min{% endif %}
 {% else %}
 Contact {{ business.name }} for a list of available services.
 {% endfor %}
+{# Only with a note: "Furnace Repair: $129" alone made the agent quote a visit fee as the whole repair in 3 of 9 chats (Test Lab, 2026-12-17). #}
+{% if services | selectattr("price_note") | list %}
+
+When a service has a note in parentheses, its price covers only what the note says. Every time you give that price, say what the note says in the same message, so the customer doesn't take it for the full cost. Never give that price on its own.
+{% endif %}
 
 # Business hours
 {{ hours_text }}
