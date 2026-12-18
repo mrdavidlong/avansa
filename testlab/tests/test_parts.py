@@ -18,6 +18,7 @@ from testlab import cli, costs, runner, settings
 from testlab.connectors import avansa
 from testlab.connectors.avansa import Snapshot, changes_between
 from testlab.customer import STOP_TOKEN, Customer, Exchange, is_sign_off
+from testlab.errors import RoundRefusedError
 from testlab.judges import JudgeError, parse_answer
 from testlab.runner import Version
 from testlab.scenario import LAB_ROOT, load_scenario, load_scenarios
@@ -277,7 +278,7 @@ def test_monthly_spend_and_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv(costs.CAP_ENV, "5")
     assert costs.spent_this_month() == pytest.approx(4.0)
     costs.check_budget(planned_runs=10)  # 4 + 0.10 fits under 5
-    with pytest.raises(SystemExit, match="cap"):
+    with pytest.raises(RoundRefusedError, match="cap"):
         costs.check_budget(planned_runs=200)  # 4 + 2.00 doesn't
 
 
@@ -428,15 +429,59 @@ def test_round_checks_every_version_before_starting(
     assert f'"{bad}"' in str(caught.value)
 
 
-def test_cli_prints_setup_failures_without_a_traceback(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            avansa.ConnectorError("the API for main exited; see server-main.log"),
+            id="server-wont-start",
+        ),
+        pytest.param(
+            RoundRefusedError("Not starting: $9.90 spent this month ..."), id="refused-round"
+        ),
+    ],
+)
+def test_cli_prints_startup_failures_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], error: Exception
 ) -> None:
-    """A setup failure during the round (here, a server that won't start) prints one
+    """A round that can't start, whether setup failed or the round was refused, prints one
     "testlab: ..." line and exits 2, apart from 1 which means a test got worse."""
 
     async def failing_round(**_kwargs: Any) -> None:
-        raise avansa.ConnectorError("the API for main exited; see server-main.log")
+        raise error
 
     monkeypatch.setattr(cli, "run_round", failing_round)
     assert cli.main(["run", "--base", "main"]) == cli.CANT_RUN == 2
-    assert capsys.readouterr().err == "testlab: the API for main exited; see server-main.log\n"
+    assert capsys.readouterr().err == f"testlab: {error}\n"
+
+
+@pytest.mark.parametrize(
+    ("options", "signed_in", "message"),
+    [
+        pytest.param({"test_ids": ["no_such_test"]}, True, "no_such_test", id="unknown-test"),
+        pytest.param({"sabotage": "no_such_patch"}, True, "no_such_patch", id="unknown-sabotage"),
+        pytest.param({}, False, "signed in", id="judges-not-signed-in"),
+    ],
+)
+def test_round_refusals_raise_cant_start(
+    monkeypatch: pytest.MonkeyPatch, options: dict[str, Any], signed_in: bool, message: str
+) -> None:
+    """Each check that refuses a round raises RoundRefusedError (so the CLI exits 2, not 1) with
+    the reason, and nothing is started. Table: the option that's wrong, whether the judges
+    are signed in, and a word the message must contain."""
+
+    def must_not_run(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("the round started anyway")
+
+    monkeypatch.setattr(runner.claude_code, "is_signed_in", lambda: signed_in)
+    monkeypatch.setattr(runner.costs, "check_budget", lambda planned_runs: None)
+    monkeypatch.setattr(runner.avansa, "start_postgres", must_not_run)
+    arguments: dict[str, Any] = {
+        "compare_label": "HEAD",
+        "base_label": None,
+        "test_ids": None,
+        "runs": None,
+        "sabotage": None,
+    }
+    with pytest.raises(RoundRefusedError, match=message):
+        asyncio.run(runner.run_round(**(arguments | options)))

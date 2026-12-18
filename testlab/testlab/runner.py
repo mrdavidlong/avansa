@@ -21,6 +21,7 @@ import openai
 from testlab import claude_code, costs, judges
 from testlab.connectors import avansa
 from testlab.customer import CUSTOMER_MODEL, Customer, Exchange, pick_traits, uses_claude_code
+from testlab.errors import RoundRefusedError
 from testlab.judges import Answer
 from testlab.record import Record, Turn
 from testlab.scenario import LAB_ROOT, Scenario, business_file, load_scenarios
@@ -219,12 +220,16 @@ async def run_round(
         judge_model: The Claude model that answers the judge questions.
 
     Raises:
+        RoundRefusedError: An unknown test or sabotage patch, the judges' subscription isn't signed
+            in, or the round would pass the cap.
         ConnectorError: A version names no commit (checked before anything starts), or
             Postgres or a server failed to start.
-        SystemExit: The judges' subscription isn't signed in, or the round would pass the cap.
     """
     started = datetime.now().astimezone()
-    scenarios = load_scenarios(test_ids)
+    try:
+        scenarios = load_scenarios(test_ids)
+    except ValueError as exc:  # an unknown test id, or a test file that doesn't parse
+        raise RoundRefusedError(str(exc)) from None
     if runs is not None:
         scenarios = [scenario.model_copy(update={"runs": runs}) for scenario in scenarios]
     versions = [Version(compare_label, sabotage)]
@@ -239,10 +244,12 @@ async def run_round(
         avansa.resolve_version(version.label)
     planned_runs = sum(scenario.runs for scenario in scenarios) * len(versions)
     if not claude_code.is_signed_in():
-        raise SystemExit("The judges need the claude CLI signed in to a Claude subscription.")
+        raise RoundRefusedError(
+            "The judges need the claude CLI signed in to a Claude subscription."
+        )
     costs.check_budget(planned_runs)
     if sabotage and not (SABOTAGE_DIR / f"{sabotage}.patch").exists():
-        raise SystemExit(f"no sabotage patch named {sabotage!r} in {SABOTAGE_DIR}")
+        raise RoundRefusedError(f"no sabotage patch named {sabotage!r} in {SABOTAGE_DIR}")
 
     folder = results_dir() / started.strftime("%Y-%m-%dT%H%M%S")
     budget = _Budget()

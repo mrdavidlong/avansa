@@ -16,6 +16,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from testlab.errors import RoundRefusedError
+
 DEFAULT_LOG = Path.home() / ".avansa" / "eval-costs.jsonl"
 LOG_PATH_ENV = "AVANSA_EVAL_COST_LOG"  # points the log elsewhere; the unit tests use it
 CAP_ENV = "TESTLAB_MONTHLY_CAP_USD"
@@ -96,12 +98,12 @@ def check_budget(planned_runs: int) -> None:
     """Stop before a round that could pass the monthly cap.
 
     Raises:
-        SystemExit: Spent so far plus the round's estimate is over the cap.
+        RoundRefusedError: Spent so far plus the round's estimate is over the cap.
     """
     spent, cap = spent_this_month(), monthly_cap()
     estimate = planned_runs * ESTIMATED_USD_PER_RUN
     if spent + estimate > cap:
-        raise SystemExit(
+        raise RoundRefusedError(
             f"Not starting: ${spent:.2f} spent this month + about ${estimate:.2f} for this round "
             f"would pass the ${cap:.2f} cap ({CAP_ENV} changes it)."
         )

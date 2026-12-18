@@ -20,6 +20,7 @@ from pathlib import Path
 from testlab import costs, regrade
 from testlab.connectors.avansa import ConnectorError
 from testlab.customer import CUSTOMER_MODEL
+from testlab.errors import RoundRefusedError
 from testlab.judges import JUDGE_MODEL
 from testlab.report import BLOCKING, show, summary, write_report
 from testlab.runner import run_round
@@ -104,9 +105,9 @@ def main(argv: list[str] | None = None) -> int:
                 judge_model=arguments.judge_model,
             )
         )
-    except ConnectorError as exc:
-        # A setup failure (git, Postgres, a server that won't start) already says what went
-        # wrong and where its log is; a traceback would only bury that line.
+    except (RoundRefusedError, ConnectorError) as exc:
+        # A refused round or a setup failure (git, Postgres, a server that won't start)
+        # already says what went wrong and where its log is; a traceback would bury it.
         print(f"testlab: {exc}", file=sys.stderr)
         return CANT_RUN
     write_report(result)
