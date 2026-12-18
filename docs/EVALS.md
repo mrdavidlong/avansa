@@ -57,7 +57,7 @@ a prompt change) can be compared side by side, with regressions in red.
 *outside*: it starts a real copy of the API at any commit, chats through the widget's
 own endpoints as an AI customer, and reads what was saved after every reply. Its job is
 the pre-merge question "is this branch worse than main?" (`testlab run --base main
---compare my-branch`). It never imports `app`. It costs about a quarter of a cent a run (only the
+--compare <your-branch>`). It never imports `app`. It costs about a quarter of a cent a run (only the
 agent's own model calls): its AI customer and judges run free on the Claude
 subscription. How it works: `docs/features/test-lab.md`; quick reference:
 `testlab/README.md`; decisions: `docs/plans/test-lab-web-chat.md`. The `api/evals/` end-to-end evals stay as they are

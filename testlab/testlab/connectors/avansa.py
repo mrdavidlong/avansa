@@ -109,11 +109,17 @@ def resolve_version(label: str) -> tuple[str, str | None]:
         (commit, warning). The warning says when new, untracked files are left out of ".".
 
     Raises:
-        ConnectorError: The label names no commit.
+        ConnectorError: The label names no commit; the message says so in plain words,
+            since the usual cause is a mistyped or placeholder branch name.
     """
     root = repo_root()
     if label != ".":
-        return _git("rev-parse", "--verify", f"{label}^{{commit}}", cwd=root), None
+        try:
+            return _git("rev-parse", "--verify", f"{label}^{{commit}}", cwd=root), None
+        except ConnectorError:
+            raise ConnectorError(
+                f'no branch, tag or commit called "{label}" ("git branch" lists the branches)'
+            ) from None
     # `git stash create` makes a commit of the uncommitted changes without touching the
     # working copy; it prints nothing when there are none.
     commit = _git("stash", "create", cwd=root) or _git("rev-parse", "HEAD", cwd=root)

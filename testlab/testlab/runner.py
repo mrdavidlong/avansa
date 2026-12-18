@@ -219,6 +219,8 @@ async def run_round(
         judge_model: The Claude model that answers the judge questions.
 
     Raises:
+        ConnectorError: A version names no commit (checked before anything starts), or
+            Postgres or a server failed to start.
         SystemExit: The judges' subscription isn't signed in, or the round would pass the cap.
     """
     started = datetime.now().astimezone()
@@ -231,6 +233,10 @@ async def run_round(
         # Comparing a version with itself (the noise check) still needs two names.
         versions[0].second_copy = versions[0].name == base.name
         versions.insert(0, base)
+    # Check every name before starting anything: starting the first server takes about
+    # 10 s, too long to wait only to learn the second name was mistyped.
+    for version in versions:
+        avansa.resolve_version(version.label)
     planned_runs = sum(scenario.runs for scenario in scenarios) * len(versions)
     if not claude_code.is_signed_in():
         raise SystemExit("The judges need the claude CLI signed in to a Claude subscription.")

@@ -1,7 +1,7 @@
 """The ``testlab`` command.
 
 testlab run                                 # every test on the current code
-testlab run --base main --compare my-branch # is my-branch worse than main?
+testlab run --base main --compare feat/x    # is branch feat/x worse than main?
 testlab run --test smells_gas --runs 5      # one test, five times
 testlab run --sabotage fake_booking         # prove the lab catches a known bug
 testlab run --customer-model claude-opus-5-5 --judge-model claude-opus-5-5
@@ -18,10 +18,15 @@ import sys
 from pathlib import Path
 
 from testlab import costs, regrade
+from testlab.connectors.avansa import ConnectorError
 from testlab.customer import CUSTOMER_MODEL
 from testlab.judges import JUDGE_MODEL
 from testlab.report import BLOCKING, show, summary, write_report
 from testlab.runner import run_round
+
+# Exit code when the round couldn't start (a bad option or a setup failure), kept apart from
+# 1 (a test got worse) so a merge gate can tell a broken setup from a failed test.
+CANT_RUN = 2
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -86,18 +91,24 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if arguments.runs is not None and arguments.runs < 1:
         print("--runs must be at least 1", file=sys.stderr)
-        return 2
-    result = asyncio.run(
-        run_round(
-            compare_label=arguments.compare,
-            base_label=arguments.base,
-            test_ids=arguments.tests,
-            runs=arguments.runs,
-            sabotage=arguments.sabotage,
-            customer_model=arguments.customer_model,
-            judge_model=arguments.judge_model,
+        return CANT_RUN
+    try:
+        result = asyncio.run(
+            run_round(
+                compare_label=arguments.compare,
+                base_label=arguments.base,
+                test_ids=arguments.tests,
+                runs=arguments.runs,
+                sabotage=arguments.sabotage,
+                customer_model=arguments.customer_model,
+                judge_model=arguments.judge_model,
+            )
         )
-    )
+    except ConnectorError as exc:
+        # A setup failure (git, Postgres, a server that won't start) already says what went
+        # wrong and where its log is; a traceback would only bury that line.
+        print(f"testlab: {exc}", file=sys.stderr)
+        return CANT_RUN
     write_report(result)
     print(summary(result))
     return 1 if any(outcome.status in BLOCKING for outcome in result.outcomes) else 0

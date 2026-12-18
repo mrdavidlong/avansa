@@ -14,7 +14,8 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from testlab import costs, settings
+from testlab import cli, costs, runner, settings
+from testlab.connectors import avansa
 from testlab.connectors.avansa import Snapshot, changes_between
 from testlab.customer import STOP_TOKEN, Customer, Exchange, is_sign_off
 from testlab.judges import JudgeError, parse_answer
@@ -371,3 +372,71 @@ def test_results_dir(
 def test_default_results_dir_is_outside_the_repo() -> None:
     """The default folder is not inside the checkout, so removing a worktree keeps it."""
     assert not settings.DEFAULT_RESULTS_DIR.is_relative_to(settings.repo_root())
+
+
+# ── Mistyped versions ─────────────────────────────────────────────────────────────────
+
+
+def test_known_version_resolves_to_a_commit() -> None:
+    """A name git knows ("HEAD" always exists, even in CI's shallow checkout) comes back as
+    its full commit id, with no warning."""
+    commit, warning = avansa.resolve_version("HEAD")
+    assert re.fullmatch(r"[0-9a-f]{40}", commit)
+    assert warning is None
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        pytest.param("my-branch", id="docs-placeholder"),
+        pytest.param("feat/no-such-thing", id="branch-with-slash"),
+    ],
+)
+def test_unknown_version_says_so_plainly(label: str) -> None:
+    """A name git doesn't know: the error names it and points at "git branch", instead of
+    passing on git's "Needed a single revision"."""
+    with pytest.raises(avansa.ConnectorError) as caught:
+        avansa.resolve_version(label)
+    assert str(caught.value) == (
+        f'no branch, tag or commit called "{label}" ("git branch" lists the branches)'
+    )
+
+
+@pytest.mark.parametrize(
+    ("base", "compare", "bad"),
+    [
+        pytest.param("main-but-mistyped", ".", "main-but-mistyped", id="bad-base"),
+        pytest.param("HEAD", "my-branch", "my-branch", id="bad-compare-after-good-base"),
+    ],
+)
+def test_round_checks_every_version_before_starting(
+    monkeypatch: pytest.MonkeyPatch, base: str, compare: str, bad: str
+) -> None:
+    """A round with one unknown version name stops with the plain "no branch..." error
+    before it checks the judges' sign-in or starts Postgres or any server."""
+
+    def must_not_run(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("the round went on past a bad version name")
+
+    monkeypatch.setattr(runner.claude_code, "is_signed_in", must_not_run)
+    monkeypatch.setattr(runner.avansa, "start_postgres", must_not_run)
+    round_ = runner.run_round(
+        compare_label=compare, base_label=base, test_ids=None, runs=None, sabotage=None
+    )
+    with pytest.raises(avansa.ConnectorError) as caught:
+        asyncio.run(round_)
+    assert f'"{bad}"' in str(caught.value)
+
+
+def test_cli_prints_setup_failures_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A setup failure during the round (here, a server that won't start) prints one
+    "testlab: ..." line and exits 2, apart from 1 which means a test got worse."""
+
+    async def failing_round(**_kwargs: Any) -> None:
+        raise avansa.ConnectorError("the API for main exited; see server-main.log")
+
+    monkeypatch.setattr(cli, "run_round", failing_round)
+    assert cli.main(["run", "--base", "main"]) == cli.CANT_RUN == 2
+    assert capsys.readouterr().err == "testlab: the API for main exited; see server-main.log\n"

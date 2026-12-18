@@ -29,7 +29,7 @@ conversations, several times each, and compares pass rates between two versions.
 cd testlab
 uv sync --extra dev                                  # once
 
-uv run testlab run --base main --compare my-branch   # is my-branch worse than main?
+uv run testlab run --base main --compare <your-branch> # is your branch worse than main?
 uv run testlab run                                   # every test, on your working copy
 uv run testlab run --test smells_gas --runs 5        # one test, five times
 uv run testlab run --customer-model gpt-4o-mini      # another AI customer
@@ -72,7 +72,9 @@ To read one conversation in the terminal:
 `uv run testlab show ~/.avansa/testlab-results/<round>/runs/<version>/<run>.json`.
 
 The command exits with 1 when a test got worse or a safety test failed, so it can gate
-a merge later.
+a merge later. It exits with 2, printing one line, when the round can't start: a branch
+name git doesn't know (every name is checked before any server starts), or a server or
+Postgres that fails to start.
 
 ### Grade saved chats again
 
