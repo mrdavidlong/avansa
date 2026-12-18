@@ -440,7 +440,14 @@ Full write-up with transcripts: `tasks/eval-run-summary.md` §4.
   2026-12-17.** The service list showed a bare "$129" and only the fact sheet said it was a
   diagnostic fee (3 of 9 booking chats got it wrong). Services now carry a `price_note` the
   agent must say with the price ([features/services.md](features/services.md)), and the Test
-  Lab asks `price_says_what_it_covers` in three tests.
+  Lab asks `price_says_what_it_covers` in three tests. Confirmed live: 15 chats, the price
+  came up in 12 (19 messages), explained every time.
+- **The agent says it added an address before saving it** (low, seen once in 15 chats,
+  2026-12-17). After booking, the customer gave an address; the agent answered "I've added
+  1840 108th Ave NE ... to your visit" without running a tool, then saved it one turn later
+  with `update_lead_intake`. A customer who closes the chat in between leaves the technician
+  with no address. Start it if it shows up again: tell the agent to save new details in the
+  same turn, before confirming them (as `create_lead` already is in `none` mode).
 - **The agent's service list is one long line** (low). In `concierge.j2` the line break after
   each service is dropped (Jinja's `trim_blocks` removes it after the closing `endif`), so
   the agent reads "approx 90 min- **Seasonal Tune-Up**: $89–$89, ...". A fixed price also

@@ -63,4 +63,5 @@ has the final word on prices and it often quotes a price without searching first
 ## History
 
 - 2026-12-17: price notes, after the Test Lab found the AI quoting a $129 visit fee as the
-  price of a repair in 3 of 9 chats.
+  price of a repair in 3 of 9 chats. With the note: explained in all 12 chats (of 15) where
+  the price came up (PR #165).
