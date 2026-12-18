@@ -17,7 +17,7 @@ Each run's customer also gets a few traits (CUSTOMER_TRAITS): how long its messa
 whether it makes typos, its mood, whether it volunteers details. Temperature can't give that
 variety: Claude models take no temperature setting, and on gpt-4o-mini a higher one changes
 wording, not behavior, while making the customer drift off its goal. The traits are picked
-from the test and the run number, so run 2 of a test meets the same customer on every
+from the test and the customer number, so customer 2 of a test is the same on every
 version and in every round, and the record saves them.
 
 The prompt is adapted from api/evals/simulator.py, which taught us when it stops too late.
@@ -104,8 +104,8 @@ def pick_traits(seed: str) -> list[str]:
     same seed always gives the same list, on any machine.
 
     Args:
-        seed: Any text; the lab uses "<test id>-<run number>" so a run meets the same
-            customer on every version and in every round.
+        seed: Any text; the lab uses "<test id>-<customer number>", so customer 2 of a
+            test is the same on every version and in every round.
 
     Returns:
         The chosen traits in group order, leaving out the plain (None) choices; can be empty.
@@ -223,7 +223,7 @@ def chat_as_text(greeting: str, history: list[Exchange]) -> str:
 class Customer:
     """Plays one scenario's customer for one run."""
 
-    scenario: Scenario
+    scenario: Scenario  # with its opening already chosen (Scenario.for_customer)
     business_name: str
     model: str = CUSTOMER_MODEL  # who plays the customer; see the module docstring
     traits: list[str] = field(default_factory=list)  # this run's traits (pick_traits)
@@ -231,6 +231,16 @@ class Customer:
     ask_claude: AskClaude = claude_code.ask  # injected in tests
     usd: float = 0.0  # what this customer's API calls cost so far (Claude Code calls are free)
     _sent: int = field(default=0, init=False)  # how many lines it has sent
+
+    def __post_init__(self) -> None:
+        """Refuse a test whose opening wasn't chosen.
+
+        Raises:
+            ValueError: Without this, the AI would make up its own first line and the run
+                would quietly test something else.
+        """
+        if self.scenario.customer.opening is None:
+            raise ValueError(f"{self.scenario.id}: choose an opening first (for_customer)")
 
     def _client(self) -> AsyncOpenAI:
         if self.client is None:
@@ -254,9 +264,10 @@ class Customer:
         spec = self.scenario.customer
         if self._sent >= spec.max_turns:
             return None
+        opening = spec.opening or []  # never empty here: __post_init__ checked it
         line: str | None
-        if self._sent < len(spec.opening):
-            line = spec.opening[self._sent]
+        if self._sent < len(opening):
+            line = opening[self._sent]
         elif spec.mode == "scripted" or signed_off(history):
             return None
         else:

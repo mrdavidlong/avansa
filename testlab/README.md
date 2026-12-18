@@ -24,6 +24,8 @@ Why it was built this way, and the measurements behind each choice:
   test's persona, such as short messages, typos or a hurried mood. Run 2 of a test always
   gets the same traits, so both versions meet the same customer. How they're picked:
   [Customer traits](#customer-traits).
+- **Opening**: the fixed line or lines the customer sends first. A test can list several,
+  and each run uses one: [Openings](#openings).
 
 ## Run it
 
@@ -99,7 +101,8 @@ skeptical and answers with a question: a terse, skeptical customer with no typos
 - **The odds:** the number of `None`s in a group sets how often its traits appear. Add a
   `None` to make them rarer, remove one to make them more common. Where `None` sits
   doesn't matter.
-- **Same customer every time:** the picks are seeded with the test and run number, so run
+- **Same customer every time:** the picks are seeded with the test and customer number
+  (the run number, unless the run [replaces an invalid one](#openings)), so run
   2 of a test meets the same customer on every version and in every round. Reordering a
   group keeps the odds but changes which run gets which trait, so don't compare rounds
   from before and after a reorder.
@@ -113,6 +116,35 @@ skeptical and answers with a question: a terse, skeptical customer with no typos
 
 Why traits and not temperature: Claude models take no temperature setting, and on
 gpt-4o-mini a higher one changes wording, not behavior.
+
+### Openings
+
+People write the openings; the AI never makes one up during a run. That keeps the test on
+its subject and gives both versions the same first message. A test sets one of these:
+
+- `opening`: every run starts with these lines, sent one after another in the same chat.
+  For tests where the exact words matter, such as the gas smell.
+- `opening_choices`: a list of openings. Each run uses **one**, in order, starting over at
+  the end of the list.
+
+```toml
+opening_choices = [
+    ["Hi, my AC is blowing warm air. Can someone come take a look?"],     # runs 1, 4, 7...
+    ["ac broke, need someone asap"],                                      # runs 2, 5, 8...
+    ["Do you guys fix air conditioners? Mine stopped cooling yesterday."],  # runs 3, 6, 9...
+]
+```
+
+Each choice has its own brackets because it can be more than one line. Play at least as many
+runs as there are choices, or the last ones are never used.
+
+**When a run is invalid,** its replacement gets a new run number but meets the same
+customer: same opening, same traits. If run 2 breaks, run 4 replaces it and still opens
+with "ac broke, need someone asap". The record's `customer_number` says which customer a
+run met. The 10 extra runs after a small drop meet the next 10 customers on both versions.
+
+Adding, removing or reordering choices changes which run gets which opening, so don't
+compare rounds from before and after.
 
 ## What it costs
 
@@ -216,8 +248,8 @@ fails, and "unknown" fails marked unsure, so a person looks. Before a failure co
 Copy a file in `scenarios/` and change it. The format is checked strictly: a misspelled
 key or an unknown judge question stops the round with an error, never silently skips.
 
-- `[customer]`: who the AI customer plays, its goal, its facts, and its fixed opening
-  lines. With `mode = "scripted"` it sends only those lines.
+- `[customer]`: who the AI customer plays, its goal, its facts, and its
+  [opening](#openings). With `mode = "scripted"` it sends only those lines.
 - `[checks]`: exact, free checks on what was saved and shown, listed in
   `testlab/scenario.py` ([examples](#code-checks-exact-and-free)).
 - `judges`: questions from `QUESTIONS` in `testlab/judges.py`

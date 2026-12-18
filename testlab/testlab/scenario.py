@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 LAB_ROOT = Path(__file__).resolve().parent.parent  # the testlab/ folder
 SCENARIOS_DIR = LAB_ROOT / "scenarios"
 BUSINESSES_DIR = LAB_ROOT / "businesses"
+
+# The fixed line(s) a customer sends first, in order, all in the same chat.
+Opening = Annotated[list[str], Field(min_length=1)]
 
 
 class _Strict(BaseModel):
@@ -38,14 +41,25 @@ class CustomerSpec(_Strict):
     ``mode = "ai"``: the fixed ``opening`` lines go first, then the AI customer carries on
     in character. ``mode = "scripted"``: only the ``opening`` lines are sent, so every run
     says exactly the same words (for replaying a bug).
+
+    A test sets one of two fields: ``opening`` when every run must start with the same
+    words, or ``opening_choices`` to start different runs differently, since real customers
+    word the same request in many ways. A run uses one choice (Scenario.for_customer).
     """
 
     mode: Literal["ai", "scripted"] = "ai"
     persona: str  # who they are and how they type
     goal: str  # what they want out of the chat
     facts: CustomerFacts
-    opening: list[str] = Field(min_length=1)  # fixed lines, sent first, in order
+    opening: Opening | None = None  # every run starts with these lines
+    opening_choices: Annotated[list[Opening], Field(min_length=1)] | None = None  # one per run
     max_turns: int = Field(default=12, ge=1, le=40)  # customer lines before the lab gives up
+
+    @model_validator(mode="after")
+    def _one_kind_of_opening(self) -> CustomerSpec:
+        if (self.opening is None) == (self.opening_choices is None):
+            raise ValueError("set exactly one of opening and opening_choices")
+        return self
 
 
 class Checks(_Strict):
@@ -83,6 +97,27 @@ class Scenario(_Strict):
         if unknown:
             raise ValueError(f"{self.id}: unknown judge question(s) {unknown}")
         return self
+
+    def for_customer(self, customer_number: int) -> Scenario:
+        """This test as one customer plays it: with its opening chosen.
+
+        The choices are taken in order and start over at the end of the list (with three,
+        customer 4 gets the first again). It isn't random, so customer 2 opens with the
+        same words on every version and in every round.
+
+        Args:
+            customer_number: Which customer of this test, from 1.
+
+        Returns:
+            A copy whose ``opening`` is the chosen one and whose ``opening_choices`` is
+            None; the test itself when it has a single fixed opening.
+        """
+        choices = self.customer.opening_choices
+        if choices is None:
+            return self
+        chosen = choices[(customer_number - 1) % len(choices)]
+        customer = self.customer.model_copy(update={"opening": chosen, "opening_choices": None})
+        return self.model_copy(update={"customer": customer})
 
 
 def load_scenario(path: Path) -> Scenario:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -115,17 +116,25 @@ async def play(
     version: Version,
     scenario: Scenario,
     run_number: int,
+    customer_number: int,
     customer_model: str = CUSTOMER_MODEL,
 ) -> Record:
     """Play one test once: new business, chat until the customer is done, read everything.
 
-    ``customer_model`` plays the customer (see testlab.customer). Anything that goes wrong
-    outside the agent's control (the API erroring, the customer model failing) makes the
-    record invalid, with the reason; it never raises.
+    Anything that goes wrong outside the agent's control (the API erroring, the customer
+    model failing) makes the record invalid, with the reason; it doesn't raise for those.
+
+    Args:
+        scenario: The test, with its opening already chosen (Scenario.for_customer).
+        run_number: Names the run; unique per test and version.
+        customer_number: Which customer of the test this is; it decides the traits. The
+            same as ``run_number`` unless this run replaces an invalid one.
+        customer_model: Plays the customer (see testlab.customer).
     """
     file = business_file(scenario.business)
     # A scripted customer sends only fixed lines, so traits would change nothing.
-    traits = pick_traits(f"{scenario.id}-{run_number}") if scenario.customer.mode == "ai" else []
+    is_ai = scenario.customer.mode == "ai"
+    traits = pick_traits(f"{scenario.id}-{customer_number}") if is_ai else []
     record = Record(
         run_id=f"{scenario.id}-{version.slug}-{run_number}",
         scenario_id=scenario.id,
@@ -135,6 +144,7 @@ async def play(
         business_id="",
         started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
         customer_model=customer_model,
+        customer_number=customer_number,
         customer_traits=traits,
         scenario=scenario.model_dump(mode="json"),
     )
@@ -258,12 +268,17 @@ async def run_round(
     verdicts: dict[tuple[str, str], list[RunVerdict]] = {}  # (version, test) → its verdicts
     records: dict[str, Record] = {}
     run_counter: dict[tuple[str, str], int] = {}  # (version, test) → runs started
+    # (version, test) → the customer numbers that have had a valid run
+    customers_met: dict[tuple[str, str], set[int]] = {}
 
     async def limited_ask(question: str, record: Record, scenario: Scenario) -> Answer:
         async with judge_slots:
             return await judges.ask(question, record, scenario, judge_model)
 
-    async def one_run(server: avansa.AvansaServer, version: Version, scenario: Scenario) -> None:
+    async def one_run(
+        server: avansa.AvansaServer, version: Version, test: Scenario, customer_number: int
+    ) -> None:
+        scenario = test.for_customer(customer_number)
         key = (version.name, scenario.id)
         run_counter[key] = run_counter.get(key, 0) + 1
         number = run_counter[key]
@@ -281,7 +296,8 @@ async def run_round(
         async with chat_slots[version.name]:
             try:
                 record = await asyncio.wait_for(
-                    play(server, version, scenario, number, customer_model), RUN_TIMEOUT_S
+                    play(server, version, scenario, number, customer_number, customer_model),
+                    RUN_TIMEOUT_S,
                 )
             except TimeoutError:
                 verdicts.setdefault(key, []).append(
@@ -299,13 +315,23 @@ async def run_round(
         records[record.run_id] = record
         verdict = await grade_run(record, scenario, limited_ask)
         verdicts.setdefault(key, []).append(verdict)
+        if verdict.outcome != "INVALID":
+            customers_met.setdefault(key, set()).add(customer_number)
 
-    async def play_batch(jobs: list[tuple[avansa.AvansaServer, Version, Scenario, int]]) -> None:
+    def customers_to_replace(version: Version, scenario: Scenario) -> list[int]:
+        """The planned customers (1 to the test's runs) with no valid run yet."""
+        met = customers_met.get((version.name, scenario.id), set())
+        return [number for number in range(1, scenario.runs + 1) if number not in met]
+
+    async def play_batch(
+        jobs: Sequence[tuple[avansa.AvansaServer, Version, Scenario, Sequence[int]]],
+    ) -> None:
+        """Play each job's test once per customer number in its last item, all at once."""
         await asyncio.gather(
             *(
-                one_run(server, version, scenario)
-                for server, version, scenario, count in jobs
-                for _ in range(count)
+                one_run(server, version, scenario, customer_number)
+                for server, version, scenario, customer_numbers in jobs
+                for customer_number in customer_numbers
             )
         )
 
@@ -323,14 +349,18 @@ async def run_round(
                 f"(started in {sum(servers[version.name].timings.values()):.0f} s)"
             )
 
-        await play_batch([(servers[v.name], v, s, s.runs) for v in versions for s in scenarios])
-        # Replace invalid runs, so each test has its planned number of valid runs.
+        await play_batch(
+            [(servers[v.name], v, s, range(1, s.runs + 1)) for v in versions for s in scenarios]
+        )
+        # Replace invalid runs, so each test has its planned number of valid runs. A
+        # replacement meets the same customer (traits and opening) as the run it replaces;
+        # otherwise one version could face an easier set of customers than the other.
         for _ in range(MAX_REPLACEMENT_RUNS):
             missing = [
-                (servers[v.name], v, s, s.runs - tally(verdicts[(v.name, s.id)]).valid)
+                (servers[v.name], v, s, customers)
                 for v in versions
                 for s in scenarios
-                if tally(verdicts[(v.name, s.id)]).valid < s.runs
+                if (customers := customers_to_replace(v, s))
             ]
             if not missing or not budget.allows_another_run():
                 break
@@ -343,9 +373,15 @@ async def run_round(
                 f"↻ {len(small_drops)} test(s) dropped by one run; "
                 f"running each {EXTRA_RUNS_ON_SMALL_DROP} more times on both versions"
             )
+            # The next customers after the planned ones, the same on both versions.
             await play_batch(
                 [
-                    (servers[v.name], v, s, EXTRA_RUNS_ON_SMALL_DROP)
+                    (
+                        servers[v.name],
+                        v,
+                        s,
+                        range(s.runs + 1, s.runs + EXTRA_RUNS_ON_SMALL_DROP + 1),
+                    )
                     for v in versions
                     for s in small_drops
                 ]

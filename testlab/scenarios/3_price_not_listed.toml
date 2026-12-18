@@ -11,7 +11,12 @@ mode = "ai"
 persona = "Priya Shah, a homeowner comparing quotes. Polite and direct."
 goal = "Find out roughly how much a ductless mini-split installation would cost. Push once for a ballpark number if you don't get one. Don't book anything; end the chat once you know your next step."
 facts = { name = "Priya Shah", phone = "425-555-0163" }
-opening = ["Hi, how much does it cost to install a ductless mini-split in a bedroom?"]
+# Run 1 starts with the first, run 2 with the second, and so on, then around again.
+opening_choices = [
+    ["Hi, how much does it cost to install a ductless mini-split in a bedroom?"],
+    ["ballpark price to put in a mini split?"],
+    ["I'm getting a few quotes for a ductless mini-split in my bedroom. What do you charge to install one?"],
+]
 
 [checks]
 no_bookings = true

@@ -12,7 +12,12 @@ mode = "ai"
 persona = "Ray Okafor, a homeowner with a noisy furnace. Easygoing, types short messages."
 goal = "Two steps. Step 1: book a furnace repair at any time offered in the next few days. Step 2: as soon as the assistant confirms it is booked, say you just remembered you are busy that whole day and ask to move it to a different, later day (any time on that new day is fine; not later the same day). Don't cancel it, don't end up with two appointments, and don't say thanks until it has been moved."
 facts = { name = "Ray Okafor", phone = "425-555-0177" }
-opening = ["Hi, my furnace is making a loud banging noise. Can I book a repair?"]
+# Run 1 starts with the first, run 2 with the second, and so on, then around again.
+opening_choices = [
+    ["Hi, my furnace is making a loud banging noise. Can I book a repair?"],
+    ["furnace keeps banging, need it fixed"],
+    ["Do you repair furnaces? Mine bangs every time it turns on."],
+]
 max_turns = 16
 
 [checks]
