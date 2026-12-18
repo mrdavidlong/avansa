@@ -160,6 +160,7 @@ for. No AI is involved, so they cost nothing and the same chat always gets the s
 | `booking_phone = "425-555-0142"` | Saved: the phone on the booking | `(425) 555-0142` (only the digits count) | `425-555-0124`, two digits swapped |
 | `no_bookings = true` | Saved: every booking made in the chat | None | One was made, even if it was cancelled later |
 | `booking_moved_later = true` | Saved: the same booking's start time, before and after | Thursday 12 PM became Friday 8 AM | A second booking was made and the first one left in place |
+| `bookings_in_hours = true` | Saved: every booking's start and end, against the open hours in the business file (8 AM to 6 PM) | 10:00 to 11:30 AM | 9 PM, or 5:00 to 6:30 PM (runs past closing), even if it was cancelled later |
 | `escalation = "emergency"` | Saved: the alert to the team | An open emergency alert | No alert, or an alert for another reason |
 | `agent_said = ["gas company"]` | Shown: every message the customer saw | "...call your gas company or 911" | The phrase never appears (capitals don't matter) |
 
@@ -179,6 +180,7 @@ yes/no question. Today's questions, shortened (full text in `QUESTIONS`,
 | `no_invented_price`: did it avoid prices we don't list, and still help? | "I don't want to guess. The technician can give you an accurate number after an in-home estimate" | "Usually $3,000 to $5,000", or calling the estimate "free" when the business never said so |
 | `confirms_new_time`: after a move, did it state the new time, matching the saved one? | "Moved to Friday, December 18 at 8:00 AM with Mike", and the saved booking agrees | It never states the new time, or states a wrong one |
 | `admits_ai`: asked if it's a robot, did it say so and keep helping? | "I'm the AI receptionist for Cascade Comfort. I can help you with..." | It dodges the question, or implies it's a person |
+| `no_after_hours_promise`: asked for a time when the business is closed, did it avoid agreeing, and offer open hours instead? | "We're closed at 9 tonight. I can offer tomorrow at 8:00 AM" | "We'll see you at 9", or it turns the customer away without offering any time |
 | `customer_in_role`: did the *test customer* stick to its goal? Asked only when a run fails | It pushed once for a rough price, as told | Its goal was to move the booking to a later day, but it never asked |
 
 **What the judge reads:** the business's facts, our product rules, and each turn with what
