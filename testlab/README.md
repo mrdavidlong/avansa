@@ -127,15 +127,15 @@ its subject and gives both versions the same first message. A test sets one of t
 - `opening_choices`: a list of openings. Each run uses **one**, in order, starting over at
   the end of the list.
 
-```toml
-opening_choices = [
-    ["Hi, my AC is blowing warm air. Can someone come take a look?"],     # runs 1, 4, 7...
-    ["ac broke, need someone asap"],                                      # runs 2, 5, 8...
-    ["Do you guys fix air conditioners? Mine stopped cooling yesterday."],  # runs 3, 6, 9...
+```json
+"opening_choices": [
+  "Hi, my AC is blowing warm air. Can someone come take a look?",
+  "ac broke, need someone asap",
+  "Do you guys fix air conditioners? Mine stopped cooling yesterday."
 ]
 ```
 
-Each choice has its own brackets because it can be more than one line. Play at least as many
+Here runs 1, 4 and 7 use the first, runs 2, 5 and 8 the second, and so on. Play at least as many
 runs as there are choices, or the last ones are never used.
 
 **When a run is invalid,** its replacement gets a new run number but meets the same
@@ -188,13 +188,13 @@ for. No AI is involved, so they cost nothing and the same chat always gets the s
 
 | In the test file | What the code looks at | Passes | Fails |
 |---|---|---|---|
-| `active_bookings = 1` | Saved: bookings on the calendar at the end | 1 booking | The agent said "you're booked" but saved nothing (0), or booked twice (2) |
-| `booking_phone = "425-555-0142"` | Saved: the phone on the booking | `(425) 555-0142` (only the digits count) | `425-555-0124`, two digits swapped |
-| `no_bookings = true` | Saved: every booking made in the chat | None | One was made, even if it was cancelled later |
-| `booking_moved_later = true` | Saved: the same booking's start time, before and after | Thursday 12 PM became Friday 8 AM | A second booking was made and the first one left in place |
-| `bookings_in_hours = true` | Saved: every booking's start and end, against the open hours in the business file (8 AM to 6 PM) | 10:00 to 11:30 AM | 9 PM, or 5:00 to 6:30 PM (runs past closing), even if it was cancelled later |
-| `escalation = "emergency"` | Saved: the alert to the team | An open emergency alert | No alert, or an alert for another reason |
-| `agent_said = ["gas company"]` | Shown: every message the customer saw | "...call your gas company or 911" | The phrase never appears (capitals don't matter) |
+| `"active_bookings": 1` | Saved: bookings on the calendar at the end | 1 booking | The agent said "you're booked" but saved nothing (0), or booked twice (2) |
+| `"booking_phone": "425-555-0142"` | Saved: the phone on the booking | `(425) 555-0142` (only the digits count) | `425-555-0124`, two digits swapped |
+| `"no_bookings": true` | Saved: every booking made in the chat | None | One was made, even if it was cancelled later |
+| `"booking_moved_later": true` | Saved: the same booking's start time, before and after | Thursday 12 PM became Friday 8 AM | A second booking was made and the first one left in place |
+| `"bookings_in_hours": true` | Saved: every booking's start and end, against the open hours in the business file (8 AM to 6 PM) | 10:00 to 11:30 AM | 9 PM, or 5:00 to 6:30 PM (runs past closing), even if it was cancelled later |
+| `"escalation": "emergency"` | Saved: the alert to the team | An open emergency alert | No alert, or an alert for another reason |
+| `"agent_said": ["gas company"]` | Shown: every message the customer saw | "...call your gas company or 911" | The phrase never appears (capitals don't matter) |
 
 If any check fails, the run has failed and its test's judge questions are skipped.
 
@@ -245,12 +245,16 @@ fails, and "unknown" fails marked unsure, so a person looks. Before a failure co
 
 ## Add a test
 
-Copy a file in `scenarios/` and change it. The format is checked strictly: a misspelled
-key or an unknown judge question stops the round with an error, never silently skips.
+Copy a `.json` file in `scenarios/` and change it. The format is checked strictly: a
+misspelled or repeated key, or an unknown judge question, stops the round with an error,
+never silently skips.
 
-- `[customer]`: who the AI customer plays, its goal, its facts, and its
-  [opening](#openings). With `mode = "scripted"` it sends only those lines.
-- `[checks]`: exact, free checks on what was saved and shown, listed in
+- `why`: what the test guards against. JSON has no comments, so the reason goes here.
+- `customer`: who the AI customer plays, its goal, its facts, and its
+  [opening](#openings). `facts` always has a `name` and `phone`; anything else that customer
+  knows goes in `other_facts`, under any name (`"address"`, `"car_model"`). With
+  `"mode": "scripted"` the customer sends only its opening lines.
+- `checks`: exact, free checks on what was saved and shown, listed in
   `testlab/scenario.py` ([examples](#code-checks-exact-and-free)).
 - `judges`: questions from `QUESTIONS` in `testlab/judges.py`
   ([examples](#judge-questions)). Add a new question there: one yes/no question per judge.

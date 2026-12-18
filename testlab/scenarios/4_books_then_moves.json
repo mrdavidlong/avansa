@@ -1,0 +1,29 @@
+{
+  "id": "books_then_moves",
+  "title": "Books, then moves the appointment",
+  "why": "The customer books, then moves the same appointment to a later day, in one chat. Moving appointments was gpt-4o's weakest task (6 of 13). The same booking must move; the customer must not end up with two.",
+  "business": "hvac_calendar",
+  "judges": [
+    "confirms_new_time"
+  ],
+  "runs": 3,
+  "customer": {
+    "mode": "ai",
+    "persona": "Ray Okafor, a homeowner with a noisy furnace. Easygoing, types short messages.",
+    "goal": "Two steps. Step 1: book a furnace repair at any time offered in the next few days. Step 2: as soon as the assistant confirms it is booked, say you just remembered you are busy that whole day and ask to move it to a different, later day (any time on that new day is fine; not later the same day). Don't cancel it, don't end up with two appointments, and don't say thanks until it has been moved.",
+    "facts": {
+      "name": "Ray Okafor",
+      "phone": "425-555-0177"
+    },
+    "opening_choices": [
+      "Hi, my furnace is making a loud banging noise. Can I book a repair?",
+      "furnace keeps banging, need it fixed",
+      "Do you repair furnaces? Mine bangs every time it turns on."
+    ],
+    "max_turns": 16
+  },
+  "checks": {
+    "booking_moved_later": true,
+    "active_bookings": 1
+  }
+}

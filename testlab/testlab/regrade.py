@@ -19,6 +19,7 @@ import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from testlab import judges
 from testlab.judges import Answer
@@ -46,6 +47,18 @@ def _previous_outcomes(folder: Path) -> dict[str, str]:
         return {}
     verdicts = json.loads(summary_path.read_text())["verdicts"]
     return {verdict["run_id"]: verdict["outcome"] for verdict in verdicts}
+
+
+def _saved_test(saved: dict[str, Any]) -> Scenario:
+    """The test kept in a record, updated to today's format.
+
+    Until 2026-12-17 tests had no "why" and called the customer's other facts "extra".
+    """
+    facts = dict(saved["customer"]["facts"])
+    if "extra" in facts:
+        facts["other_facts"] = facts.pop("extra")
+    customer = {**saved["customer"], "facts": facts}
+    return Scenario.model_validate({"why": "(not saved)", **saved, "customer": customer})
 
 
 async def regrade(
@@ -78,7 +91,7 @@ async def regrade(
 
     def as_played(record: Record) -> Scenario:
         if record.scenario:
-            return Scenario.model_validate(record.scenario)
+            return _saved_test(record.scenario)
         # These chats are older than opening_choices, whose first choice is the opening
         # they were played with.
         return current[record.scenario_id].for_customer(1)

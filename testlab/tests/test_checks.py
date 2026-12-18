@@ -148,7 +148,7 @@ def test_agent_said(lines: list[str], passes: bool) -> None:
 
 
 def test_no_checks_set_gives_no_results() -> None:
-    """A test with an empty [checks] table runs no checks (judges alone decide)."""
+    """A test with empty "checks" runs no checks (judges alone decide)."""
     assert run_checks(Checks(), make_record()) == []
 
 

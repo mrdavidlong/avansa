@@ -20,7 +20,7 @@ from testlab.verdict import Outcome, RunVerdict
 from tests.conftest import make_record
 
 TEST_ID = "books_ac_repair"
-A, B, C = ["first"], ["second, line one", "second, line two"], ["third"]
+A, B, C = "first", "second", "third"
 
 
 def _test(**opening: Any) -> Scenario:
@@ -36,12 +36,12 @@ def _test(**opening: Any) -> Scenario:
 @pytest.mark.parametrize(
     ("opening", "customer_number", "expected"),
     [
-        pytest.param({"opening_choices": [A, B, C]}, 1, A, id="customer-1-gets-the-first"),
-        pytest.param({"opening_choices": [A, B, C]}, 2, B, id="customer-2-gets-both-its-lines"),
-        pytest.param({"opening_choices": [A, B, C]}, 3, C, id="customer-3-gets-the-last"),
-        pytest.param({"opening_choices": [A, B, C]}, 4, A, id="customer-4-starts-over"),
-        pytest.param({"opening_choices": [A]}, 2, A, id="one-choice-is-always-used"),
-        pytest.param({"opening": B}, 3, B, id="fixed-opening-never-changes"),
+        pytest.param({"opening_choices": [A, B, C]}, 1, [A], id="customer-1-gets-the-first"),
+        pytest.param({"opening_choices": [A, B, C]}, 2, [B], id="customer-2-gets-the-second"),
+        pytest.param({"opening_choices": [A, B, C]}, 3, [C], id="customer-3-gets-the-last"),
+        pytest.param({"opening_choices": [A, B, C]}, 4, [A], id="customer-4-starts-over"),
+        pytest.param({"opening_choices": [A]}, 2, [A], id="one-choice-is-always-used"),
+        pytest.param({"opening": [A, B]}, 3, [A, B], id="fixed-opening-sends-all-its-lines"),
     ],
 )
 def test_opening_for_each_customer(
@@ -57,11 +57,11 @@ def test_opening_for_each_customer(
 @pytest.mark.parametrize(
     ("opening", "message"),
     [
-        pytest.param({"opening": A, "opening_choices": [B]}, "exactly one", id="both-set"),
+        pytest.param({"opening": [A], "opening_choices": [B]}, "exactly one", id="both-set"),
         pytest.param({}, "exactly one", id="neither-set"),
         pytest.param({"opening": []}, "at least 1 item", id="empty-opening"),
         pytest.param({"opening_choices": []}, "at least 1 item", id="no-choices"),
-        pytest.param({"opening_choices": [A, []]}, "at least 1 item", id="a-choice-with-no-lines"),
+        pytest.param({"opening_choices": [A, ""]}, "at least 1 character", id="a-blank-choice"),
     ],
 )
 def test_bad_openings_are_refused(opening: dict[str, Any], message: str) -> None:
@@ -82,7 +82,7 @@ def test_role_judge_sees_only_the_opening_used() -> None:
     it doesn't expect lines the customer was never told to send."""
     scenario = _test(opening_choices=[A, B, C]).for_customer(2)
     prompt = build_prompt(VALIDITY_QUESTION, make_record(), scenario)
-    assert f"Fixed opening lines (sent word for word): {B}" in prompt
+    assert f"Fixed opening lines (sent word for word): {[B]}" in prompt
     assert "third" not in prompt
 
 
@@ -163,7 +163,7 @@ def test_both_versions_meet_the_same_customers(
     """With nothing invalid, runs 1 to 3 meet customers 1 to 3, each with its own opening,
     on both versions."""
     _, played = _round(monkeypatch, tmp_path, {})
-    expected = [(1, 1, A), (2, 2, B), (3, 3, C)]
+    expected = [(1, 1, [A]), (2, 2, [B]), (3, 3, [C])]
     assert [run[1:] for run in played if run[0] == "main"] == expected
     assert [run[1:] for run in played if run[0] == "new"] == expected
 
@@ -171,12 +171,17 @@ def test_both_versions_meet_the_same_customers(
 @pytest.mark.parametrize(
     ("invalid_runs", "hangs", "replacements"),
     [
-        pytest.param([2], set(), [(4, 2, B)], id="one-invalid-run"),
-        pytest.param([], {("new", 2)}, [(4, 2, B)], id="a-run-that-timed-out"),
-        pytest.param([2, 4], set(), [(4, 2, B), (5, 2, B)], id="the-replacement-is-invalid-too"),
-        pytest.param([1, 3], set(), [(4, 1, A), (5, 3, C)], id="two-customers-lost"),
+        pytest.param([2], set(), [(4, 2, [B])], id="one-invalid-run"),
+        pytest.param([], {("new", 2)}, [(4, 2, [B])], id="a-run-that-timed-out"),
         pytest.param(
-            [2, 4, 5, 6], set(), [(4, 2, B), (5, 2, B), (6, 2, B)], id="gives-up-after-3-tries"
+            [2, 4], set(), [(4, 2, [B]), (5, 2, [B])], id="the-replacement-is-invalid-too"
+        ),
+        pytest.param([1, 3], set(), [(4, 1, [A]), (5, 3, [C])], id="two-customers-lost"),
+        pytest.param(
+            [2, 4, 5, 6],
+            set(),
+            [(4, 2, [B]), (5, 2, [B]), (6, 2, [B])],
+            id="gives-up-after-3-tries",
         ),
     ],
 )

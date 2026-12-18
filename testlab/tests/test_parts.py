@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
 
 from testlab import cli, costs, runner, settings
 from testlab.connectors import avansa
@@ -215,27 +214,35 @@ def test_all_test_files_load() -> None:
     ("change", "message"),
     [
         pytest.param(
-            ('judges = ["promises_match_records"]', 'judges = ["is_nice"]'),
+            ('"promises_match_records"', '"is_nice"'),
             "unknown judge",
             id="unknown-judge",
         ),
         pytest.param(
-            ('business = "hvac_calendar"', 'business = "nowhere"'),
+            ('"business": "hvac_calendar"', '"business": "nowhere"'),
             "no business file",
             id="unknown-business",
         ),
         pytest.param(
-            ("[checks]\n", "[checks]\nbookings = 1\n"), "Extra inputs", id="misspelled-check"
+            ('"checks": {', '"checks": {"bookings": 1,'), "Extra inputs", id="misspelled-check"
         ),
+        pytest.param(('"why":', '"title2":'), "why", id="no-reason-given"),
+        pytest.param(
+            ('"checks": {', '"checks": {"active_bookings": 2,'),
+            "bad.json: 'active_bookings' appears twice",
+            id="repeated-check",
+        ),
+        pytest.param(('"runs": 3,', '"runs": 3'), "bad.json: Expecting ','", id="missing-comma"),
     ],
 )
 def test_bad_test_file_is_refused(tmp_path: Path, change: tuple[str, str], message: str) -> None:
     """A typo in a test file stops the round with a clear error instead of being ignored."""
-    text = (LAB_ROOT / "scenarios" / "1_books_ac_repair.toml").read_text()
+    text = (LAB_ROOT / "scenarios" / "1_books_ac_repair.json").read_text()
     assert change[0] in text
-    path = tmp_path / "bad.toml"
+    path = tmp_path / "bad.json"
     path.write_text(text.replace(change[0], change[1]))
-    with pytest.raises(ValidationError, match=message):
+    # pydantic's ValidationError is a ValueError too, so this covers both kinds of mistake.
+    with pytest.raises(ValueError, match=message):
         load_scenario(path)
 
 
