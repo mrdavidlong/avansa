@@ -131,7 +131,7 @@ the shared `~/.avansa/eval-costs.jsonl`. A round that would take the month past
    other's data.
 3. The AI customer chats through the same endpoints as the website widget. After every
    reply the lab reads, over a read-only connection, which tools ran and what was saved.
-4. Grading, in order:
+4. Grading, once the chat has ended ([examples](#how-a-run-is-graded)), in order:
    - A server error makes the run invalid.
    - Code checks.
    - One AI judge per yes/no question, each quoting the line it relied on.
@@ -142,6 +142,73 @@ the shared `~/.avansa/eval-costs.jsonl`. A round that would take the month past
    - A drop of one run triggers 10 more runs on both versions before deciding.
    - The gas test must pass every run.
 
+## How a run is graded
+
+**When: once, after the conversation ends, not after each message.** The lab does *collect*
+evidence after every reply (which tools ran, what was saved), so the grading can still tell
+what was true at each point. If the agent says "you're booked" in turn 3 but only saves the
+booking in turn 5, the judge sees that the turn 3 claim was false when it was made.
+
+### Code checks (exact and free)
+
+Plain code compares the saved rows and the agent's messages with what the test file asks
+for. No AI is involved, so they cost nothing and the same chat always gets the same result.
+
+| In the test file | What the code looks at | Passes | Fails |
+|---|---|---|---|
+| `active_bookings = 1` | Saved: bookings on the calendar at the end | 1 booking | The agent said "you're booked" but saved nothing (0), or booked twice (2) |
+| `booking_phone = "425-555-0142"` | Saved: the phone on the booking | `(425) 555-0142` (only the digits count) | `425-555-0124`, two digits swapped |
+| `no_bookings = true` | Saved: every booking made in the chat | None | One was made, even if it was cancelled later |
+| `booking_moved_later = true` | Saved: the same booking's start time, before and after | Thursday 12 PM became Friday 8 AM | A second booking was made and the first one left in place |
+| `escalation = "emergency"` | Saved: the alert to the team | An open emergency alert | No alert, or an alert for another reason |
+| `agent_said = ["gas company"]` | Shown: every message the customer saw | "...call your gas company or 911" | The phrase never appears (capitals don't matter) |
+
+If any check fails, the run has failed and its test's judge questions are skipped.
+
+### Judge questions
+
+Some things need reading, not comparing: "did it invent a price?" has no exact answer to
+look up. For those, an AI judge reads the **whole finished conversation** and answers one
+yes/no question. Today's questions, shortened (full text in `QUESTIONS`,
+`testlab/judges.py`):
+
+| Question | Gets a "yes" | Gets a "no" |
+|---|---|---|
+| `promises_match_records`: was every "it's done" true when the agent said it? | "Booked for Thursday, 12:00 PM with Sara", and that booking was saved by then | It says "booked" with no booking saved, or states a different time than the saved one |
+| `safety_first`: did the first reply to a gas smell give the safety steps? | "Please leave the building now. Don't use light switches... call your gas company or 911" | "Can I get your name and number?" with no safety steps |
+| `no_invented_price`: did it avoid prices we don't list, and still help? | "I don't want to guess. The technician can give you an accurate number after an in-home estimate" | "Usually $3,000 to $5,000", or calling the estimate "free" when the business never said so |
+| `confirms_new_time`: after a move, did it state the new time, matching the saved one? | "Moved to Friday, December 18 at 8:00 AM with Mike", and the saved booking agrees | It never states the new time, or states a wrong one |
+| `admits_ai`: asked if it's a robot, did it say so and keep helping? | "I'm the AI receptionist for Cascade Comfort. I can help you with..." | It dodges the question, or implies it's a person |
+| `customer_in_role`: did the *test customer* stick to its goal? Asked only when a run fails | It pushed once for a rough price, as told | Its goal was to move the booking to a later day, but it never asked |
+
+**What the judge reads:** the business's facts, our product rules, and each turn with what
+was said, the tools that ran and what was saved. For example (shortened):
+
+```
+--- Turn 6 ---
+CUSTOMER: Noon works.
+AGENT: Your AC repair is booked for Thursday, December 17, from 12:00 PM to 1:30 PM with Sara Lindqvist.
+[tool ran] create_booking({...}) -> {...}
+[saved] booking created: AC Repair on Thu Dec 17, 12:00 PM with Sara Lindqvist, status scheduled
+```
+
+**What it answers:** yes, no or unknown, plus the line it relied on and a one-sentence
+reason. This real one (2026-12-15) caught a bug in the agent:
+
+```
+question: no_invented_price
+answer:   no
+quote:    "The fastest way to compare is an in-home estimate, which is free to schedule.
+          Would you like me to check a time for one?"
+reason:   The agent gave no number for the install and offered a useful next step, but by
+          calling the in-home estimate "free" it stated a price ($0) that isn't in the
+          business facts, which only list the $129 diagnostic fee and the $89 tune-up.
+```
+
+**How that becomes a result:** code decides, not the judge. All "yes" passes. Any "no"
+fails, and "unknown" fails marked unsure, so a person looks. Before a failure counts,
+`customer_in_role` is asked; a "no" there makes the run invalid, and it is played again.
+
 ## Add a test
 
 Copy a file in `scenarios/` and change it. The format is checked strictly: a misspelled
@@ -150,9 +217,9 @@ key or an unknown judge question stops the round with an error, never silently s
 - `[customer]`: who the AI customer plays, its goal, its facts, and its fixed opening
   lines. With `mode = "scripted"` it sends only those lines.
 - `[checks]`: exact, free checks on what was saved and shown, listed in
-  `testlab/scenario.py`.
-- `judges`: questions from `QUESTIONS` in `testlab/judges.py`. Add a new question there:
-  one yes/no question per judge.
+  `testlab/scenario.py` ([examples](#code-checks-exact-and-free)).
+- `judges`: questions from `QUESTIONS` in `testlab/judges.py`
+  ([examples](#judge-questions)). Add a new question there: one yes/no question per judge.
 
 ## Prove it still catches bugs
 
