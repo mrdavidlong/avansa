@@ -37,7 +37,7 @@ class _FakeClaude:
 
 
 def _books_ac_repair() -> Scenario:
-    return next(s for s in load_scenarios() if s.id == "books_ac_repair")
+    return next(s for s in load_scenarios() if s.id == "books_ac_repair").for_customer(1)
 
 
 def _play(customer: Customer) -> list[str]:

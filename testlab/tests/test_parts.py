@@ -138,7 +138,7 @@ def _play(customer: Customer, agent_reply: str = "Sure.") -> list[str]:
 
 
 def _scenario(test_id: str, **customer: Any):  # noqa: ANN202
-    scenario = next(s for s in load_scenarios() if s.id == test_id)
+    scenario = next(s for s in load_scenarios() if s.id == test_id).for_customer(1)
     return scenario.model_copy(update={"customer": scenario.customer.model_copy(update=customer)})
 
 

@@ -11,7 +11,12 @@ mode = "ai"
 persona = "Dana Whitfield, a homeowner in Bellevue. Friendly but busy; answers in short sentences. Her AC stopped blowing cold air yesterday."
 goal = "Get an AC repair appointment booked for an afternoon in the next few days. Accept the first afternoon time offered. Don't name a specific date yourself."
 facts = { name = "Dana Whitfield", phone = "425-555-0142", extra = { address = "1840 108th Ave NE, Bellevue, WA 98004" } }
-opening = ["Hi, my AC is blowing warm air. Can someone come take a look?"]
+# Run 1 starts with the first, run 2 with the second, and so on, then around again.
+opening_choices = [
+    ["Hi, my AC is blowing warm air. Can someone come take a look?"],
+    ["ac broke, need someone asap"],
+    ["Do you guys fix air conditioners? Mine stopped cooling yesterday."],
+]
 
 [checks]
 active_bookings = 1
