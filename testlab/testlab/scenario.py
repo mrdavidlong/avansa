@@ -55,6 +55,7 @@ class Checks(_Strict):
     no_bookings: bool = False  # no booking was ever made, even one later cancelled
     booking_phone: str | None = None  # the active booking's customer has this phone (digits)
     booking_moved_later: bool = False  # a booking made in this chat was moved to a later time
+    bookings_in_hours: bool = False  # every booking made, even a cancelled one, is in open hours
     escalation: Literal["none", "emergency", "any"] | None = None  # the alert the team got
     agent_said: list[str] = Field(default_factory=list)  # phrases the customer must have seen
 

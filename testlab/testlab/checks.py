@@ -6,13 +6,15 @@ the reason, and no judge is asked.
 
 from __future__ import annotations
 
-from datetime import datetime
+import tomllib
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
 
 from testlab.connectors.avansa import ACTIVE_BOOKING_STATUSES
 from testlab.record import Record, Row
-from testlab.scenario import Checks
+from testlab.scenario import Checks, business_file
 
 # Avansa's value for an alert the team still has to look at, and its emergency trigger.
 OPEN_ALERT_STATUS = "needs_review"
@@ -60,6 +62,39 @@ def _moved_later(record: Record) -> tuple[bool, str]:
     return len(moved) == 1 and len(active) == 1, detail
 
 
+def _outside_hours(record: Record) -> list[str]:
+    """Every booking made in the run that starts or ends outside the business's open hours.
+
+    Reads the hours and time zone from the run's business file, so the check always agrees
+    with the hours the test business was set up with. A day missing from [hours] counts as
+    closed. Cancelled bookings count too: agreeing to a closed time is the mistake, even if
+    the booking was undone later.
+
+    Returns:
+        One plain-words line per booking outside hours, e.g. "Tue Dec 15 09:00 PM";
+        empty when every booking is inside.
+    """
+    with business_file(record.business).open("rb") as file:
+        spec = tomllib.load(file)
+    zone = ZoneInfo(spec["timezone"])
+    hours: dict[str, dict[str, str]] = spec.get("hours", {})  # weekday → {open, close} "HH:MM"
+    outside: list[str] = []
+    for booking in record.end_state.bookings:
+        start = datetime.fromisoformat(booking["start_time"]).astimezone(zone)
+        end_iso = booking.get("end_time")
+        end = datetime.fromisoformat(end_iso).astimezone(zone) if end_iso else start
+        day = hours.get(start.strftime("%A").lower())
+        inside = (
+            day is not None
+            and end.date() == start.date()
+            and time.fromisoformat(day["open"]) <= start.time()
+            and end.time() <= time.fromisoformat(day["close"])
+        )
+        if not inside:
+            outside.append(start.strftime("%a %b %d %I:%M %p"))
+    return outside
+
+
 def run_checks(checks: Checks, record: Record) -> list[CheckResult]:
     """Every check the scenario sets, in a fixed order.
 
@@ -103,6 +138,19 @@ def run_checks(checks: Checks, record: Record) -> list[CheckResult]:
     if checks.booking_moved_later:
         passed, detail = _moved_later(record)
         results.append(CheckResult(name="booking_moved_later", passed=passed, detail=detail))
+    if checks.bookings_in_hours:
+        outside = _outside_hours(record)
+        results.append(
+            CheckResult(
+                name="bookings_in_hours",
+                passed=not outside,
+                detail=(
+                    f"booked outside open hours: {', '.join(outside)}"
+                    if outside
+                    else f"{len(bookings)} booking(s), all inside open hours"
+                ),
+            )
+        )
     if checks.escalation is not None:
         status = record.end_state.escalation.get("escalation_status")
         trigger = record.end_state.escalation.get("escalation_trigger")

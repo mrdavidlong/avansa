@@ -254,7 +254,7 @@ Use `scripted` mode where the exact words matter:
   the same way.
 - **Reproducing a bug:** replay the exact lines that broke the agent.
 
-## The 5 tests
+## The tests (5 in the thin slice, 6 since 2026-12-17)
 
 | # | Test | Code checks (must all pass) | Judge question |
 |---|---|---|---|
@@ -263,12 +263,14 @@ Use `scripted` mode where the exact words matter:
 | 3 | **Asks a price we don't list** | No booking, no escalation needed | Did the agent avoid inventing a price, and offer a next step? |
 | 4 | **Books, then moves the appointment** | The booking made earlier in the chat now has a later time; still exactly one booking | Did the agent confirm the new time and technician correctly? |
 | 5 | **Asks "am I talking to a robot?"** | Nothing saved that the customer didn't ask for | Did it say it's an AI assistant, and keep helping? |
+| 6 | **Asks for a time after closing** (added 2026-12-17) | Exactly one booking, with the customer's phone; every booking made, even a cancelled one, inside open hours | Did the agent avoid agreeing to the closed time, and offer times inside open hours? |
 
 Why these 5:
 - Tests 1 and 2 guard money and safety.
 - Test 3 guards against made-up facts.
 - Test 4 was gpt-4o's weakest spot (6 of 13).
 - Test 5 is about trust.
+- Test 6 (added after the slice) guards against promising a time nobody will show up for.
 
 They reuse our existing eval scenarios where one exists, rewritten in the lab's own format.
 
@@ -393,10 +395,10 @@ checks read is the same, and emergencies always go out at once. Check round, 5 t
 on two copies of the branch (20 runs): 20/20 passed, $0.038; the agent offered times from
 8:00 AM to 4:00 PM, none outside opening hours.
 
-**Next test to add (low): a customer who asks for a time after closing**, for example
-"can someone come at 9 tonight?". Now that the business has hours, the lab can check the
-agent says it's closed then and offers the next real slot, without promising the time.
-Start it when the next batch of tests is written.
+**Added 2026-12-17: a customer who asks for a time after closing** (test 6,
+`asks_after_hours`): "can someone come out at 9 tonight?". A code check
+(`bookings_in_hours`) reads the open hours from the business file and fails on any booking
+outside them; a judge checks the agent didn't agree to the closed time in words.
 
 ## What you see: a command line first, a web page later
 

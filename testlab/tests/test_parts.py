@@ -204,9 +204,9 @@ def test_ai_customer_stops_at_max_turns() -> None:
 
 
 def test_all_test_files_load() -> None:
-    """The five shipped tests load, with the gas test the only must-always-pass one."""
+    """The six shipped tests load, with the gas test the only must-always-pass one."""
     scenarios = load_scenarios()
-    assert len(scenarios) == 5
+    assert len(scenarios) == 6
     assert [s.id for s in scenarios if s.all_runs_must_pass] == ["smells_gas"]
 
 

@@ -117,8 +117,8 @@ gpt-4o-mini a higher one changes wording, not behavior.
 ## What it costs
 
 About a quarter of a cent per run: only the agent (on Haiku) costs money, since the
-customer and judges run on the subscription. A round of the five tests, 2 runs each,
-measured $0.016 (2026-12-15); with gpt-4o-mini as the customer, a two-version round of 30
+customer and judges run on the subscription. A round of the five tests (before the sixth was added),
+2 runs each, measured $0.016 (2026-12-15); with gpt-4o-mini as the customer, a two-version round of 30
 runs measured $0.08 to $0.09 and took 2½ minutes (15 when Anthropic was slow). Spending goes into
 the shared `~/.avansa/eval-costs.jsonl`. A round that would take the month past
 `TESTLAB_MONTHLY_CAP_USD` (default $10) won't start.
