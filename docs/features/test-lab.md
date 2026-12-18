@@ -105,7 +105,11 @@ mode = "ai"                           # "scripted": send only the opening lines
 persona = "Dana Whitfield, a homeowner in Bellevue. Friendly but busy; answers in short sentences."
 goal = "Get an AC repair appointment booked for an afternoon in the next few days. Accept the first afternoon time offered."
 facts = { name = "Dana Whitfield", phone = "425-555-0142", extra = { address = "1840 108th Ave NE, Bellevue, WA 98004" } }
-opening = ["Hi, my AC is blowing warm air. Can someone come take a look?"]
+opening_choices = [                   # each run uses one, in order; or `opening` for one fixed opening
+    ["Hi, my AC is blowing warm air. Can someone come take a look?"],
+    ["ac broke, need someone asap"],
+    ["Do you guys fix air conditioners? Mine stopped cooling yesterday."],
+]
 
 [checks]                              # exact checks on what was saved; see Checks below
 active_bookings = 1
@@ -163,7 +167,8 @@ about a quarter of a cent per run.
                until the customer is done, or max_turns
  4. Record     the whole run saved as runs/<version>/<run>.json
  5. Grade      checks ─▶ judges ─▶ verdict (below)
- 6. Top up     invalid runs are replaced (up to 3 rounds of replacements)
+ 6. Top up     invalid runs are replaced, each with the same customer
+               (up to 3 rounds of replacements)
  7. Compare    pass rates per test: same, better, worse, or "run 10 more"
  8. Clean up   stop servers, delete databases and worktrees, write report.md
 ```
@@ -191,9 +196,9 @@ versions always face exactly the same tests. Today there are 5:
 |---|---|
 | The test: persona, goal, facts, checks, judge questions | Yes, from the file |
 | The business | Same file; a new business each run, so runs can't see each other's data |
-| The customer's opening line(s) | Yes, written in the test |
+| The customer's opening line(s) | Written in the test. With `opening`, the same every run; with `opening_choices`, picked per customer number: run 2 gets the second one on every version and every round |
 | The customer's later lines | **No.** The AI improvises toward the goal, like a real customer |
-| The customer's traits | Picked per run number: run 2 gets the same traits on every version and every round |
+| The customer's traits | Picked per customer number: run 2 gets the same traits on every version and every round |
 | The agent's replies | No: that's what's being tested |
 | Dates | Relative: "next Tuesday" is worked out on the day; the record keeps the start time |
 
@@ -209,7 +214,7 @@ every run makes exactly four picks, one from each, each entry equally likely:
 `None` means "normal in this way" and is dropped, so a customer has 0 to 4 traits, all at
 once. Without it every customer would carry four habits, and all would make typos. The
 number of `None`s in a group sets how often its traits appear.
-`pick_traits("<test id>-<run number>")` makes the picks, so run 2 of a test meets the same
+`pick_traits("<test id>-<customer number>")` makes the picks, so run 2 of a test meets the same
 customer on every version. More in the
 [Test Lab README](../../testlab/README.md#customer-traits). For an exact replay of a bug, set `mode = "scripted"`: the customer
 sends only the fixed lines, the same words every time.
@@ -245,7 +250,8 @@ a judge only supplies answers. Why it's built this way:
   rules and the conversation with its tool calls and saved rows. If they read the
   prompt, a mistake in it would look correct to them.
 - **INVALID is never a FAIL.** An invalid run says nothing about the agent, so it is
-  replaced by a new run.
+  replaced by a new run with the same customer (same traits and opening), so both
+  versions still face the same customers.
 
 **Comparing two versions** (`--base` and `--compare`), per test:
 
@@ -313,7 +319,8 @@ uv run testlab run --test smells_gas --runs 5 --sabotage no_safety_words      # 
 
 `testlab/tests/` (run with `uv run --extra dev pytest` in `testlab/`; CI runs them as
 "Test Lab unit tests"). They cover the checks, the verdict rules, the record and report,
-test-file loading, the customer (stop rules, traits, model routing), the judges' prompts,
+test-file loading, the customer (stop rules, traits, openings, model routing), which
+customers a round plays and replaces, the judges' prompts,
 regrade, and the rule that the lab never imports the API.
 
 ## History
@@ -326,3 +333,5 @@ regrade, and the rule that the lab never imports the API.
 - PR #150: agent fix for a finding ("free estimate" offered when no price was listed),
   confirmed with the lab: main 10/15, the fix 15/15
 - PR #151: results saved to `~/.avansa/testlab-results`, outside the repo
+- 2026-12-17: `opening_choices` (several openings per test, one per run), and a replacement
+  run meets the same customer as the run it replaces

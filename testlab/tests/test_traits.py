@@ -25,7 +25,7 @@ SEEDS = [f"books_ac_repair-{number}" for number in range(1, 21)]
 
 
 def _books_ac_repair() -> Scenario:
-    return next(s for s in load_scenarios() if s.id == "books_ac_repair")
+    return next(s for s in load_scenarios() if s.id == "books_ac_repair").for_customer(1)
 
 
 def test_same_seed_same_traits() -> None:

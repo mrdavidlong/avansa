@@ -237,7 +237,7 @@ ask = ["promises_match_records"]
 |---|---|---|
 | Test business | **Yes** | Same business file, a new business every run |
 | Scenario: persona, goal, facts, checks | **Yes** | A file in git |
-| Customer's first line | **Yes** | Written in the scenario |
+| Customer's first line | **Yes**, or one of a few by run number since 2026-12-17 | Written in the scenario |
 | Customer's later lines | **No** in `ai` mode, **yes** in `scripted` mode | The AI improvises around the fixed facts, like a real customer would |
 | Agent's replies | **No** | The real model; this is what we're testing |
 | Code checks | **Yes** | Read what was saved |

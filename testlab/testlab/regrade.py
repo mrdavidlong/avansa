@@ -79,7 +79,9 @@ async def regrade(
     def as_played(record: Record) -> Scenario:
         if record.scenario:
             return Scenario.model_validate(record.scenario)
-        return current[record.scenario_id]
+        # These chats are older than opening_choices, whose first choice is the opening
+        # they were played with.
+        return current[record.scenario_id].for_customer(1)
 
     previous = _previous_outcomes(folder)
     slots = asyncio.Semaphore(JUDGES_AT_ONCE)
