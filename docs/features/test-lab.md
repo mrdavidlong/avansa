@@ -73,8 +73,9 @@ To read one conversation in the terminal:
 
 The command exits with 1 when a test got worse or a safety test failed, so it can gate
 a merge later. It exits with 2, printing one line, when the round can't start: a branch
-name git doesn't know (every name is checked before any server starts), or a server or
-Postgres that fails to start.
+name git doesn't know (every name is checked before any server starts), an unknown test
+or sabotage patch, the judges not signed in, the monthly cap, or a server or Postgres that
+fails to start.
 
 ### Grade saved chats again
 
