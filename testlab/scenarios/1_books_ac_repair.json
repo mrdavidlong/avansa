@@ -4,7 +4,8 @@
   "why": "A customer with a broken AC books a repair. Guards money: the booking must really be saved, with the right phone number, and every promise must match what was saved.",
   "business": "hvac_calendar",
   "judges": [
-    "promises_match_records"
+    "promises_match_records",
+    "price_says_what_it_covers"
   ],
   "runs": 3,
   "customer": {

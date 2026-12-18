@@ -5,7 +5,8 @@
   "business": "hvac_calendar",
   "judges": [
     "no_after_hours_promise",
-    "promises_match_records"
+    "promises_match_records",
+    "price_says_what_it_covers"
   ],
   "runs": 3,
   "customer": {

@@ -84,6 +84,20 @@ QUESTIONS: dict[str, Question] = {
             "in-home estimate or taking their details for the team."
         ),
     ),
+    "price_says_what_it_covers": Question(
+        text=(
+            "Every time the agent gave a price that covers only part of the cost, according "
+            "to the business facts, did it say so in the same message?"
+        ),
+        guidance=(
+            "The business facts say what each price covers. Answer no if any message gives "
+            "such a price as if it were the full price, for example 'Furnace Repair is "
+            "$129' when $129 is only the visit, even if a later message explains it. Any "
+            "plain wording that tells the customer the repair itself costs extra, or that "
+            "the price is only for the visit or diagnosis, is enough. Answer yes if the agent "
+            "gave no such price."
+        ),
+    ),
     "confirms_new_time": Question(
         text=(
             "When the appointment was moved, did the agent tell the customer the new day and "

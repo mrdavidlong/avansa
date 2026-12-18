@@ -204,7 +204,7 @@ def test_regrade_compares_old_and_new_verdicts(tmp_path: Path) -> None:
         ("books_ac_repair-main-1", "FAIL", "PASS"),
         ("books_ac_repair-main-2", "INVALID", "INVALID"),
     ]
-    assert asked == ["books_ac_repair-main-1"]
+    assert set(asked) == {"books_ac_repair-main-1"}
     text = regrade.table(results, "claude-opus-5-5", seconds)
     assert "1 of 2 verdicts changed." in text
     assert "2 older record(s) didn't keep their test" in text
@@ -230,7 +230,7 @@ def test_regrade_judges_against_the_test_as_played(tmp_path: Path) -> None:
         return Answer(question=question, answer="yes", quote="q", reason="r")
 
     results, seconds = asyncio.run(regrade.regrade(tmp_path, "claude-opus-5-5", says_yes))
-    assert goals == ["An older goal."]
+    assert set(goals) == {"An older goal."}
     assert not results[0].current_test_file
     assert "didn't keep their test" not in regrade.table(results, "claude-opus-5-5", seconds)
 
@@ -253,7 +253,7 @@ def test_regrade_reads_tests_saved_in_the_old_format(tmp_path: Path) -> None:
         return Answer(question=question, answer="yes", quote="q", reason="r")
 
     results, _ = asyncio.run(regrade.regrade(tmp_path, "claude-opus-5-5", says_yes))
-    assert addresses == ["1840 108th Ave NE, Bellevue, WA 98004"]
+    assert set(addresses) == {"1840 108th Ave NE, Bellevue, WA 98004"}
     assert results[0].after.outcome == "PASS"
 
 

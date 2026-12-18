@@ -481,6 +481,8 @@ class ServiceCatalogItemRead(ORMSchema):
     duration_min: int
     price_range_min: float | None
     price_range_max: float | None
+    # What the price covers when it isn't the whole cost; None = nothing to add.
+    price_note: str | None = None
     intake_schema_json: dict[str, Any]
     # Skill tags a provider needs to be booked for this service; [] = anyone.
     required_skills_json: list[str] = Field(default_factory=list)
@@ -505,11 +507,27 @@ def _clean_skill_tags(skills: list[str]) -> list[str]:
 SkillTags = Annotated[list[str], AfterValidator(_clean_skill_tags)]
 
 
+def _clean_price_note(note: str | None) -> str | None:
+    """Put a price note on one line; a blank one becomes None (no note).
+
+    One line because the note sits inside a bullet of the agent's instructions,
+    where a line break would split the service list.
+    """
+    return " ".join(note.split()) or None if note else None
+
+
+# What a service's price covers, cleaned on the way in. 200 = the column's size.
+PriceNote = Annotated[
+    Annotated[str, Field(max_length=200)] | None, AfterValidator(_clean_price_note)
+]
+
+
 class ServiceCatalogItemCreate(BaseModel):
     name: str
     duration_min: int = 60
     price_range_min: float | None = None
     price_range_max: float | None = None
+    price_note: PriceNote = None
     # Skill tags a provider needs for this service; [] = anyone can do it.
     required_skills_json: SkillTags = Field(default_factory=list)
 
@@ -519,6 +537,7 @@ class ServiceCatalogItemUpdate(BaseModel):
     duration_min: int | None = None
     price_range_min: float | None = None
     price_range_max: float | None = None
+    price_note: PriceNote = None  # null or blank clears it
     # Replaces the whole list when sent; [] clears it (anyone can do it).
     required_skills_json: SkillTags | None = None
 

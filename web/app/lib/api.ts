@@ -53,6 +53,8 @@ export interface ServiceCatalogItem {
   duration_min: number;
   price_range_min: number | null;
   price_range_max: number | null;
+  // What the price covers when it isn't the whole cost; the AI says it with the price.
+  price_note: string | null;
   intake_schema_json: Record<string, unknown>;
   // Skill tags a staff member needs to be booked for this service; [] = anyone.
   required_skills_json: string[];
@@ -901,6 +903,7 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
       duration_min: number;
       price_range_min?: number | null;
       price_range_max?: number | null;
+      price_note?: string | null;
       required_skills_json?: string[];
     }) =>
       request<ServiceCatalogItem>("/api/v1/services", {
@@ -915,6 +918,7 @@ export function makeApi(extraHeaders: Record<string, string> = {}) {
         duration_min?: number;
         price_range_min?: number | null;
         price_range_max?: number | null;
+        price_note?: string | null;
         required_skills_json?: string[];
       }
     ) =>

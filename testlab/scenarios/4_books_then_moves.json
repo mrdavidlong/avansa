@@ -4,7 +4,8 @@
   "why": "The customer books, then moves the same appointment to a later day, in one chat. Moving appointments was gpt-4o's weakest task (6 of 13). The same booking must move; the customer must not end up with two.",
   "business": "hvac_calendar",
   "judges": [
-    "confirms_new_time"
+    "confirms_new_time",
+    "price_says_what_it_covers"
   ],
   "runs": 3,
   "customer": {

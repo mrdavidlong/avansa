@@ -380,6 +380,10 @@ All commands run from `api/`.
      business doesn't publish one. Without a price, the agent answers price
      questions from the knowledge base (see the BACKLOG item on keeping prices
      in sync with the website).
+   - When a price isn't the whole cost (a visit fee, a price per unit), say what
+     it covers in `price_note`, e.g. `"diagnostic visit only; parts and labor
+     quoted on site"`. Without it the agent gives the number as the full price,
+     even if the fact sheet explains it.
    - Service, provider and owner ids may be omitted. They're derived from
      `business_id`, so they stay stable across runs and environments.
 3. **Validate and run in dev**, then try it in chat (`/api/v1/chat/message`

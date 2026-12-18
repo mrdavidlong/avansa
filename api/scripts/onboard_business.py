@@ -161,6 +161,10 @@ class ServiceSpec(_SpecModel):
     # price_min alone renders as "from $X".
     price_min: Decimal | None = Field(default=None, ge=0)
     price_max: Decimal | None = Field(default=None, ge=0)
+    # What the price covers when it isn't the whole cost, e.g. "diagnostic visit
+    # only; parts and labor quoted on site". The agent says it with the price.
+    # One line, up to 200 characters (see re-run note below).
+    price_note: str | None = Field(default=None, min_length=1, max_length=200, pattern=r"^[^\n]+$")
     intake_questions: list[str] = []  # intake field keys the agent should collect
     resources: list[str] = []  # resource roles required, e.g. "dentist"
     # Provider skills needed to be booked for it, e.g. ["dry_eye"]; matched
@@ -455,6 +459,9 @@ async def seed_business_records(session: AsyncSession, spec: BusinessSpec) -> li
             service_fields["required_skills_json"] = [
                 normalize_skill_tag(skill) for skill in service.required_skills
             ]
+        # The same goes for the price note, also editable there.
+        if service.price_note:
+            service_fields["price_note"] = service.price_note
         service_row = await upsert(
             session, ServiceCatalogItem, spec.service_id(service), service_fields
         )

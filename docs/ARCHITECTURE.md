@@ -178,7 +178,7 @@ completely separate.
 | `campaign_recipients` | Each address a campaign goes to and what happened (pending / sent / skipped / failed, with a reason); indexed on (business, email, sent_at) for the 7-day limit. |
 | `email_unsubscribes` | Per-business email unsubscribe list (lowercased address, reason: link / reply / bounce / complaint). Checked before every campaign send; doesn't stop the AI answering an email the person sent us. Keyed on the address, so it survives contact deletes and merges. |
 | `contact_edits` | Edit history for a contact (`customers` row): who (`owner` = a signed-in team member, or `ai`), which field, old and new value. Written by `PATCH /contacts/{id}` and the AI's `update_customer_contact`; deleted with the contact. |
-| `service_catalog_items` | The services a business offers (name, price range, duration). |
+| `service_catalog_items` | The services a business offers (name, price range, duration). `price_note` says what the price covers when it isn't the whole cost; the agent says it with the price ([features/services.md](features/services.md)). |
 | `providers` | The people/resources who do the work (e.g. technicians) and can be booked. `skills_json` lists what each can do; a service's `required_skills_json` limits who is offered for it (`provider_can_perform()`; empty = anyone). |
 | `provider_availability` | Each provider's weekly working hours. |
 | `bookings` | A scheduled appointment — a lead that got a real time on the calendar. |
